@@ -8,6 +8,7 @@ import {
   users,
   type CompanyStatus,
   type Role,
+  type SessionKind,
 } from '@/server/db/schema';
 import { REFRESH_AFTER_MS, SESSION_LIFETIME_MS, hashToken } from './sessions';
 
@@ -24,10 +25,16 @@ export interface Viewer {
   companyStatus: CompanyStatus;
 }
 
+/**
+ * The viewer behind a session token, or null for an unknown, expired or deactivated one.
+ * With `opts.kind`, a session of another kind is also null, so a device token cannot open
+ * the dashboard and a web cookie cannot drive the device API.
+ */
 export async function viewerFromToken(
   db: Db,
   token: string,
   now: Date,
+  opts: { kind?: SessionKind } = {},
 ): Promise<Viewer | null> {
   if (!token) return null;
   const [row] = await db
@@ -56,6 +63,7 @@ export async function viewerFromToken(
     .limit(1);
 
   if (!row) return null;
+  if (opts.kind && row.kind !== opts.kind) return null;
   if (row.expiresAt.getTime() <= now.getTime()) return null;
   if (row.membershipStatus !== 'active') return null;
 

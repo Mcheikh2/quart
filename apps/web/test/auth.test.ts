@@ -87,6 +87,26 @@ describe('auth', () => {
     expect((await viewerFromToken(db, token, T0))!.timezone).toBe('Europe/Paris');
   });
 
+  it('session kind is enforced when asked', async () => {
+    const { user } = await setup();
+    const web = await createSession(db, user.id, { kind: 'web', now: T0 });
+    const device = await createSession(db, user.id, { kind: 'device', now: T0 });
+    expect(await viewerFromToken(db, web.token, T0, { kind: 'device' })).toBeNull();
+    expect(await viewerFromToken(db, device.token, T0, { kind: 'web' })).toBeNull();
+    expect(await viewerFromToken(db, device.token, T0, { kind: 'device' })).not.toBeNull();
+    expect(await viewerFromToken(db, web.token, T0, { kind: 'web' })).not.toBeNull();
+    // without the option either kind works
+    expect(await viewerFromToken(db, web.token, T0)).not.toBeNull();
+    expect(await viewerFromToken(db, device.token, T0)).not.toBeNull();
+  });
+
+  it('a session of the wrong kind is not refreshed', async () => {
+    const { user } = await setup();
+    const web = await createSession(db, user.id, { kind: 'web', now: T0 });
+    await viewerFromToken(db, web.token, new Date(T0.getTime() + 2 * 3_600_000), { kind: 'device' });
+    expect((await db.select().from(sessions))[0]!.lastSeenAt.getTime()).toBe(T0.getTime());
+  });
+
   it('unknown token has no viewer', async () => {
     await setup();
     expect(await viewerFromToken(db, 'nope', T0)).toBeNull();
