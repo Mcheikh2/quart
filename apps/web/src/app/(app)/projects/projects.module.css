@@ -1,0 +1,158 @@
+/* Projects, ported from docs/design/plan1-screens.html (.proj, .tasks, .archived). */
+
+.proj {
+  padding: 14px 0 12px;
+  border-bottom: 1px solid var(--rule);
+}
+.proj:last-child {
+  border-bottom: 0;
+}
+.projHead {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+.projHead b {
+  font-size: 15px;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+.count {
+  color: var(--pencil);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+.acts {
+  margin-left: auto;
+  display: flex;
+  gap: 20px;
+}
+.tasks {
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.tasks li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 32px;
+  padding: 0 8px 0 0;
+  font-size: 13.5px;
+  border-radius: 4px;
+}
+.tasks li::before {
+  content: '';
+  width: 12px;
+  height: 1px;
+  background: var(--rule-2);
+  margin-left: 4px;
+  flex: none;
+}
+.tasks li:hover,
+.tasks li:focus-within {
+  background: rgba(27, 36, 48, 0.045);
+}
+.taskName {
+  overflow-wrap: anywhere;
+}
+.taskArchive {
+  margin-left: auto;
+}
+/* the archive action shows when the pointer or focus is on the task */
+.taskArchive button {
+  visibility: hidden;
+}
+.tasks li:hover .taskArchive button,
+.tasks li:focus-within .taskArchive button {
+  visibility: visible;
+}
+@media (hover: none) {
+  .taskArchive button {
+    visibility: visible;
+  }
+}
+.noTasks {
+  color: var(--pencil);
+}
+.tasks li.add {
+  padding: 6px 0 2px;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.tasks li.add:hover,
+.tasks li.add:focus-within {
+  background: none;
+}
+.tasks li.add::before {
+  background: none;
+  margin-right: 4px;
+}
+.addForm {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  flex: 1;
+}
+.addForm input[name="name"] {
+  flex: 1 1 200px;
+  max-width: 300px;
+}
+.addForm :global(p) {
+  flex-basis: 100%;
+  margin-top: 0;
+}
+
+.archived {
+  margin-top: 16px;
+  padding: 0 4px;
+}
+.archived summary {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  list-style: none;
+  cursor: pointer;
+}
+.archived summary::-webkit-details-marker {
+  display: none;
+}
+.archived summary b {
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.archived summary b::before {
+  content: '';
+  width: 0;
+  height: 0;
+  border-left: 6px solid var(--ink);
+  border-top: 4.5px solid transparent;
+  border-bottom: 4.5px solid transparent;
+}
+.archived[open] summary b::before {
+  border-left: 4.5px solid transparent;
+  border-right: 4.5px solid transparent;
+  border-top: 6px solid var(--ink);
+  border-bottom: 0;
+}
+.archived summary span {
+  color: var(--pencil);
+  font-size: 13px;
+}
+.archivedList {
+  margin: 10px 0 0 20px;
+  padding: 0;
+  list-style: none;
+  color: var(--pencil);
+}
+.archivedList li {
+  padding: 3px 0;
+}
+.empty {
+  margin: 0;
+  padding: 18px 0 12px;
+  color: var(--pencil);
+}

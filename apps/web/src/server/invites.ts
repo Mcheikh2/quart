@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, desc, eq, gt, isNull } from 'drizzle-orm';
 import { t, type Locale } from '@quart/shared';
 import { audit } from '@/server/audit';
 import { hashPassword } from '@/server/auth/password';
@@ -85,6 +85,32 @@ export async function createInvite(
     text: t(viewer.locale, 'invite.body', vars),
   });
   return { inviteId, token, url };
+}
+
+/** Invites not yet accepted and not expired, newest first. Only a hash is stored, so there is no link. */
+export async function listPendingInvites(
+  db: Db,
+  viewer: Viewer,
+  now: Date,
+): Promise<Array<{ id: string; email: string; role: Role; createdAt: Date; expiresAt: Date }>> {
+  await assertCan(db, viewer, 'people.manage');
+  return db
+    .select({
+      id: invites.id,
+      email: invites.email,
+      role: invites.role,
+      createdAt: invites.createdAt,
+      expiresAt: invites.expiresAt,
+    })
+    .from(invites)
+    .where(
+      and(
+        eq(invites.companyId, viewer.companyId),
+        isNull(invites.acceptedAt),
+        gt(invites.expiresAt, now),
+      ),
+    )
+    .orderBy(desc(invites.createdAt), desc(invites.id));
 }
 
 export async function acceptInvite(

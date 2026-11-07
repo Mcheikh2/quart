@@ -223,3 +223,49 @@ export async function listProjectsForTracking(
   }
   return out;
 }
+
+export interface ManagedProject {
+  id: string;
+  name: string;
+  archived: boolean;
+  tasks: Array<{ id: string; name: string }>;
+  /** Tasks archived but still shown nowhere; only their count matters on the page. */
+  archivedTaskCount: number;
+}
+
+/** Projects for the management page: active first (by name), then archived. Requires projects.manage. */
+export async function listProjectsForManagement(db: Db, viewer: Viewer): Promise<ManagedProject[]> {
+  await assertCan(db, viewer, 'projects.manage');
+  const rows = await db
+    .select({
+      projectId: projects.id,
+      projectName: projects.name,
+      projectArchivedAt: projects.archivedAt,
+      taskId: tasks.id,
+      taskName: tasks.name,
+      taskArchivedAt: tasks.archivedAt,
+    })
+    .from(projects)
+    .leftJoin(tasks, and(eq(tasks.projectId, projects.id), eq(tasks.companyId, projects.companyId)))
+    .where(eq(projects.companyId, viewer.companyId))
+    .orderBy(asc(projects.name), asc(projects.id), asc(tasks.name), asc(tasks.id));
+  const out: ManagedProject[] = [];
+  for (const r of rows) {
+    let p = out[out.length - 1];
+    if (!p || p.id !== r.projectId) {
+      p = {
+        id: r.projectId,
+        name: r.projectName,
+        archived: r.projectArchivedAt !== null,
+        tasks: [],
+        archivedTaskCount: 0,
+      };
+      out.push(p);
+    }
+    if (r.taskId) {
+      if (r.taskArchivedAt) p.archivedTaskCount += 1;
+      else p.tasks.push({ id: r.taskId, name: r.taskName! });
+    }
+  }
+  return [...out.filter((p) => !p.archived), ...out.filter((p) => p.archived)];
+}

@@ -1,0 +1,272 @@
+/* Settings, ported from docs/design/plan1-screens.html (.sec, .co, .set, .unit, .sched, .strip, .what). */
+
+.sec + .sec {
+  margin-top: 28px;
+}
+.sec h2 {
+  margin-bottom: 2px;
+}
+.sub {
+  margin: 0 0 10px;
+  color: var(--pencil);
+  font-size: 13px;
+}
+.sec h2 + div {
+  margin-top: 10px;
+}
+.co {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 20px;
+  padding: 14px 0 6px;
+}
+
+/* tracking rows */
+.set {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 28px;
+  align-items: center;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--rule);
+}
+.set:last-child {
+  border-bottom: 0;
+}
+.set b {
+  display: block;
+  font-weight: 600;
+}
+.set p {
+  margin: 3px 0 0;
+  color: var(--pencil);
+  font-size: 12.5px;
+  max-width: 74ch;
+}
+.ctl {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  justify-self: end;
+}
+.ctl small {
+  color: var(--pencil);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+.unit {
+  display: inline-flex;
+  align-items: center;
+  height: 34px;
+  border: 1px solid var(--rule-2);
+  border-radius: 6px;
+  background: var(--card);
+}
+.unit:focus-within {
+  border-color: var(--ink);
+  box-shadow: 0 0 0 1px var(--ink);
+}
+.unit input {
+  width: 50px;
+  border: 0;
+  background: none;
+  text-align: right;
+  padding: 0 6px 0 10px;
+  font-variant-numeric: tabular-nums;
+  height: 100%;
+  appearance: textfield;
+  -moz-appearance: textfield;
+}
+.unit input::-webkit-outer-spin-button,
+.unit input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+.unit input:focus {
+  outline: none;
+}
+.unit .wide,
+.unit input.wide {
+  width: 58px;
+}
+.unit span {
+  padding-right: 12px;
+  color: var(--pencil);
+}
+
+/* schedule */
+.sched {
+  padding: 14px 0 4px;
+}
+.ctrls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 24px;
+  align-items: flex-end;
+}
+.tm {
+  width: 92px;
+  text-align: center;
+}
+.next {
+  margin-left: 10px;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.withNext {
+  display: flex;
+  align-items: center;
+}
+.strip {
+  position: relative;
+  margin: 22px 0 0;
+}
+.axis {
+  position: relative;
+  height: 20px;
+  color: var(--pencil);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.axis span {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+.axis .first {
+  transform: none;
+}
+.axis .last {
+  transform: translateX(-100%);
+}
+.axis .flush {
+  transform: none;
+}
+.axis .flush:not(:first-child) {
+  padding-left: 7px;
+}
+.axis b {
+  color: var(--ink);
+  font-weight: 700;
+  margin-right: 4px;
+}
+.track {
+  position: relative;
+  height: 30px;
+  background-image: linear-gradient(to right, var(--rule) 1px, transparent 1px);
+  background-size: calc(100% / 24) 100%;
+  border-right: 1px solid var(--rule);
+}
+.seg {
+  position: absolute;
+  top: 7px;
+  height: 15px;
+  background: var(--ink);
+  border-radius: 2px;
+}
+.mid {
+  position: absolute;
+  top: -22px;
+  bottom: -6px;
+  width: 0;
+  border-left: 1.5px solid var(--ink);
+}
+.under {
+  position: relative;
+  height: 22px;
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--pencil);
+}
+.under span {
+  position: absolute;
+  top: 0;
+  white-space: nowrap;
+  padding-left: 8px;
+  border-left: 1px solid var(--rule-2);
+  line-height: 18px;
+}
+.sum {
+  margin: 14px 0 0;
+}
+.sum b {
+  font-weight: 600;
+}
+.schedHint {
+  max-width: 72ch;
+}
+.rules {
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.rules li {
+  padding: 9px 0;
+  border-top: 1px solid var(--rule);
+}
+.rules li:first-child {
+  border-top: 0;
+}
+
+.save {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-top: 22px;
+}
+.saved {
+  color: var(--ink);
+  font-weight: 600;
+  font-size: 13px;
+}
+
+/* what Quart records */
+.what p {
+  margin: 0;
+}
+.lead {
+  color: var(--pencil);
+  font-size: 13px;
+  margin-bottom: 8px !important;
+}
+.what ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.what li {
+  padding: 8px 0;
+  border-top: 1px solid var(--rule);
+  line-height: 1.4;
+}
+.what li:first-child {
+  border-top: 0;
+}
+.never {
+  margin-top: 16px !important;
+  color: var(--ink);
+  font-weight: 600;
+}
+.foot {
+  color: var(--pencil);
+  font-size: 12.5px;
+  margin-top: 16px !important;
+  padding-top: 12px;
+  border-top: 1px solid var(--rule);
+}
+
+@media (max-width: 900px) {
+  .co {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .set {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+  .ctl {
+    justify-self: start;
+  }
+}

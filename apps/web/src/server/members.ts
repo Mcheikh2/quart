@@ -3,6 +3,7 @@ import type { Viewer } from '@/server/auth/viewer';
 import { audit } from '@/server/audit';
 import type { Db } from '@/server/db/client';
 import {
+  auditLog,
   memberships,
   sessions,
   teamManagers,
@@ -164,4 +165,17 @@ export async function listMembers(
     ...p,
     teams: (byMember.get(p.membershipId) ?? []).sort((a, b) => a.localeCompare(b)),
   }));
+}
+
+/** When each deactivated member was deactivated, from the audit log. Requires people.manage. */
+export async function listDeactivationDates(db: Db, viewer: Viewer): Promise<Map<string, Date>> {
+  await assertCan(db, viewer, 'people.manage');
+  const rows = await db
+    .select({ targetId: auditLog.targetId, createdAt: auditLog.createdAt })
+    .from(auditLog)
+    .where(and(eq(auditLog.companyId, viewer.companyId), eq(auditLog.action, 'member.deactivated')))
+    .orderBy(asc(auditLog.createdAt));
+  const out = new Map<string, Date>();
+  for (const r of rows) if (r.targetId) out.set(r.targetId, r.createdAt); // the latest one wins
+  return out;
 }

@@ -1,8 +1,8 @@
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, asc, eq, inArray } from 'drizzle-orm';
 import type { Viewer } from '@/server/auth/viewer';
 import { audit } from '@/server/audit';
 import type { Db } from '@/server/db/client';
-import { memberships, teamManagers, teamMembers, teams } from '@/server/db/schema';
+import { memberships, teamManagers, teamMembers, teams, users } from '@/server/db/schema';
 import { AppError } from '@/server/errors';
 import { assertCan } from '@/server/permissions';
 
@@ -117,4 +117,56 @@ export async function setTeamManagers(
       meta: { membershipIds: ids },
     });
   });
+}
+
+export interface TeamListing {
+  id: string;
+  name: string;
+  /** Active people only. */
+  managers: Array<{ membershipId: string; name: string }>;
+  members: Array<{ membershipId: string; name: string }>;
+}
+
+/** Every team of the company with its active managers and members, by name. Requires people.manage. */
+export async function listTeams(db: Db, viewer: Viewer): Promise<TeamListing[]> {
+  await assertCan(db, viewer, 'people.manage');
+  const rows = await db
+    .select({ id: teams.id, name: teams.name })
+    .from(teams)
+    .where(eq(teams.companyId, viewer.companyId))
+    .orderBy(asc(teams.name), asc(teams.id));
+  const people = (links: Array<{ teamId: string; membershipId: string; name: string }>) => {
+    const by = new Map<string, Array<{ membershipId: string; name: string }>>();
+    for (const l of links) {
+      by.set(l.teamId, [...(by.get(l.teamId) ?? []), { membershipId: l.membershipId, name: l.name }]);
+    }
+    return by;
+  };
+  const memberLinks = await db
+    .select({ teamId: teamMembers.teamId, membershipId: teamMembers.membershipId, name: users.name })
+    .from(teamMembers)
+    .innerJoin(
+      memberships,
+      and(eq(memberships.id, teamMembers.membershipId), eq(memberships.companyId, teamMembers.companyId)),
+    )
+    .innerJoin(users, eq(users.id, memberships.userId))
+    .where(and(eq(teamMembers.companyId, viewer.companyId), eq(memberships.status, 'active')))
+    .orderBy(asc(users.name), asc(users.id));
+  const managerLinks = await db
+    .select({ teamId: teamManagers.teamId, membershipId: teamManagers.membershipId, name: users.name })
+    .from(teamManagers)
+    .innerJoin(
+      memberships,
+      and(eq(memberships.id, teamManagers.membershipId), eq(memberships.companyId, teamManagers.companyId)),
+    )
+    .innerJoin(users, eq(users.id, memberships.userId))
+    .where(and(eq(teamManagers.companyId, viewer.companyId), eq(memberships.status, 'active')))
+    .orderBy(asc(users.name), asc(users.id));
+  const members = people(memberLinks);
+  const managers = people(managerLinks);
+  return rows.map((r) => ({
+    ...r,
+    managers: managers.get(r.id) ?? [],
+    members: members.get(r.id) ?? [],
+  }));
 }
