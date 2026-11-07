@@ -1,0 +1,266 @@
+/* Ported from docs/design/plan1-screens.html (direction A, auth screens). */
+.shell {
+  --rule-2: rgba(27, 36, 48, 0.26);
+  min-height: 100vh;
+  background: var(--enamel);
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 1.45;
+  display: flow-root;
+}
+:where(.shell) button,
+:where(.shell) input,
+:where(.shell) select {
+  font: inherit;
+  color: inherit;
+}
+.shell :where(:focus-visible) {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+/* top bar */
+.top {
+  display: flex;
+  align-items: center;
+  gap: 30px;
+  padding: 16px 28px;
+  border-bottom: 1px solid var(--rule);
+}
+.logo {
+  font-stretch: 125%;
+  font-weight: 850;
+  font-size: 21px;
+  letter-spacing: -0.01em;
+  color: inherit;
+  text-decoration: none;
+}
+.sp {
+  flex: 1;
+}
+.lang {
+  margin: 0;
+  padding: 0 2px;
+  color: var(--pencil);
+  font-size: 13px;
+}
+.langBtn {
+  background: none;
+  border: 0;
+  padding: 4px 0;
+  cursor: pointer;
+  color: var(--pencil);
+  font-size: 13px;
+}
+.langBtn[aria-pressed='true'] {
+  color: var(--ink);
+  font-weight: 700;
+}
+
+/* one centred column */
+.col {
+  width: 400px;
+  max-width: calc(100% - 48px);
+  margin: 60px auto 72px;
+}
+.title {
+  font-stretch: 125%;
+  font-weight: 820;
+  font-size: 36px;
+  line-height: 1;
+  margin: 0 0 12px;
+  letter-spacing: -0.015em;
+}
+.lede {
+  color: var(--pencil);
+  margin: 0 0 30px;
+}
+.lede b {
+  color: var(--ink);
+  font-weight: 600;
+}
+.ledeTight {
+  margin-bottom: 26px;
+}
+
+.field {
+  display: block;
+}
+.field + .field {
+  margin-top: 16px;
+}
+.lbl {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  font-size: 13px;
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+.inp {
+  display: block;
+  width: 100%;
+  height: 40px;
+  padding: 0 12px;
+  border: 1px solid var(--rule-2);
+  border-radius: 6px;
+  background: var(--card);
+  font-variant-numeric: tabular-nums;
+}
+.inp::placeholder {
+  color: var(--pencil);
+  opacity: 1;
+}
+.inp:focus {
+  outline: none;
+  border-color: var(--ink);
+  box-shadow: 0 0 0 1px var(--ink);
+}
+select.inp {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 32px;
+  cursor: pointer;
+  background: var(--card)
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%231B2430' stroke-width='1.5'/%3E%3C/svg%3E")
+    no-repeat right 12px center;
+}
+.hint {
+  display: block;
+  margin: 6px 0 0;
+  color: var(--pencil);
+  font-size: 12.5px;
+}
+.hint b {
+  color: var(--ink);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.err {
+  margin: 10px 0 0;
+  color: var(--red);
+  font-weight: 600;
+  font-size: 13px;
+  border-left: 2px solid var(--red);
+  padding: 2px 0 2px 10px;
+}
+
+/* language choice: a segmented switch of radios, working without JS */
+.switch {
+  display: inline-flex;
+  border: 1px solid var(--ink);
+  border-radius: 6px;
+  overflow: hidden;
+  font-size: 13px;
+}
+.opt {
+  position: relative;
+  display: block;
+  cursor: pointer;
+}
+.opt input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  margin: 0;
+  cursor: pointer;
+}
+.opt span {
+  display: block;
+  padding: 6px 14px;
+  white-space: nowrap;
+  text-align: center;
+}
+.opt input:checked + span {
+  background: var(--ink);
+  color: var(--enamel);
+}
+.opt input:focus-visible + span {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+.group {
+  margin-top: 16px;
+}
+
+.submit {
+  display: block;
+  width: 100%;
+  margin-top: 26px;
+  height: 42px;
+  padding: 0 18px;
+  font-size: 14px;
+  font-weight: 600;
+  border-radius: 6px;
+  border: 1px solid var(--ink);
+  background: var(--ink);
+  color: var(--card);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.submit:disabled {
+  opacity: 0.7;
+  cursor: progress;
+}
+
+.alt {
+  margin: 20px 0 0;
+  color: var(--pencil);
+}
+.altLoose {
+  margin-top: 30px;
+}
+.link {
+  color: var(--ink);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-thickness: 1px;
+  cursor: pointer;
+}
+.trust {
+  margin: 22px 0 0;
+  color: var(--pencil);
+  font-size: 12.5px;
+}
+
+/* invitation: read-only email and role */
+.ros {
+  margin-bottom: 20px;
+}
+.ro {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 0;
+  border-top: 1px solid var(--rule);
+  border-bottom: 1px solid var(--rule);
+}
+.ro + .ro {
+  margin-top: -1px;
+}
+.ro span {
+  color: var(--pencil);
+}
+.ro b {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  text-align: right;
+}
+
+/* invitation expired, used or unknown */
+.ledeCompact {
+  margin-bottom: 22px;
+}
+.gone {
+  margin: 4px 0 0;
+  color: var(--red);
+  font-weight: 600;
+  border-left: 2px solid var(--red);
+  padding: 2px 0 2px 10px;
+}
+.goneNote {
+  color: var(--pencil);
+  margin: 10px 0 0;
+}

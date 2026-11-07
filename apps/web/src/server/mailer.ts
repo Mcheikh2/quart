@@ -16,7 +16,8 @@ export const APP_URL = (process.env.APP_URL ?? 'http://localhost:3000').replace(
  * for a real provider in Plan 6.
  */
 export async function sendMail(msg: MailMessage): Promise<void> {
-  const dir = resolve(process.cwd(), process.env.MAIL_OUTBOX_DIR ?? '.mail-outbox');
+  // Dev/test transport writing outside the bundle: tell Turbopack not to trace the project for it.
+  const dir = resolve(/*turbopackIgnore: true*/ process.cwd(), process.env.MAIL_OUTBOX_DIR ?? '.mail-outbox');
   await mkdir(dir, { recursive: true });
   const now = new Date();
   const file = `${now.getTime()}-${randomBytes(4).toString('hex')}.json`;

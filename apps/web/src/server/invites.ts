@@ -7,7 +7,7 @@ import { hashToken, normalizeEmail } from '@/server/auth/sessions';
 import type { Viewer } from '@/server/auth/viewer';
 import { isValidEmail, MIN_PASSWORD_LENGTH } from '@/server/companies';
 import type { Db } from '@/server/db/client';
-import { companies, invites, memberships, users } from '@/server/db/schema';
+import { companies, invites, memberships, users, type Role } from '@/server/db/schema';
 import { AppError } from '@/server/errors';
 import { APP_URL, sendMail } from '@/server/mailer';
 import { assertCan } from '@/server/permissions';
@@ -140,4 +140,56 @@ export async function acceptInvite(
     });
     return { userId: user!.id, membershipId: membership!.id };
   });
+}
+
+export type InvitePreview =
+  | {
+      state: 'valid';
+      companyName: string;
+      inviterName: string;
+      email: string;
+      role: Role;
+      expiresAt: Date;
+    }
+  | { state: 'expired'; companyName: string; inviterName: string; expiresAt: Date; timezone: string }
+  | { state: 'used'; companyName: string }
+  | { state: 'missing' };
+
+/** What the accept-invite page shows for a link. Looks the invite up by its token hash only. */
+export async function previewInvite(db: Db, token: string, now: Date): Promise<InvitePreview> {
+  if (!token) return { state: 'missing' };
+  const [row] = await db
+    .select({
+      companyName: companies.name,
+      timezone: companies.timezone,
+      inviterName: users.name,
+      email: invites.email,
+      role: invites.role,
+      expiresAt: invites.expiresAt,
+      acceptedAt: invites.acceptedAt,
+    })
+    .from(invites)
+    .innerJoin(companies, eq(companies.id, invites.companyId))
+    .innerJoin(users, eq(users.id, invites.invitedByUserId))
+    .where(eq(invites.tokenHash, hashToken(token)))
+    .limit(1);
+  if (!row) return { state: 'missing' };
+  if (row.acceptedAt) return { state: 'used', companyName: row.companyName };
+  if (row.expiresAt.getTime() <= now.getTime()) {
+    return {
+      state: 'expired',
+      companyName: row.companyName,
+      inviterName: row.inviterName,
+      expiresAt: row.expiresAt,
+      timezone: row.timezone,
+    };
+  }
+  return {
+    state: 'valid',
+    companyName: row.companyName,
+    inviterName: row.inviterName,
+    email: row.email,
+    role: row.role,
+    expiresAt: row.expiresAt,
+  };
 }

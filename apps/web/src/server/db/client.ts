@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { PgDatabase, PgQueryResultHKT } from 'drizzle-orm/pg-core';
@@ -40,6 +40,7 @@ export async function createDb(url: string): Promise<Db> {
       client = new PGlite();
     } else {
       const dir = isAbsolute(target) ? target : resolve(packageRoot(), target);
+      mkdirSync(dirname(dir), { recursive: true });
       client = new PGlite(dir);
     }
     const db = drizzle(client, { schema });

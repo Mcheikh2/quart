@@ -1,9 +1,6 @@
-export default function Home() {
-  return (
-    <main style={{ padding: '4rem 2rem' }}>
-      <h1 className="display" style={{ fontSize: '3rem', margin: 0 }}>
-        Quart
-      </h1>
-    </main>
-  );
+import { redirect } from 'next/navigation';
+import { getWebViewer } from '@/server/web-session';
+
+export default async function Home() {
+  redirect((await getWebViewer()) ? '/today' : '/login');
 }
