@@ -7,6 +7,7 @@ export type AppErrorCode =
   | 'company_read_only'
   | 'validation'
   | 'overlap'
+  | 'entry_closed'
   | 'already_member'
   | 'invite_expired'
   | 'invite_used'

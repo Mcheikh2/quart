@@ -228,8 +228,16 @@ describe('api routes', () => {
 
     const endedAt = new Date().toISOString();
     const stop = await entryPUT(req('PUT', `/entries/${id}`, { token, body: { ...start, endedAt } }), ctx(id));
-    expect(((await stop.json()) as EntryDto).endedAt).toBe(endedAt);
+    const stopped = (await stop.json()) as EntryDto;
+    expect(stopped.endedAt).toBe(endedAt);
     expect(await (await runningGET(req('GET', '/entries/running', { token }))).json()).toEqual({ entry: null });
+
+    // a stale start gets the closed entry back; changing a closed entry is a conflict
+    const stale = await entryPUT(req('PUT', `/entries/${id}`, { token, body: start }), ctx(id));
+    expect(stale.status).toBe(200);
+    expect(await stale.json()).toEqual(stopped);
+    const edit = { ...start, endedAt: new Date(startMs + TEN_MIN).toISOString() };
+    await expectError(await entryPUT(req('PUT', `/entries/${id}`, { token, body: edit }), ctx(id)), 409, 'entry_closed');
   });
 
   it('service errors keep their code and status', async () => {

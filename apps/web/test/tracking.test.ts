@@ -400,6 +400,347 @@ describe('tracking', () => {
     });
   });
 
+  /* ---------- running overlap, entry state machine, 24 h clamp ---------- */
+
+  /** Pairs of my closed entries that overlap (should always be empty). */
+  async function closedOverlaps(membershipId: string) {
+    const rows = (await db.select().from(timeEntries).where(eq(timeEntries.membershipId, membershipId)))
+      .filter((r) => r.endedAt !== null);
+    const out: Array<[string, string]> = [];
+    for (const a of rows) {
+      for (const b of rows) {
+        if (a.id < b.id && a.startedAt < b.endedAt! && b.startedAt < a.endedAt!) out.push([a.id, b.id]);
+      }
+    }
+    return out;
+  }
+
+  describe('closed input over the running entry', () => {
+    it('closed input over my running entry → 409', async () => {
+      const { viewer, entry } = await world();
+      const r = randomUUID();
+      await upsertEntry(db, viewer, r, entry({ startedAt: '2026-11-05T09:00:00Z' }), NOW);
+      const closed = (startedAt: string, endedAt: string) =>
+        upsertEntry(db, viewer, randomUUID(), entry({ startedAt, endedAt }), NOW);
+      await expectCode(closed('2026-11-05T10:00:00Z', '2026-11-05T11:00:00Z'), 'overlap', 409);
+      await expectCode(closed('2026-11-05T08:00:00Z', '2026-11-05T09:30:00Z'), 'overlap', 409);
+      // after now but inside the clock-skew margin: the running entry will run past it
+      await expectCode(closed('2026-11-05T12:01:00Z', '2026-11-05T12:04:00Z'), 'overlap', 409);
+      // ending as the running entry starts is fine
+      await closed('2026-11-05T08:00:00Z', '2026-11-05T09:00:00Z');
+      expect((await entryRow(r))!.endedAt).toBeNull();
+    });
+
+    it('the running entry can still be stopped afterwards', async () => {
+      const { viewer, entry } = await world();
+      const r = randomUUID();
+      await upsertEntry(db, viewer, r, entry({ startedAt: '2026-11-05T09:00:00Z' }), NOW);
+      await expectCode(
+        upsertEntry(
+          db,
+          viewer,
+          randomUUID(),
+          entry({ startedAt: '2026-11-05T10:00:00Z', endedAt: '2026-11-05T11:00:00Z' }),
+          NOW,
+        ),
+        'overlap',
+        409,
+      );
+      const stopped = await upsertEntry(
+        db,
+        viewer,
+        r,
+        entry({ startedAt: '2026-11-05T09:00:00Z', endedAt: '2026-11-05T11:30:00Z' }),
+        NOW,
+      );
+      expect(stopped.endedAt).toBe('2026-11-05T11:30:00.000Z');
+    });
+
+    it('closing the running entry on start never creates an overlap', async () => {
+      const { viewer, entry, membership } = await world();
+      const r = randomUUID();
+      await upsertEntry(db, viewer, r, entry({ startedAt: '2026-11-05T09:00:00Z' }), NOW);
+      await upsertEntry(
+        db,
+        viewer,
+        randomUUID(),
+        entry({ startedAt: '2026-11-05T07:00:00Z', endedAt: '2026-11-05T08:00:00Z' }),
+        NOW,
+      );
+      await expect(
+        upsertEntry(
+          db,
+          viewer,
+          randomUUID(),
+          entry({ startedAt: '2026-11-05T10:00:00Z', endedAt: '2026-11-05T11:00:00Z' }),
+          NOW,
+        ),
+      ).rejects.toMatchObject({ code: 'overlap' });
+      const s = randomUUID();
+      await upsertEntry(db, viewer, s, entry({ startedAt: '2026-11-05T11:00:00Z' }), NOW);
+      expect((await entryRow(r))!.endedAt).toEqual(new Date('2026-11-05T11:00:00Z'));
+      expect(await closedOverlaps(membership.id)).toEqual([]);
+      expect((await getRunningEntry(db, viewer))!.id).toBe(s);
+    });
+
+    it('neither close path closes the running entry over an entry written elsewhere', async () => {
+      // e.g. time approved on the web inside the running span; the device API can't create one
+      const { viewer, project, entry, membership } = await world();
+      const r = randomUUID();
+      const start = entry({ startedAt: '2026-11-05T09:00:00Z' });
+      await upsertEntry(db, viewer, r, start, NOW);
+      await db.insert(timeEntries).values({
+        companyId: viewer.companyId,
+        membershipId: viewer.membershipId,
+        projectId: project.id,
+        startedAt: new Date('2026-11-05T10:00:00Z'),
+        endedAt: new Date('2026-11-05T10:30:00Z'),
+        source: 'manual',
+        workDay: '2026-11-05',
+      });
+      await expectCode(
+        upsertEntry(db, viewer, r, { ...start, endedAt: '2026-11-05T11:00:00Z' }, NOW),
+        'overlap',
+        409,
+      );
+      await expectCode(
+        upsertEntry(db, viewer, randomUUID(), entry({ startedAt: '2026-11-05T11:00:00Z' }), NOW),
+        'overlap',
+        409,
+      );
+      expect((await entryRow(r))!.endedAt).toBeNull();
+      expect(await db.select().from(timeEntries)).toHaveLength(2);
+      expect(await closedOverlaps(membership.id)).toEqual([]);
+    });
+  });
+
+  describe('entry state machine', () => {
+    it('a stale start after its stop does not reopen the entry', async () => {
+      const { viewer, entry } = await world();
+      const a = randomUUID();
+      const start = entry({ startedAt: '2026-11-05T08:00:00Z' });
+      await upsertEntry(db, viewer, a, start, NOW);
+      const stopped = await upsertEntry(db, viewer, a, { ...start, endedAt: '2026-11-05T09:00:00Z' }, NOW);
+      const b = randomUUID();
+      await upsertEntry(db, viewer, b, entry({ startedAt: '2026-11-05T10:00:00Z' }), NOW);
+      const before = await db.select().from(timeEntries).orderBy(timeEntries.startedAt);
+
+      expect(await upsertEntry(db, viewer, a, start, NOW)).toEqual(stopped);
+      expect(await db.select().from(timeEntries).orderBy(timeEntries.startedAt)).toEqual(before);
+      expect((await getRunningEntry(db, viewer))!.id).toBe(b);
+    });
+
+    it('a stale start is still a retry when the project changed while it ran', async () => {
+      const { company, viewer, entry } = await world();
+      const other = await addProject(company.id, 'Mobile');
+      const a = randomUUID();
+      const start = entry({ startedAt: '2026-11-05T08:00:00Z' });
+      const switched = { ...start, projectId: other.project.id, taskId: other.task.id };
+      await upsertEntry(db, viewer, a, start, NOW);
+      await upsertEntry(db, viewer, a, switched, NOW);
+      const stopped = await upsertEntry(db, viewer, a, { ...switched, endedAt: '2026-11-05T09:00:00Z' }, NOW);
+      const before = await entryRow(a);
+      expect(await upsertEntry(db, viewer, a, start, NOW)).toEqual(stopped);
+      expect(await entryRow(a)).toEqual(before);
+    });
+
+    it('editing a closed entry → 409 entry_closed', async () => {
+      const { company, viewer, entry } = await world();
+      const other = await addProject(company.id, 'Mobile');
+      const a = randomUUID();
+      const span = { startedAt: '2026-11-05T08:00:00Z', endedAt: '2026-11-05T09:00:00Z' };
+      const stored = await upsertEntry(db, viewer, a, entry(span), NOW);
+      const before = await entryRow(a);
+      for (const over of [
+        { endedAt: '2026-11-05T09:30:00Z' },
+        { endedAt: '2026-11-05T08:30:00Z' },
+        { startedAt: '2026-11-05T07:00:00Z' },
+        // a start that can't be a retry: another start time or source than the stored one
+        { startedAt: '2026-11-05T07:00:00Z', endedAt: null },
+        { source: 'extension' as const, endedAt: null },
+        { projectId: other.project.id, taskId: null },
+        { taskId: null },
+        { source: 'extension' as const },
+      ]) {
+        await expectCode(upsertEntry(db, viewer, a, entry({ ...span, ...over }), NOW), 'entry_closed', 409);
+      }
+      expect(await entryRow(a)).toEqual(before);
+      // the identical closed payload is still an idempotent 200
+      expect(await upsertEntry(db, viewer, a, entry(span), NOW)).toEqual(stored);
+    });
+
+    it("a manual entry can't be modified or re-sourced through the device API", async () => {
+      const { viewer, project, entry } = await world();
+      const [manual] = await db
+        .insert(timeEntries)
+        .values({
+          companyId: viewer.companyId,
+          membershipId: viewer.membershipId,
+          projectId: project.id,
+          startedAt: new Date('2026-11-05T08:00:00Z'),
+          endedAt: new Date('2026-11-05T09:00:00Z'),
+          source: 'manual',
+          workDay: '2026-11-05',
+        })
+        .returning();
+      const span = { startedAt: '2026-11-05T08:00:00Z', endedAt: '2026-11-05T09:00:00Z', taskId: null };
+      const put = (over: Partial<EntryUpsert>) =>
+        upsertEntry(db, viewer, manual!.id, entry({ ...span, ...over }), NOW);
+      await expectCode(put({ source: 'desktop' }), 'entry_closed', 409);
+      await expectCode(put({ source: 'desktop', endedAt: '2026-11-05T10:00:00Z' }), 'entry_closed', 409);
+      await expectCode(put({ source: 'extension', endedAt: null }), 'entry_closed', 409);
+      await expectCode(put({ source: 'manual', endedAt: '2026-11-05T10:00:00Z' }), 'validation', 422);
+      expect(await entryRow(manual!.id)).toEqual(manual);
+    });
+
+    it("moving a running entry's start or source → validation; project changes are fine", async () => {
+      const { company, viewer, entry } = await world();
+      const a = randomUUID();
+      const start = entry({ startedAt: '2026-11-05T09:00:00Z' });
+      const running = await upsertEntry(db, viewer, a, start, NOW);
+      await expectCode(
+        upsertEntry(db, viewer, a, { ...start, startedAt: '2026-11-05T08:00:00Z' }, NOW),
+        'validation',
+        422,
+      );
+      await expectCode(
+        upsertEntry(db, viewer, a, { ...start, startedAt: '2026-11-05T09:30:00Z' }, NOW),
+        'validation',
+        422,
+      );
+      await expectCode(upsertEntry(db, viewer, a, { ...start, source: 'extension' }, NOW), 'validation', 422);
+      // nor while stopping it
+      await expectCode(
+        upsertEntry(
+          db,
+          viewer,
+          a,
+          { ...start, startedAt: '2026-11-05T08:00:00Z', endedAt: '2026-11-05T10:00:00Z' },
+          NOW,
+        ),
+        'validation',
+        422,
+      );
+      expect(await getRunningEntry(db, viewer)).toEqual(running);
+
+      // running → running with another project/task
+      const other = await addProject(company.id, 'Mobile');
+      const moved = await upsertEntry(
+        db,
+        viewer,
+        a,
+        { ...start, projectId: other.project.id, taskId: other.task.id },
+        NOW,
+      );
+      expect(moved).toEqual({ ...running, projectId: other.project.id, taskId: other.task.id });
+      // but not onto a task that belongs to a different project
+      await expectCode(
+        upsertEntry(db, viewer, a, { ...start, projectId: other.project.id }, NOW),
+        'not_found',
+        404,
+      );
+    });
+
+    it('new entries may not start more than 7 days ago', async () => {
+      const { viewer, entry } = await world();
+      const DAY = 24 * HOUR;
+      const at = (ms: number) => new Date(NOW.getTime() + ms).toISOString();
+      await expectCode(
+        upsertEntry(db, viewer, randomUUID(), entry({ startedAt: at(-7 * DAY - MIN) }), NOW),
+        'validation',
+        422,
+      );
+      await expectCode(
+        upsertEntry(
+          db,
+          viewer,
+          randomUUID(),
+          entry({ startedAt: at(-7 * DAY - 2 * HOUR), endedAt: at(-7 * DAY - HOUR) }),
+          NOW,
+        ),
+        'validation',
+        422,
+      );
+      await upsertEntry(
+        db,
+        viewer,
+        randomUUID(),
+        entry({ startedAt: at(-7 * DAY + MIN), endedAt: at(-7 * DAY + HOUR) }),
+        NOW,
+      );
+    });
+
+    it('the 7-day limit applies to new entries only', async () => {
+      const { viewer, entry } = await world();
+      const DAY = 24 * HOUR;
+      const startedAt = new Date(NOW.getTime() - 7 * DAY + HOUR);
+      const a = randomUUID();
+      const start = entry({ startedAt: startedAt.toISOString() });
+      await upsertEntry(db, viewer, a, start, NOW);
+      // two hours later the start is more than 7 days old; the stop, its retry and a stale start still work
+      const later = new Date(NOW.getTime() + 2 * HOUR);
+      const stop = { ...start, endedAt: later.toISOString() };
+      const stopped = await upsertEntry(db, viewer, a, stop, later);
+      expect(stopped.endedAt).toBe(new Date(startedAt.getTime() + DAY).toISOString());
+      expect(await upsertEntry(db, viewer, a, stop, later)).toEqual(stopped);
+      expect(await upsertEntry(db, viewer, a, start, later)).toEqual(stopped);
+    });
+
+    it("'0000-01-01T00:00:00Z' → 422", async () => {
+      const { viewer, entry } = await world();
+      await expectCode(
+        upsertEntry(db, viewer, randomUUID(), entry({ startedAt: '0000-01-01T00:00:00Z' }), NOW),
+        'validation',
+        422,
+      );
+      // and as the new start of an existing entry
+      const a = randomUUID();
+      await upsertEntry(db, viewer, a, entry(), NOW);
+      await expectCode(
+        upsertEntry(db, viewer, a, entry({ startedAt: '0000-01-01T00:00:00Z' }), NOW),
+        'validation',
+        422,
+      );
+    });
+  });
+
+  describe('24-hour clamp when closing a running entry', () => {
+    const START = new Date(NOW.getTime() - 60 * HOUR).toISOString(); // 2026-11-03T00:00Z
+    const PLUS_24 = '2026-11-04T00:00:00.000Z';
+
+    it('stopping a running entry that is 60 h old ends it at start + 24 h', async () => {
+      const { viewer, entry } = await world();
+      const a = randomUUID();
+      await upsertEntry(db, viewer, a, entry({ startedAt: START }), NOW);
+      const stop = entry({ startedAt: START, endedAt: NOW.toISOString() });
+      const stopped = await upsertEntry(db, viewer, a, stop, NOW);
+      expect(stopped.endedAt).toBe(PLUS_24);
+      expect((await entryRow(a))!.endedAt).toEqual(new Date(PLUS_24));
+      // a retry of the same stop is the same clamped answer, not a conflict
+      expect(await upsertEntry(db, viewer, a, stop, new Date(NOW.getTime() + MIN))).toEqual(stopped);
+    });
+
+    it('starting a new timer when the old one is 60 h old closes the old one at + 24 h', async () => {
+      const { viewer, entry, membership } = await world();
+      const old = randomUUID();
+      await upsertEntry(db, viewer, old, entry({ startedAt: START }), NOW);
+      const s = randomUUID();
+      await upsertEntry(db, viewer, s, entry({ startedAt: '2026-11-05T11:50:00Z' }), NOW);
+      expect((await entryRow(old))!.endedAt).toEqual(new Date(PLUS_24));
+      expect((await getRunningEntry(db, viewer))!.id).toBe(s);
+      expect(await closedOverlaps(membership.id)).toEqual([]);
+    });
+
+    it('a brand-new closed entry longer than 24 h is still rejected', async () => {
+      const { viewer, entry } = await world();
+      await expectCode(
+        upsertEntry(db, viewer, randomUUID(), entry({ startedAt: START, endedAt: NOW.toISOString() }), NOW),
+        'validation',
+        422,
+      );
+    });
+  });
+
   describe('recordBlocks', () => {
     async function withEntry(over: Partial<EntryUpsert> = {}) {
       const w = await world();
