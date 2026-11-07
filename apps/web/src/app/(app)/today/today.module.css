@@ -1,0 +1,361 @@
+/*
+ * Today, direction A "Time clock": ported from docs/design/dashboard-directions.html (.A) and the
+ * empty Today frame of docs/design/plan1-screens.html.
+ */
+
+/* ---------- head: date, summary, range switch ---------- */
+.head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 26px 28px 18px;
+}
+.title {
+  margin: 0;
+  font-stretch: 125%;
+  font-weight: 820;
+  font-size: 36px;
+  line-height: 1;
+  letter-spacing: -0.015em;
+}
+.lede {
+  margin: 8px 0 0;
+  color: var(--pencil);
+}
+.switch {
+  display: flex;
+  flex: none;
+  border: 1px solid var(--ink);
+  border-radius: 6px;
+  overflow: hidden;
+  font-size: 13px;
+}
+.switch > * {
+  padding: 6px 14px;
+  border: 0;
+  background: none;
+  white-space: nowrap;
+}
+.switch > button {
+  cursor: default;
+}
+.switch > .on {
+  background: var(--ink);
+  color: var(--enamel);
+}
+
+/* ---------- body: time card and To do ---------- */
+.body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 268px;
+  gap: 22px;
+  align-items: start;
+  padding: 0 28px 28px;
+}
+.solo {
+  grid-template-columns: minmax(0, 1fr);
+}
+.sheet {
+  background: var(--card);
+  border-radius: 8px;
+  padding: 6px 18px 14px;
+}
+
+/* ---------- the time card ---------- */
+.grid {
+  --who: 160px;
+  --tot: 84px;
+  position: relative;
+}
+.row {
+  display: grid;
+  grid-template-columns: var(--who) minmax(0, 1fr) var(--tot);
+  align-items: center;
+  min-height: 52px;
+  border-bottom: 1px solid var(--rule);
+}
+.scale {
+  min-height: 34px;
+  color: var(--pencil);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.track {
+  position: relative;
+  height: 30px;
+  background-image: linear-gradient(to right, var(--rule) 1px, transparent 1px);
+  background-size: calc(100% / var(--hours, 12)) 100%;
+}
+.scale .track {
+  height: 34px;
+  background: none;
+}
+.scale .track span {
+  position: absolute;
+  top: 9px;
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+
+.who {
+  min-width: 0;
+  padding-right: 12px;
+}
+.who b,
+.who span {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.who b {
+  font-weight: 600;
+}
+.who span {
+  color: var(--pencil);
+  font-size: 12.5px;
+}
+
+.seg {
+  position: absolute;
+  top: 6px;
+  height: 15px;
+  border-radius: 2px;
+}
+.work {
+  background: var(--ink);
+}
+.idle {
+  background: repeating-linear-gradient(-45deg, rgba(27, 36, 48, 0.55) 0 1.5px, transparent 1.5px 5px);
+}
+.shot {
+  position: absolute;
+  top: 24px;
+  width: 4px;
+  height: 4px;
+  margin-left: -2px;
+  border-radius: 1px;
+  background: var(--pencil);
+}
+
+/*
+ * A note starts at its time (--at) and runs right. When it would run past the end of the track
+ * (into the totals), the shrinking spacer slides it back left.
+ */
+.lane {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: flex-start;
+  pointer-events: none;
+}
+.lane::before {
+  content: '';
+  flex: 0 1 var(--at);
+}
+.note {
+  flex: none;
+  margin: 6px 0 0;
+  padding-right: 4px;
+  /* hour lines stop at the text instead of striking through it */
+  background: var(--card);
+  font-size: 12.5px;
+  line-height: 15px;
+  color: var(--pencil);
+  white-space: nowrap;
+}
+.after {
+  margin-left: 10px;
+}
+/* expected start: a tick on the start time, neutral before it is late, red once it is */
+.start,
+.warn {
+  margin-top: 2px;
+  padding-left: 10px;
+  border-left: 2px solid var(--pencil);
+  line-height: 26px;
+  /* the halo covers the track's full height, so no stubs of hour lines show around the tick */
+  box-shadow:
+    0 -2px 0 var(--card),
+    0 2px 0 var(--card);
+}
+.warn {
+  border-left-color: var(--red);
+  color: var(--red);
+  font-weight: 600;
+}
+
+.tot {
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.tot b {
+  display: block;
+  font-stretch: 112%;
+  font-weight: 700;
+  font-size: 16px;
+}
+.tot small {
+  display: block;
+  color: var(--pencil);
+  font-size: 12px;
+}
+.tot .low {
+  color: var(--red);
+  font-weight: 600;
+}
+
+.now {
+  position: absolute;
+  top: 4px;
+  bottom: 0;
+  left: calc(var(--who) + (100% - var(--who) - var(--tot)) * var(--at));
+  width: 2px;
+  margin-left: -1px;
+  background: var(--red);
+  pointer-events: none;
+}
+.now em {
+  position: absolute;
+  top: -2px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 2px 6px;
+  border-radius: 3px;
+  background: var(--red);
+  color: #fff;
+  font-style: normal;
+  font-weight: 700;
+  font-size: 11.5px;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- empty company ---------- */
+.empty {
+  padding: 20px 0 8px;
+}
+.empty p {
+  margin: 0;
+  max-width: 58ch;
+  font-size: 15px;
+}
+.acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+}
+.btn {
+  display: inline-flex;
+  align-items: center;
+  height: 42px;
+  padding: 0 18px;
+  border: 1px solid var(--ink);
+  border-radius: 6px;
+  background: var(--ink);
+  color: var(--card);
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.ghost {
+  background: transparent;
+  color: var(--ink);
+}
+
+/* ---------- legend ---------- */
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 20px;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+  color: var(--pencil);
+  font-size: 12.5px;
+}
+.legend i {
+  display: inline-block;
+  width: 18px;
+  height: 10px;
+  margin-right: 6px;
+  vertical-align: -1px;
+  border-radius: 2px;
+}
+.legend .keyManual {
+  border: 1.5px dashed var(--ink);
+}
+.legend .keyShot {
+  width: 4px;
+  height: 4px;
+  border-radius: 1px;
+  background: var(--pencil);
+}
+
+/* ---------- To do ---------- */
+.todoTitle {
+  margin: 4px 0 10px;
+  font-size: 15px;
+  font-weight: 700;
+}
+.todoNone {
+  margin: 0;
+  color: var(--pencil);
+}
+.todos {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.todo {
+  margin-bottom: 10px;
+  padding: 13px 14px;
+  border-left: 3px solid var(--ink);
+  border-radius: 8px;
+  background: var(--card);
+}
+.alert {
+  border-left-color: var(--red);
+}
+.todo p {
+  margin: 0;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.todo b {
+  font-weight: 700;
+}
+.todo small {
+  display: block;
+  margin-top: 3px;
+  color: var(--pencil);
+}
+
+@media (max-width: 960px) {
+  .body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .sheet {
+    overflow-x: auto;
+  }
+  .grid {
+    min-width: 620px;
+  }
+}
+@media (max-width: 720px) {
+  .head {
+    flex-wrap: wrap;
+    align-items: flex-start;
+    padding: 22px 16px 16px;
+  }
+  .title {
+    font-size: 30px;
+  }
+  .body {
+    padding: 0 16px 24px;
+  }
+}

@@ -4,6 +4,7 @@ import { teams } from '@/server/db/schema';
 import {
   assertCan,
   managedMembershipIds,
+  roleCan,
   visibleMembershipIds,
   type Action,
 } from '@/server/permissions';
@@ -172,5 +173,19 @@ describe('permissions', () => {
     expect(await can(v.manager, 'time.edit')).toBe(false);
     expect(await can(v.manager, 'approvals.decide')).toBe(true);
     expect(await can(v.a, 'approvals.decide')).toBe(false);
+  });
+});
+
+describe('roleCan', () => {
+  it('answers role capability without a database, as assertCan does without a target', () => {
+    const nav = (role: 'owner' | 'admin' | 'manager' | 'employee') =>
+      (['people.manage', 'projects.manage', 'settings.manage'] as const).filter((a) =>
+        roleCan(role, a),
+      );
+    expect(nav('owner')).toEqual(['people.manage', 'projects.manage', 'settings.manage']);
+    expect(nav('admin')).toEqual(['people.manage', 'projects.manage', 'settings.manage']);
+    expect(nav('manager')).toEqual(['projects.manage']);
+    expect(nav('employee')).toEqual([]);
+    expect(roleCan('employee', 'board.view')).toBe(true);
   });
 });

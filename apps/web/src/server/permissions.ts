@@ -42,6 +42,14 @@ const RULES: Record<Action, Rule> = {
   'billing.manage': { roles: ['owner'] },
 };
 
+/**
+ * Whether a role may take an action at all: no target, no I/O. For showing or hiding UI only;
+ * the server still checks every request with assertCan.
+ */
+export function roleCan(role: Role, action: Action): boolean {
+  return RULES[action].roles.includes(role);
+}
+
 /** Members (active or deactivated) of teams the viewer manages. Empty unless role is manager. */
 export async function managedMembershipIds(db: Db, viewer: Viewer): Promise<Set<string>> {
   if (viewer.role !== 'manager') return new Set();
@@ -101,7 +109,7 @@ export async function assertCan(
   targetMembershipId?: string,
 ): Promise<void> {
   const rule = RULES[action];
-  if (!rule.roles.includes(viewer.role)) throw new AppError('forbidden', 403);
+  if (!roleCan(viewer.role, action)) throw new AppError('forbidden', 403);
   if (targetMembershipId === undefined) return;
 
   let allowed: boolean;

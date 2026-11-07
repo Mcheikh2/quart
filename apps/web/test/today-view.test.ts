@@ -1,0 +1,225 @@
+import { describe, expect, it } from 'vitest';
+import type { BoardRow, BoardStatus } from '@/server/board';
+import {
+  axisHours,
+  axisPct,
+  buildSummary,
+  fillParts,
+  formatSince,
+  hourTicks,
+  initials,
+  isAlone,
+  isLowActivity,
+  nowPct,
+  rowNote,
+  spanBox,
+} from '@/app/(app)/today/view';
+
+// The mockup day: Thursday 5 November 2026 in Tunis (UTC+1), 08:00–20:00 local, now 14:32.
+const TZ = 'Africa/Tunis';
+const AXIS = { start: '2026-11-05T07:00:00.000Z', end: '2026-11-05T19:00:00.000Z' };
+const NOW = '2026-11-05T13:32:00.000Z';
+const local = (hhmm: string) => {
+  const [h, m] = hhmm.split(':').map(Number) as [number, number];
+  return new Date(Date.UTC(2026, 10, 5, h - 1, m)).toISOString();
+};
+
+const counts = (over: Partial<Record<BoardStatus, number>>): Record<BoardStatus, number> => ({
+  working: 0,
+  stopped: 0,
+  late: 0,
+  not_started: 0,
+  off: 0,
+  ...over,
+});
+
+function row(over: Partial<BoardRow>): BoardRow {
+  return {
+    membershipId: 'm1',
+    name: 'Nour Jaziri',
+    teams: ['Marketing'],
+    status: 'late',
+    segments: [],
+    screenshotTimes: [],
+    workedSeconds: 0,
+    activity: null,
+    expectedStart: local('09:00'),
+    stoppedAt: null,
+    ...over,
+  };
+}
+
+describe('axis positions', () => {
+  it('counts the whole hours of the axis', () => {
+    expect(axisHours(AXIS)).toBe(12);
+    expect(axisHours({ start: AXIS.start, end: '2026-11-06T00:00:00.000Z' })).toBe(17);
+  });
+
+  it('places an instant as a percentage of the axis span', () => {
+    expect(axisPct(AXIS, AXIS.start)).toBe(0);
+    expect(axisPct(AXIS, AXIS.end)).toBe(100);
+    expect(axisPct(AXIS, local('14:00'))).toBe(50);
+    expect(axisPct(AXIS, NOW)).toBeCloseTo(54.4444, 3);
+  });
+
+  it('clamps instants outside the axis', () => {
+    expect(axisPct(AXIS, local('06:30'))).toBe(0);
+    expect(axisPct(AXIS, local('21:00'))).toBe(100);
+  });
+
+  it('gives a span its left and width, clipped to the axis', () => {
+    const box = spanBox(AXIS, local('08:05'), local('12:27'));
+    expect(box.left).toBeCloseTo((5 / 720) * 100, 6);
+    expect(box.width).toBeCloseTo((262 / 720) * 100, 6);
+    expect(spanBox(AXIS, local('07:00'), local('09:00'))).toEqual({ left: 0, width: (60 / 720) * 100 });
+  });
+
+  it('places now only when it falls on the axis', () => {
+    expect(nowPct(AXIS, NOW)).toBeCloseTo(54.4444, 3);
+    expect(nowPct(AXIS, local('21:00'))).toBeNull();
+    expect(nowPct(AXIS, null)).toBeNull();
+  });
+});
+
+describe('hourTicks', () => {
+  it('labels every second hour on the viewer clock and hides the ones near now', () => {
+    const ticks = hourTicks(AXIS, TZ, NOW);
+    expect(ticks.map((t) => t.label)).toEqual(['08:00', '10:00', '12:00', '16:00', '18:00', '20:00']);
+    expect(ticks.map((t) => Math.round(t.pct * 1000) / 1000)).toEqual([
+      0, 16.667, 33.333, 66.667, 83.333, 100,
+    ]);
+  });
+
+  it('hides a label within 45 minutes of now, inclusive', () => {
+    expect(hourTicks(AXIS, TZ, local('14:45')).map((t) => t.label)).not.toContain('14:00');
+    expect(hourTicks(AXIS, TZ, local('14:46')).map((t) => t.label)).toContain('14:00');
+    expect(hourTicks(AXIS, TZ, local('15:15')).map((t) => t.label)).not.toContain('16:00');
+  });
+
+  it('keeps every label when now is off the axis', () => {
+    expect(hourTicks(AXIS, TZ, null)).toHaveLength(7);
+  });
+
+  it('starts on an even hour when the axis starts on an odd one', () => {
+    const axis = { start: local('07:00'), end: local('20:00') };
+    expect(hourTicks(axis, TZ, null)[0]).toEqual({ pct: (1 / 13) * 100, label: '08:00' });
+  });
+
+  it('spaces labels further apart on a long axis', () => {
+    // 06:00 to 24:00, 18 hours: every third hour
+    const axis = { start: local('06:00'), end: '2026-11-05T23:00:00.000Z' };
+    expect(hourTicks(axis, TZ, null).map((t) => t.label)).toEqual([
+      '06:00', '09:00', '12:00', '15:00', '18:00', '21:00', '00:00',
+    ]);
+  });
+
+  it('reads hours on the viewer clock, not UTC', () => {
+    const axis = { start: '2026-11-05T13:00:00.000Z', end: '2026-11-06T01:00:00.000Z' };
+    // 08:00–20:00 in Montréal (UTC-5 in November)
+    expect(hourTicks(axis, 'America/Toronto', null)[0]!.label).toBe('08:00');
+  });
+});
+
+describe('buildSummary', () => {
+  it('joins the non-zero counts, the first one with its noun', () => {
+    const c = counts({ working: 5, stopped: 1, late: 1, off: 1 });
+    expect(buildSummary('fr', c)).toBe(
+      "5 personnes au travail en ce moment, 1 à l'arrêt, 1 en retard, 1 en repos aujourd'hui.",
+    );
+    expect(buildSummary('en', c)).toBe('5 people working right now, 1 stopped, 1 late, 1 off today.');
+  });
+
+  it('puts the noun on whichever count comes first, singular for one', () => {
+    expect(buildSummary('fr', counts({ stopped: 1, not_started: 3 }))).toBe(
+      "1 personne à l'arrêt, 3 pas encore en poste.",
+    );
+    expect(buildSummary('en', counts({ stopped: 1, not_started: 3 }))).toBe(
+      '1 person stopped, 3 not in yet.',
+    );
+    expect(buildSummary('en', counts({ working: 1 }))).toBe('1 person working right now.');
+  });
+
+  it('is empty when every count is zero', () => {
+    expect(buildSummary('fr', counts({}))).toBe('');
+  });
+});
+
+describe('formatSince', () => {
+  // inside a sentence, so the number never wraps away from its unit
+  const nb = (s: string) => s.replace(/ /g, ' ');
+  it('formats the low-activity window', () => {
+    expect(formatSince('fr', 120)).toBe(nb('2 h'));
+    expect(formatSince('fr', 95)).toBe(nb('1 h 35'));
+    expect(formatSince('fr', 65)).toBe(nb('1 h 05'));
+    expect(formatSince('fr', 45)).toBe(nb('45 min'));
+    expect(formatSince('en', 120)).toBe('2h');
+    expect(formatSince('en', 95)).toBe(nb('1h 35m'));
+    expect(formatSince('en', 45)).toBe(nb('45 min'));
+  });
+});
+
+describe('isLowActivity', () => {
+  it('agrees with the percentage shown', () => {
+    expect(isLowActivity(0.58)).toBe(true);
+    expect(isLowActivity(0.594)).toBe(true);
+    expect(isLowActivity(0.596)).toBe(false); // shown as 60 %
+    expect(isLowActivity(0.74)).toBe(false);
+  });
+});
+
+describe('initials', () => {
+  it('takes the first letters of the first and last names', () => {
+    expect(initials('Malek Chebbi')).toBe('MC');
+    expect(initials('Marie-Clémentine Ben Abdallah-Lefèvre')).toBe('MA');
+    expect(initials('élodie durand')).toBe('ÉD');
+    expect(initials('  Hédi  ')).toBe('H');
+    expect(initials('')).toBe('');
+  });
+});
+
+describe('fillParts', () => {
+  it('splits a message around its placeholders', () => {
+    const b = { bold: 'Nour' };
+    expect(fillParts("{name} n'a pas pointé.", { name: b })).toEqual([b, " n'a pas pointé."]);
+    expect(fillParts('{name}: {activity} activity', { name: b, activity: '58%' })).toEqual([
+      b,
+      ': ',
+      '58%',
+      ' activity',
+    ]);
+    expect(fillParts('Hi {who}', {})).toEqual(['Hi {who}']);
+  });
+});
+
+describe('rowNote', () => {
+  it('flags a late row in red, except the viewer own row', () => {
+    expect(rowNote(row({ status: 'late' }), 'viewer')).toEqual({ kind: 'late', at: local('09:00') });
+    expect(rowNote(row({ status: 'late' }), 'm1')).toBeNull();
+  });
+
+  it('gives the expected start of a row not started yet', () => {
+    expect(rowNote(row({ status: 'not_started' }), 'viewer')).toEqual({
+      kind: 'start',
+      at: local('09:00'),
+    });
+    expect(rowNote(row({ status: 'not_started' }), 'm1')).toBeNull();
+  });
+
+  it('gives the stop time of a stopped row, own row included', () => {
+    const stopped = row({ status: 'stopped', stoppedAt: local('11:54') });
+    expect(rowNote(stopped, 'm1')).toEqual({ kind: 'stopped', at: local('11:54') });
+  });
+
+  it('has nothing for working and off rows', () => {
+    expect(rowNote(row({ status: 'working' }), 'viewer')).toBeNull();
+    expect(rowNote(row({ status: 'off', expectedStart: null }), 'viewer')).toBeNull();
+  });
+});
+
+describe('isAlone', () => {
+  it('is true when the only row is the viewer', () => {
+    expect(isAlone([row({ membershipId: 'me' })], 'me')).toBe(true);
+    expect(isAlone([], 'me')).toBe(true);
+    expect(isAlone([row({ membershipId: 'me' }), row({ membershipId: 'x' })], 'me')).toBe(false);
+  });
+});

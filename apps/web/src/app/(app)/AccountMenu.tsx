@@ -1,0 +1,59 @@
+'use client';
+
+import { useEffect, useRef } from 'react';
+import { logoutAction } from '../(auth)/actions';
+import s from './shell.module.css';
+
+interface Props {
+  initials: string;
+  name: string;
+  company: string;
+  label: string;
+  logout: string;
+}
+
+/**
+ * The initials avatar and its menu: who is signed in, and log out. A <details>, so it opens
+ * without JS; with JS, a click outside or Escape closes it.
+ */
+export function AccountMenu({ initials, name, company, label, logout }: Props) {
+  const ref = useRef<HTMLDetailsElement>(null);
+
+  useEffect(() => {
+    const onPointer = (e: PointerEvent) => {
+      const menu = ref.current;
+      if (menu?.open && !(e.target instanceof Node && menu.contains(e.target))) menu.open = false;
+    };
+    const onKey = (e: KeyboardEvent) => {
+      const menu = ref.current;
+      if (e.key !== 'Escape' || !menu?.open) return;
+      menu.open = false;
+      menu.querySelector('summary')?.focus();
+    };
+    document.addEventListener('pointerdown', onPointer);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('pointerdown', onPointer);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, []);
+
+  return (
+    <details ref={ref} className={s.account}>
+      <summary className={s.me} aria-label={label} title={name}>
+        {initials}
+      </summary>
+      <div className={s.menu}>
+        <p className={s.id}>
+          <b>{name}</b>
+          <span>{company}</span>
+        </p>
+        <form action={logoutAction}>
+          <button type="submit" className={s.item}>
+            {logout}
+          </button>
+        </form>
+      </div>
+    </details>
+  );
+}

@@ -57,6 +57,8 @@ export interface MockupIds {
   owner: Membership;
   people: Record<MockupPerson, Membership>;
   teams: Record<MockupTeam, Team>;
+  /** `opts.extra`, in order. */
+  extra: Membership[];
 }
 
 const TEAMS: Array<[MockupTeam, string]> = [
@@ -69,10 +71,19 @@ const TEAMS: Array<[MockupTeam, string]> = [
 ];
 
 /** `end` omitted: still running at `now`. `idle` ranges sit inside the entry (kept idle time). */
-interface PlannedEntry {
+export interface PlannedEntry {
   start: string;
   end?: string;
   idle?: Array<[string, string]>;
+}
+
+/** Someone added on top of the drawing, e.g. the demo seed's long-name member. */
+export interface ExtraPerson {
+  name: string;
+  /** A team of that name is created for them. */
+  team: string;
+  activity?: number;
+  entries: PlannedEntry[];
 }
 
 interface PlannedPerson {
@@ -149,7 +160,7 @@ const overlapMs = (a: number, b: number, c: number, d: number) =>
 
 export async function seedMockupDay(
   db: Db,
-  opts: { day: string; timezone: string; now: Date },
+  opts: { day: string; timezone: string; now: Date; extra?: ExtraPerson[] },
 ): Promise<MockupIds> {
   const { day, timezone, now } = opts;
   const nowMs = now.getTime();
@@ -183,15 +194,23 @@ export async function seedMockupDay(
   });
 
   const people = {} as Record<MockupPerson, Membership>;
+  const extra: Membership[] = [];
   const entryRows: Array<typeof timeEntries.$inferInsert> = [];
   const blockRows: Array<typeof activityBlocks.$inferInsert> = [];
   const shotRows: Array<typeof screenshots.$inferInsert> = [];
 
-  for (const person of PEOPLE) {
+  const everyone: Array<Omit<PlannedPerson, 'key' | 'team'> & { key?: MockupPerson; team: Team }> =
+    PEOPLE.map((p) => ({ ...p, team: teams[p.team] }));
+  for (const p of opts.extra ?? []) {
+    everyone.push({ ...p, team: await insertTeam(db, company.id, p.team) });
+  }
+
+  for (const person of everyone) {
     const user = await insertUser(db, { name: person.name, locale: 'fr' });
     const membership = await insertMembership(db, company.id, user.id, 'employee');
-    people[person.key] = membership;
-    await addTeamMember(db, teams[person.team], membership.id);
+    if (person.key) people[person.key] = membership;
+    else extra.push(membership);
+    await addTeamMember(db, person.team, membership.id);
     if (person.off) {
       await db.insert(schedules).values({
         companyId: company.id,
@@ -276,5 +295,5 @@ export async function seedMockupDay(
   if (blockRows.length) await db.insert(activityBlocks).values(blockRows);
   if (shotRows.length) await db.insert(screenshots).values(shotRows);
 
-  return { companyId: company.id, projectId: project!.id, owner, people, teams };
+  return { companyId: company.id, projectId: project!.id, owner, people, teams, extra };
 }

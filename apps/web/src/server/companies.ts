@@ -82,3 +82,13 @@ export async function signUpCompany(
     return { companyId: company!.id, userId: user!.id, membershipId: membership!.id };
   });
 }
+
+/** The company's display name ('' for an unknown id). */
+export async function companyName(db: Db, companyId: string): Promise<string> {
+  const [row] = await db
+    .select({ name: companies.name })
+    .from(companies)
+    .where(eq(companies.id, companyId))
+    .limit(1);
+  return row?.name ?? '';
+}
