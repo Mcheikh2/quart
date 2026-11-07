@@ -27,6 +27,10 @@ export const fr: Messages = {
       onLeave: '{count} en congé',
     },
   },
+  invite: {
+    subject: '{inviter} vous invite à rejoindre {company} sur Quart',
+    body: '{inviter} vous invite à rejoindre {company} sur Quart.\n\nOuvrez ce lien pour créer votre compte :\n{url}\n\nCe lien expire dans {days} jours.',
+  },
   legend: {
     work: 'Travail',
     idle: 'Inactif',

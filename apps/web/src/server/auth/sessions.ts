@@ -12,6 +12,10 @@ export const SESSION_LIFETIME_MS: Record<SessionKind, number> = {
 /** Sliding refresh happens at most this often. */
 export const REFRESH_AFTER_MS = 3_600_000;
 
+export function normalizeEmail(email: string): string {
+  return email.trim().toLowerCase();
+}
+
 export function hashToken(token: string): string {
   return createHash('sha256').update(token).digest('hex');
 }
@@ -54,7 +58,7 @@ export async function loginWithPassword(
   const [user] = await db
     .select({ id: users.id, passwordHash: users.passwordHash })
     .from(users)
-    .where(eq(users.email, email.trim().toLowerCase()))
+    .where(eq(users.email, normalizeEmail(email)))
     .limit(1);
   if (!user) {
     await verifyPassword(await getDummyHash(), password);

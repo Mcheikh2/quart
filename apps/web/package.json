@@ -17,12 +17,14 @@
     "@node-rs/argon2": "^2.2.2",
     "@quart/shared": "workspace:*",
     "drizzle-orm": "^0.45.4",
+    "luxon": "^3.7.2",
     "next": "16.4.5",
     "postgres": "^4.1.0",
     "react": "19.3.0",
     "react-dom": "19.3.0"
   },
   "devDependencies": {
+    "@types/luxon": "^3.7.6",
     "@types/node": "^20",
     "@types/react": "^19",
     "@types/react-dom": "^19",

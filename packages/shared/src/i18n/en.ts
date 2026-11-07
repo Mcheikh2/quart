@@ -24,6 +24,10 @@ export const en = {
       onLeave: '{count} on leave',
     },
   },
+  invite: {
+    subject: '{inviter} invited you to join {company} on Quart',
+    body: '{inviter} invited you to join {company} on Quart.\n\nOpen this link to create your account:\n{url}\n\nThe link expires in {days} days.',
+  },
   legend: {
     work: 'Work',
     idle: 'Idle',

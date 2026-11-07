@@ -1,0 +1,143 @@
+import { randomBytes } from 'node:crypto';
+import { and, eq, isNull } from 'drizzle-orm';
+import { t, type Locale } from '@quart/shared';
+import { audit } from '@/server/audit';
+import { hashPassword } from '@/server/auth/password';
+import { hashToken, normalizeEmail } from '@/server/auth/sessions';
+import type { Viewer } from '@/server/auth/viewer';
+import { isValidEmail, MIN_PASSWORD_LENGTH } from '@/server/companies';
+import type { Db } from '@/server/db/client';
+import { companies, invites, memberships, users } from '@/server/db/schema';
+import { AppError } from '@/server/errors';
+import { APP_URL, sendMail } from '@/server/mailer';
+import { assertCan } from '@/server/permissions';
+
+export const INVITE_DAYS = 7;
+const DAY_MS = 86_400_000;
+const INVITABLE_ROLES: readonly string[] = ['admin', 'manager', 'employee'];
+
+export async function createInvite(
+  db: Db,
+  viewer: Viewer,
+  input: { email: string; role: 'admin' | 'manager' | 'employee'; now: Date },
+): Promise<{ inviteId: string; token: string; url: string }> {
+  await assertCan(db, viewer, 'people.manage');
+  const email = normalizeEmail(input.email);
+  if (!isValidEmail(email)) throw new AppError('validation', 422);
+  if (!INVITABLE_ROLES.includes(input.role)) throw new AppError('validation', 422);
+
+  const [member] = await db
+    .select({ id: memberships.id })
+    .from(users)
+    .innerJoin(memberships, eq(memberships.userId, users.id))
+    .where(and(eq(users.email, email), eq(memberships.companyId, viewer.companyId)))
+    .limit(1);
+  if (member) throw new AppError('already_member', 409);
+
+  const [company] = await db
+    .select({ name: companies.name })
+    .from(companies)
+    .where(eq(companies.id, viewer.companyId))
+    .limit(1);
+  if (!company) throw new AppError('not_found', 404);
+
+  const token = randomBytes(32).toString('base64url');
+  const expiresAt = new Date(input.now.getTime() + INVITE_DAYS * DAY_MS);
+
+  const inviteId = await db.transaction(async (tx) => {
+    // Re-inviting replaces the pending invite: the old row is deleted so its link stops working.
+    await tx
+      .delete(invites)
+      .where(
+        and(
+          eq(invites.companyId, viewer.companyId),
+          eq(invites.email, email),
+          isNull(invites.acceptedAt),
+        ),
+      );
+    const [row] = await tx
+      .insert(invites)
+      .values({
+        companyId: viewer.companyId,
+        email,
+        role: input.role,
+        tokenHash: hashToken(token),
+        invitedByUserId: viewer.userId,
+        expiresAt,
+      })
+      .returning({ id: invites.id });
+    await audit(tx as unknown as Db, {
+      companyId: viewer.companyId,
+      actorUserId: viewer.userId,
+      action: 'invite.created',
+      targetType: 'invite',
+      targetId: row!.id,
+      meta: { email, role: input.role },
+    });
+    return row!.id;
+  });
+
+  const url = `${APP_URL}/invite/${token}`;
+  const vars = { inviter: viewer.name, company: company.name, url, days: INVITE_DAYS };
+  await sendMail({
+    to: email,
+    subject: t(viewer.locale, 'invite.subject', vars),
+    text: t(viewer.locale, 'invite.body', vars),
+  });
+  return { inviteId, token, url };
+}
+
+export async function acceptInvite(
+  db: Db,
+  input: { token: string; name: string; password: string; locale: Locale; now: Date },
+): Promise<{ userId: string; membershipId: string }> {
+  const name = input.name.trim();
+  if (!name) throw new AppError('validation', 422);
+  if (input.password.length < MIN_PASSWORD_LENGTH) throw new AppError('validation', 422);
+
+  const [invite] = await db
+    .select()
+    .from(invites)
+    .where(eq(invites.tokenHash, hashToken(input.token)))
+    .limit(1);
+  if (!invite) throw new AppError('not_found', 404);
+  if (invite.acceptedAt) throw new AppError('invite_used', 409);
+  if (invite.expiresAt.getTime() <= input.now.getTime()) throw new AppError('invite_expired', 409);
+
+  const passwordHash = await hashPassword(input.password);
+
+  return db.transaction(async (tx) => {
+    const email = normalizeEmail(invite.email);
+    const [existing] = await tx
+      .select({ id: users.id })
+      .from(users)
+      .where(eq(users.email, email))
+      .limit(1);
+    if (existing) throw new AppError('email_taken', 409);
+
+    // Conditional update guards against two concurrent accepts of the same invite.
+    const claimed = await tx
+      .update(invites)
+      .set({ acceptedAt: input.now })
+      .where(and(eq(invites.id, invite.id), isNull(invites.acceptedAt)))
+      .returning({ id: invites.id });
+    if (claimed.length === 0) throw new AppError('invite_used', 409);
+
+    const [user] = await tx
+      .insert(users)
+      .values({ email, passwordHash, name, locale: input.locale })
+      .returning({ id: users.id });
+    const [membership] = await tx
+      .insert(memberships)
+      .values({ companyId: invite.companyId, userId: user!.id, role: invite.role })
+      .returning({ id: memberships.id });
+    await audit(tx as unknown as Db, {
+      companyId: invite.companyId,
+      actorUserId: user!.id,
+      action: 'invite.accepted',
+      targetType: 'invite',
+      targetId: invite.id,
+    });
+    return { userId: user!.id, membershipId: membership!.id };
+  });
+}
