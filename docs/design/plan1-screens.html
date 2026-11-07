@@ -1,0 +1,708 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>Quart, premiers écrans</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,100..900&display=swap" rel="stylesheet">
+<style>
+  /* Direction A tokens. --rule-2 is a stronger hairline, used only for form-field borders. */
+  :root {
+    --enamel:#E7EBE6; --card:#F7F8F5; --ink:#1B2430; --pencil:#7D877E;
+    --rule:rgba(27,36,48,.13); --rule-2:rgba(27,36,48,.26); --red:#D23A2C;
+    --canvas:#D2D7D3; --canvas-text:#4C5650;
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--canvas); color:var(--ink); font:14px/1.45 "Archivo", system-ui, sans-serif; }
+  button, input, select { font:inherit; color:inherit; }
+  :focus-visible { outline:2px solid var(--ink); outline-offset:2px; }
+  @media (prefers-reduced-motion: reduce) { * { transition:none !important; } }
+
+  /* ───────── Page frame (not part of the product) ───────── */
+  .rv { max-width:1240px; margin:0 auto; padding:40px 20px 96px; }
+  .rv-head { display:flex; justify-content:space-between; align-items:flex-end; gap:24px; margin:0 2px 40px; }
+  .rv-head h1 { font-size:22px; font-weight:700; margin:0 0 6px; }
+  .rv-head p { margin:0; color:var(--canvas-text); max-width:72ch; }
+  .rv-lang { display:flex; align-items:center; gap:12px; color:var(--canvas-text); font-size:13px; white-space:nowrap; }
+  .rv-shot { margin-bottom:56px; }
+  .rv-cap { display:grid; grid-template-columns:24px auto 1fr; column-gap:10px; align-items:center; margin:0 2px 12px; }
+  .rv-n { width:24px; height:24px; border-radius:50%; background:var(--ink); color:var(--card); font-size:12px; font-weight:700; display:grid; place-items:center; font-variant-numeric:tabular-nums; }
+  .rv-cap h2 { font-size:16px; font-weight:700; margin:0; white-space:nowrap; }
+  .rv-route { color:var(--canvas-text); font-size:13px; }
+  .rv-cap p { grid-column:2 / -1; margin:3px 0 0; color:var(--canvas-text); font-size:13.5px; max-width:96ch; }
+  .rv-pair { display:grid; grid-template-columns:1fr 1fr; grid-template-rows:auto 1fr; column-gap:20px; }
+  .rv-pair .rv-shot { margin-bottom:0; grid-row:span 2; display:grid; grid-template-rows:subgrid; }
+  .rv-pair .rv-cap { align-self:start; }
+  .rv-pair .frame { display:flex; flex-direction:column; }
+  .rv-pair .frame > .A { flex:1; }
+  .rv-pair { margin-bottom:56px; }
+  .frame { border-radius:10px; overflow:hidden; box-shadow:0 0 0 1px rgba(27,36,48,.18); }
+  .frame-x { overflow-x:auto; border-radius:10px; }
+
+  /* ───────── Direction A ───────── */
+  .A { background:var(--enamel); color:var(--ink); font-size:14px; display:flow-root; }
+  .A.app { min-width:1140px; }
+  .A .top { display:flex; align-items:center; gap:30px; padding:16px 28px; border-bottom:1px solid var(--rule); }
+  .A .logo { font-stretch:125%; font-weight:850; font-size:21px; letter-spacing:-.01em; }
+  .A nav { display:flex; gap:22px; flex:1; }
+  .A nav a { color:var(--pencil); text-decoration:none; padding:4px 0; white-space:nowrap; }
+  .A nav a.on { color:var(--ink); font-weight:600; box-shadow:inset 0 -2px 0 var(--ink); }
+  .A .sp { flex:1; }
+  .lang { color:var(--pencil); font-size:13px; background:none; border:0; padding:4px 2px; cursor:pointer; }
+  html[lang=fr] .lang .l-fr, html[lang=en] .lang .l-en { color:var(--ink); font-weight:700; }
+  .A .me { width:30px; height:30px; border-radius:50%; background:var(--ink); color:var(--enamel); display:grid; place-items:center; font-size:12px; font-weight:600; flex:none; }
+
+  .A .head { padding:26px 28px 18px; display:flex; align-items:flex-end; justify-content:space-between; gap:24px; }
+  .A .t { font-stretch:125%; font-weight:820; font-size:36px; line-height:1; margin:0; letter-spacing:-.015em; }
+  .A .head p { margin:8px 0 0; color:var(--pencil); }
+  .A .body { display:grid; grid-template-columns:minmax(0,1fr) 300px; gap:22px; padding:0 28px 28px; align-items:start; }
+  .A .sheet { background:var(--card); border-radius:8px; padding:6px 18px 14px; }
+  .A h4 { margin:4px 0 10px; font-size:15px; font-weight:700; }
+  .A .h4row { display:flex; align-items:baseline; gap:10px; margin:30px 0 10px; }
+  .A .h4row h4 { margin:0; }
+  .A .h4row span { color:var(--pencil); font-size:13px; }
+  .A .muted { color:var(--pencil); }
+  .A .num { font-variant-numeric:tabular-nums; }
+
+  /* buttons and links */
+  .A .btn { font-size:13px; font-weight:600; border-radius:6px; padding:6px 12px; border:1px solid var(--ink); background:var(--ink); color:var(--card); cursor:pointer; white-space:nowrap; }
+  .A .btn.ghost { background:transparent; color:var(--ink); }
+  .A .btn.lg { font-size:14px; height:42px; padding:0 18px; }
+  .A .btn.block { width:100%; }
+  .A .link { color:var(--ink); font-weight:600; text-decoration:underline; text-underline-offset:3px; text-decoration-thickness:1px; cursor:pointer; }
+  .A .quiet { color:var(--pencil); font-size:13px; background:none; border:0; padding:0; cursor:pointer; white-space:nowrap; text-underline-offset:3px; }
+  .A .quiet:hover, .A .quiet.on { color:var(--ink); text-decoration:underline; }
+
+  /* segmented switch, as A's Jour / Semaine / Mois */
+  .switch { display:inline-flex; border:1px solid var(--ink); border-radius:6px; overflow:hidden; font-size:13px; background:transparent; }
+  .switch > * { padding:6px 14px; white-space:nowrap; border:0; background:none; cursor:pointer; text-align:center; }
+  .switch > .on { background:var(--ink); color:var(--enamel); }
+  .switch.full { display:flex; }
+  .switch.full > * { flex:1; padding-left:6px; padding-right:6px; }
+  .switch.cells > * { padding:7px 0; width:46px; }
+  .switch.cells > * + * { box-shadow:inset 1px 0 0 var(--rule-2); }
+  .switch.cells > .on + .on { box-shadow:inset 1px 0 0 rgba(247,248,245,.22); }
+  html[lang=fr] .switch .is-fr, html[lang=en] .switch .is-en { background:var(--ink); color:var(--enamel); }
+  .rv-lang .switch { background:var(--enamel); }
+
+  /* fields */
+  .A .field { display:block; }
+  .A .field + .field { margin-top:16px; }
+  .A .lbl { display:flex; justify-content:space-between; align-items:baseline; gap:12px; font-size:13px; font-weight:600; margin-bottom:6px; }
+  .A .lbl a { font-weight:400; color:var(--pencil); text-decoration:underline; text-underline-offset:3px; }
+  .A .inp { width:100%; height:40px; padding:0 12px; border:1px solid var(--rule-2); border-radius:6px; background:var(--card); font-variant-numeric:tabular-nums; }
+  .A .inp::placeholder { color:var(--pencil); opacity:1; }
+  .A .inp:focus, .A .inp.focus { outline:none; border-color:var(--ink); box-shadow:0 0 0 1px var(--ink); }
+  .A .inp.sm { height:32px; font-size:13px; padding:0 10px; }
+  .A select.inp { appearance:none; -webkit-appearance:none; padding-right:32px; cursor:pointer;
+    background:var(--card) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%231B2430' stroke-width='1.5'/%3E%3C/svg%3E") no-repeat right 12px center; }
+  .A select.inp.sm { padding-right:28px; background-position:right 10px center; }
+  .A .hint { margin:6px 0 0; color:var(--pencil); font-size:12.5px; }
+  .A .hint b { color:var(--ink); font-weight:600; font-variant-numeric:tabular-nums; }
+  .A .err { margin:10px 0 0; color:var(--red); font-weight:600; font-size:13px; border-left:2px solid var(--red); padding:2px 0 2px 10px; }
+  .A .ro { display:flex; justify-content:space-between; gap:12px; padding:11px 0; border-top:1px solid var(--rule); border-bottom:1px solid var(--rule); margin-bottom:20px; }
+  .A .ro span { color:var(--pencil); }
+  .A .ro b { font-weight:600; }
+
+  /* ───────── Auth: one centred column on enamel ───────── */
+  .auth-col { width:400px; max-width:calc(100% - 48px); margin:60px auto 72px; }
+  .auth-col .t { margin-bottom:12px; }
+  .auth-col .lede { color:var(--pencil); margin:0 0 30px; }
+  .auth-col .lede b { color:var(--ink); font-weight:600; }
+  .auth-col .btn.lg { margin-top:26px; width:100%; }
+  .auth-col .alt { margin:20px 0 0; color:var(--pencil); }
+  .auth-col .trust { margin:22px 0 0; color:var(--pencil); font-size:12.5px; }
+  .auth-col .gone { margin:4px 0 0; color:var(--red); font-weight:600; border-left:2px solid var(--red); padding:2px 0 2px 10px; }
+  .auth-col .gone + p { color:var(--pencil); margin:10px 0 0; }
+
+  /* ───────── Team ───────── */
+  .tbl .tr { display:grid; grid-template-columns:minmax(0,1fr) 124px 160px 140px 92px; gap:14px; align-items:center; min-height:56px; border-bottom:1px solid var(--rule); }
+  .tbl .tr:last-child { border-bottom:0; }
+  .tbl .th { min-height:36px; color:var(--pencil); font-size:12px; }
+  .tbl .who { min-width:0; }
+  .tbl .who b { display:block; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .tbl .who span { display:block; color:var(--pencil); font-size:12.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .tbl .who .you { display:inline-block; font-style:normal; margin-left:8px; font-size:11.5px; font-weight:600; color:var(--pencil); border:1px solid var(--rule-2); border-radius:4px; padding:0 5px; vertical-align:1px; }
+  .tbl .st small { display:block; color:var(--pencil); font-size:12px; }
+  .tbl .st { color:var(--pencil); font-size:13px; line-height:1.35; }
+  .tbl .st.pending { color:var(--ink); }
+  .tbl .tr.off .who b, .tbl .tr.off > div { color:var(--pencil); }
+  .tbl .act { text-align:right; }
+  .tbl .plain { padding-left:11px; }
+  .confirm { background:var(--enamel); border-left:3px solid var(--red); border-radius:0 6px 6px 0; padding:13px 16px 14px; margin:2px 0 12px; }
+  .confirm p { margin:0; max-width:74ch; }
+  .confirm p b { font-weight:700; }
+  .confirm .acts { display:flex; gap:8px; margin-top:12px; }
+  .teams .tr { grid-template-columns:150px 170px minmax(0,1fr) 76px; }
+  .teams .who span { white-space:normal; }
+  .teams .edit { display:block; background:rgba(27,36,48,.035); margin:0 -18px; padding:14px 18px 16px; border-bottom:1px solid var(--rule); }
+  .teams .edit .cols { display:grid; grid-template-columns:150px 170px minmax(0,1fr) 76px; gap:14px; align-items:start; }
+  .teams .edit .cols .who { padding-top:4px; }
+  .chip { display:inline-flex; align-items:center; gap:2px; height:28px; padding:0 2px 0 10px; border:1px solid var(--rule-2); border-radius:4px; font-size:13px; background:var(--card); margin:0 6px 6px 0; white-space:nowrap; }
+  .chip button { border:0; background:none; color:var(--pencil); width:22px; height:24px; cursor:pointer; font-size:15px; line-height:1; }
+  .teams .edit select.inp.sm { width:100%; max-width:200px; }
+  .teams .edit .foot { display:flex; align-items:center; gap:8px; margin-top:12px; }
+  .teams .edit .foot .hint { margin:0 0 0 10px; }
+  .newteam { display:flex; gap:8px; align-items:center; padding:14px 0 2px; }
+  .newteam .inp { max-width:260px; }
+
+  .A aside .panel { background:var(--card); border-radius:8px; padding:16px; }
+  .A aside .panel + h4 { margin-top:24px; }
+  .A aside .panel .btn.lg { margin-top:18px; }
+  .A aside .done { border-left:3px solid var(--ink); margin-top:12px; }
+  .A aside .done p { margin:0; line-height:1.45; overflow-wrap:anywhere; }
+  .A aside .done small { display:block; color:var(--pencil); margin-top:4px; font-size:12.5px; }
+  .A aside .done .copy { display:flex; flex-direction:column; align-items:flex-start; gap:8px; margin-top:12px; }
+  .A aside .done .copy .inp { width:100%; color:var(--ink); }
+
+  /* ───────── Projects ───────── */
+  .proj { padding:14px 0 12px; border-bottom:1px solid var(--rule); }
+  .proj:last-child { border-bottom:0; }
+  .proj-h { display:flex; align-items:baseline; gap:10px; }
+  .proj-h b { font-size:15px; font-weight:650; }
+  .proj-h .n { color:var(--pencil); font-size:12.5px; white-space:nowrap; }
+  .proj-h .acts { margin-left:auto; display:flex; gap:20px; }
+  .tasks { margin:6px 0 0; padding:0; list-style:none; }
+  .tasks li { display:flex; align-items:center; gap:12px; min-height:32px; padding:0 8px 0 0; font-size:13.5px; border-radius:4px; }
+  .tasks li::before { content:""; width:12px; height:1px; background:var(--rule-2); margin-left:4px; flex:none; }
+  .tasks li .quiet { margin-left:auto; visibility:hidden; }
+  .tasks li.hover { background:rgba(27,36,48,.045); }
+  .tasks li.hover .quiet { visibility:visible; }
+  .tasks li.add::before { background:none; }
+  .tasks li.add { padding:6px 0 2px; gap:8px; }
+  .tasks li.add::before { margin-right:4px; }
+  .tasks li.add .inp { max-width:300px; }
+  .archived { display:flex; align-items:baseline; gap:12px; margin-top:16px; padding:0 4px; }
+  .archived b { font-weight:600; display:inline-flex; align-items:center; gap:8px; cursor:pointer; }
+  .archived b::before { content:""; width:0; height:0; border-left:6px solid var(--ink); border-top:4.5px solid transparent; border-bottom:4.5px solid transparent; }
+  .archived span { color:var(--pencil); font-size:13px; }
+
+  /* ───────── Settings ───────── */
+  .sec h4 { margin-bottom:2px; }
+  .sec + .sec { margin-top:28px; }
+  .sec .sub { margin:0 0 10px; color:var(--pencil); font-size:13px; }
+  .sec h4 + .sheet { margin-top:10px; }
+  .co { display:grid; grid-template-columns:1fr 1fr; gap:20px; padding:14px 0 6px; }
+  .set { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:28px; align-items:center; padding:14px 0; border-bottom:1px solid var(--rule); }
+  .set:last-child { border-bottom:0; }
+  .set b { display:block; font-weight:600; }
+  .set p { margin:3px 0 0; color:var(--pencil); font-size:12.5px; max-width:74ch; }
+  .set .ctl { display:flex; align-items:center; gap:10px; justify-self:end; }
+  .set .ctl small { color:var(--pencil); font-size:12.5px; white-space:nowrap; }
+  .unit { display:inline-flex; align-items:center; height:34px; border:1px solid var(--rule-2); border-radius:6px; background:var(--card); }
+  .unit input { width:50px; border:0; background:none; text-align:right; padding:0 6px 0 10px; font-variant-numeric:tabular-nums; height:100%; }
+  .unit input:focus { outline:none; }
+  .unit span { padding-right:12px; color:var(--pencil); }
+  .sched { padding:14px 0 4px; }
+  .sched .ctrls { display:flex; flex-wrap:wrap; gap:24px; align-items:flex-end; }
+  .sched .tm { width:92px; text-align:center; }
+  .sched .next { margin-left:10px; color:var(--ink); font-size:13px; font-weight:600; white-space:nowrap; }
+  .sched .with-next { display:flex; align-items:center; }
+  .strip { position:relative; margin:22px 0 0; }
+  .strip .axis { position:relative; height:20px; color:var(--pencil); font-size:12px; font-variant-numeric:tabular-nums; }
+  .strip .axis span { position:absolute; top:0; transform:translateX(-50%); white-space:nowrap; }
+  .strip .axis span:first-child { transform:none; }
+  .strip .axis span:last-child { transform:translateX(-100%); }
+  .strip .track { position:relative; height:30px; background-image:linear-gradient(to right, var(--rule) 1px, transparent 1px); background-size:calc(100% / 24) 100%; border-right:1px solid var(--rule); }
+  .strip .seg { position:absolute; top:7px; height:15px; background:var(--ink); border-radius:2px; }
+  .strip .mid { position:absolute; top:-22px; bottom:-6px; width:0; border-left:1.5px solid var(--ink); }
+  .strip .axis b { color:var(--ink); font-weight:700; margin-right:4px; }
+  .strip .axis .at-mid { transform:none; padding-left:7px; }
+  .strip .under { position:relative; height:22px; margin-top:6px; font-size:12px; color:var(--pencil); }
+  .strip .under span { position:absolute; top:0; white-space:nowrap; padding-left:8px; border-left:1px solid var(--rule-2); line-height:18px; }
+  .sched .sum { margin:14px 0 0; }
+  .sched .sum b { font-weight:600; }
+  .sched .hint { max-width:72ch; }
+  .rules { margin:12px 0 0; padding:0; list-style:none; }
+  .rules li { padding:9px 0; border-top:1px solid var(--rule); }
+  .rules li:first-child { border-top:0; }
+  .save { display:flex; align-items:center; gap:14px; margin-top:22px; }
+  .what p { margin:0; }
+  .what .lead { color:var(--pencil); font-size:13px; margin-bottom:8px; }
+  .what ul { margin:0; padding:0; list-style:none; }
+  .what li { padding:8px 0; border-top:1px solid var(--rule); line-height:1.4; }
+  .what li:first-child { border-top:0; }
+  .what .never { margin-top:16px; color:var(--ink); font-weight:600; }
+  .what .foot { color:var(--pencil); font-size:12.5px; margin-top:16px; padding-top:12px; border-top:1px solid var(--rule); }
+  .nightframe { padding:28px; }
+  #night .frame { max-width:878px; }
+
+  /* ───────── Today (time card) ───────── */
+  .tc { position:relative; }
+  .tc .row { display:grid; grid-template-columns:160px 1fr 84px; align-items:center; min-height:52px; border-bottom:1px solid var(--rule); }
+  .tc .row:last-child { border-bottom:0; }
+  .tc .scale { min-height:34px; color:var(--pencil); font-size:12px; font-variant-numeric:tabular-nums; }
+  .tc .scale .track { background:none; height:34px; }
+  .tc .scale .track span { position:absolute; top:9px; transform:translateX(-50%); }
+  .tc .who b { display:block; font-weight:600; }
+  .tc .who span { color:var(--pencil); font-size:12.5px; }
+  .tc .track { position:relative; height:30px; background-image:linear-gradient(to right, var(--rule) 1px, transparent 1px); background-size:calc(100% / 12) 100%; }
+  .tc .tot { text-align:right; font-variant-numeric:tabular-nums; }
+  .tc .tot b { display:block; font-stretch:112%; font-weight:700; font-size:16px; }
+  .tc .tot small { color:var(--pencil); font-size:12px; }
+  .tc .now { position:absolute; top:4px; bottom:0; width:2px; background:var(--red); pointer-events:none; }
+  .tc .now em { position:absolute; top:-2px; left:50%; transform:translateX(-50%); background:var(--red); color:#fff; font-style:normal; font-weight:700; font-size:11.5px; padding:2px 6px; border-radius:3px; font-variant-numeric:tabular-nums; }
+  .empty { border-top:1px solid var(--rule); padding:20px 0 8px; }
+  .empty p { margin:0; font-size:15px; max-width:58ch; }
+  .empty .acts { display:flex; gap:8px; margin-top:14px; }
+  .legend { display:flex; gap:20px; margin-top:12px; color:var(--pencil); font-size:12.5px; }
+  .legend i { display:inline-block; width:18px; height:10px; margin-right:6px; vertical-align:-1px; border-radius:2px; }
+
+  @media (max-width:900px) {
+    .rv-head { flex-direction:column; align-items:flex-start; }
+    .rv-pair { grid-template-columns:1fr; }
+    .rv-pair .rv-shot + .rv-shot { margin-top:56px; }
+  }
+</style>
+</head>
+<body>
+<div class="rv">
+
+  <header class="rv-head">
+    <div>
+      <h1 data-en="First screens">Premiers écrans</h1>
+      <p data-en="Sign up, log in, invitation, Team, Projects, Settings and an empty Today, all in direction A.">Inscription, connexion, invitation, Équipe, Projets, Paramètres et Aujourd'hui sans données, tous dans la direction A.</p>
+    </div>
+    <div class="rv-lang">
+      <span data-en="Screen language">Langue des écrans</span>
+      <div class="switch" role="group"><button type="button" class="is-fr" data-set-lang="fr">FR</button><button type="button" class="is-en" data-set-lang="en">EN</button></div>
+    </div>
+  </header>
+
+  <!-- 1 · Sign up -->
+  <section class="rv-shot" id="signup">
+    <div class="rv-cap"><span class="rv-n">1</span><h2 data-en="Sign up">Inscription</h2><span class="rv-route">/signup</span>
+      <p data-en="One column on enamel, no marketing. The time zone comes from the browser and stays editable. The password field shows its focus state.">Une colonne sur fond émail, sans marketing. Le fuseau horaire vient du navigateur et reste modifiable. Le champ mot de passe montre l'état focus.</p></div>
+    <div class="frame"><div class="A">
+      <div class="top"><span class="logo">Quart</span><span class="sp"></span><button type="button" class="lang"><span class="l-fr">FR</span> / <span class="l-en">EN</span></button></div>
+      <div class="auth-col">
+        <h1 class="t" data-en="Sign up">Inscription</h1>
+        <p class="lede" data-en="14-day free trial with every feature. No card needed.">Essai gratuit de 14 jours avec toutes les fonctions. Pas de carte bancaire.</p>
+        <label class="field"><span class="lbl" data-en="Company name">Nom de l'entreprise</span><input class="inp" value="Medina Digital"></label>
+        <label class="field"><span class="lbl" data-en="Your name">Votre nom</span><input class="inp" value="Mehdi Chérif"></label>
+        <label class="field"><span class="lbl" data-en="Work email">E-mail professionnel</span><input class="inp" type="email" value="mehdi@medina-digital.tn"></label>
+        <label class="field"><span class="lbl" data-en="Password">Mot de passe</span><input class="inp focus" type="password" value="carthage-2026">
+          <span class="hint" style="display:block" data-en="At least 10 characters.">10 caractères minimum.</span></label>
+        <label class="field"><span class="lbl" data-en="Time zone">Fuseau horaire</span>
+          <select class="inp"><option>Tunis (UTC+01:00)</option><option>Paris (UTC+01:00)</option></select>
+          <span class="hint" style="display:block" data-en="From your browser: it's <b>14:32</b> in Tunis.">Repris de votre navigateur&nbsp;: il est <b>14:32</b> à Tunis.</span></label>
+        <div class="field"><span class="lbl" data-en="Language">Langue</span>
+          <div class="switch"><span class="is-fr">Français</span><span class="is-en">English</span></div></div>
+        <button type="button" class="btn lg" data-en="Start free trial">Commencer l'essai gratuit</button>
+        <p class="alt" data-en="Already have an account? <a class='link'>Log in</a>">Vous avez déjà un compte&nbsp;? <a class="link">Se connecter</a></p>
+      </div>
+    </div></div>
+  </section>
+
+  <!-- 2, 3 · Log in -->
+  <div class="rv-pair">
+    <section class="rv-shot" id="login">
+      <div class="rv-cap"><span class="rv-n">2</span><h2 data-en="Log in">Connexion</h2><span class="rv-route">/login</span>
+        <p data-en="Same column as sign-up.">Même colonne que l'inscription.</p></div>
+      <div class="frame"><div class="A">
+        <div class="top"><span class="logo">Quart</span><span class="sp"></span><button type="button" class="lang"><span class="l-fr">FR</span> / <span class="l-en">EN</span></button></div>
+        <div class="auth-col">
+          <h1 class="t" data-en="Log in">Connexion</h1>
+          <p class="lede" style="margin-bottom:26px" data-en="On the web dashboard. The desktop app has its own sign-in.">Sur le tableau de bord web. L'application de bureau a sa propre connexion.</p>
+          <label class="field"><span class="lbl" data-en="Email">E-mail</span><input class="inp" type="email" data-en-ph="you@company.com" placeholder="vous@entreprise.fr"></label>
+          <label class="field"><span class="lbl"><span data-en="Password">Mot de passe</span><a data-en="Forgot password?">Mot de passe oublié&nbsp;?</a></span><input class="inp" type="password"></label>
+          <button type="button" class="btn lg" data-en="Log in">Se connecter</button>
+          <p class="alt" data-en="New to Quart? <a class='link'>Sign your company up</a>">Pas encore de compte&nbsp;? <a class="link">Inscrire votre entreprise</a></p>
+        </div>
+      </div></div>
+    </section>
+    <section class="rv-shot" id="login-error">
+      <div class="rv-cap"><span class="rv-n">3</span><h2 data-en="Log in, error">Connexion, erreur</h2><span class="rv-route">/login</span>
+        <p data-en="We can't say which field is wrong, so the message sits under the password, in red. The email is kept, the password is cleared.">On ne peut pas dire quel champ est faux&nbsp;: le message s'affiche sous le mot de passe, en rouge. L'e-mail reste rempli, le mot de passe est vidé.</p></div>
+      <div class="frame"><div class="A">
+        <div class="top"><span class="logo">Quart</span><span class="sp"></span><button type="button" class="lang"><span class="l-fr">FR</span> / <span class="l-en">EN</span></button></div>
+        <div class="auth-col">
+          <h1 class="t" data-en="Log in">Connexion</h1>
+          <p class="lede" style="margin-bottom:26px" data-en="On the web dashboard. The desktop app has its own sign-in.">Sur le tableau de bord web. L'application de bureau a sa propre connexion.</p>
+          <label class="field"><span class="lbl" data-en="Email">E-mail</span><input class="inp" type="email" value="sara.mansour@medina-digital.tn"></label>
+          <label class="field"><span class="lbl"><span data-en="Password">Mot de passe</span><a data-en="Forgot password?">Mot de passe oublié&nbsp;?</a></span><input class="inp focus" type="password"></label>
+          <p class="err" data-en="Wrong email or password.">E-mail ou mot de passe incorrect.</p>
+          <button type="button" class="btn lg" data-en="Log in">Se connecter</button>
+          <p class="alt" data-en="New to Quart? <a class='link'>Sign your company up</a>">Pas encore de compte&nbsp;? <a class="link">Inscrire votre entreprise</a></p>
+        </div>
+      </div></div>
+    </section>
+  </div>
+
+  <!-- 4, 5 · Accept invite -->
+  <div class="rv-pair">
+    <section class="rv-shot" id="invite">
+      <div class="rv-cap"><span class="rv-n">4</span><h2 data-en="Accept invitation">Accepter l'invitation</h2><span class="rv-route">/invite/…</span>
+        <p data-en="The email and role come from the invitation and can't be changed here. One plain line says what Quart tracks.">L'e-mail et le rôle viennent de l'invitation et ne se modifient pas ici. Une ligne dit simplement ce que Quart suit.</p></div>
+      <div class="frame"><div class="A">
+        <div class="top"><span class="logo">Quart</span><span class="sp"></span><button type="button" class="lang"><span class="l-fr">FR</span> / <span class="l-en">EN</span></button></div>
+        <div class="auth-col">
+          <h1 class="t">Invitation</h1>
+          <p class="lede" data-en="<b>Mehdi Chérif</b> invited you to join <b>Medina Digital</b> on Quart.">
+            <b>Mehdi Chérif</b> vous invite à rejoindre <b>Medina Digital</b> sur Quart.</p>
+          <div class="ro"><span data-en="Email">E-mail</span><b>nour.jaziri@medina-digital.tn</b></div>
+          <div class="ro" style="margin-top:-21px"><span data-en="Role">Rôle</span><b data-en="Member">Membre</b></div>
+          <label class="field"><span class="lbl" data-en="Your name">Votre nom</span><input class="inp" data-en-ph="First and last name" placeholder="Prénom et nom"></label>
+          <label class="field"><span class="lbl" data-en="Choose a password">Choisissez un mot de passe</span><input class="inp" type="password">
+            <span class="hint" style="display:block" data-en="At least 10 characters.">10 caractères minimum.</span></label>
+          <button type="button" class="btn lg" data-en="Join Medina Digital">Rejoindre Medina Digital</button>
+          <p class="trust" data-en="Quart only tracks your time while your timer is running, and you can see everything it records about you.">Quart ne suit votre temps que lorsque votre minuteur tourne, et vous voyez tout ce qui est enregistré sur vous.</p>
+        </div>
+      </div></div>
+    </section>
+    <section class="rv-shot" id="invite-expired">
+      <div class="rv-cap"><span class="rv-n">5</span><h2 data-en="Invitation expired">Invitation expirée</h2><span class="rv-route">/invite/…</span>
+        <p data-en="Links last 7 days. No form: the only fix is a new link from whoever sent it.">Les liens durent 7 jours. Pas de formulaire&nbsp;: la seule solution est un nouveau lien envoyé par la personne qui invite.</p></div>
+      <div class="frame"><div class="A">
+        <div class="top"><span class="logo">Quart</span><span class="sp"></span><button type="button" class="lang"><span class="l-fr">FR</span> / <span class="l-en">EN</span></button></div>
+        <div class="auth-col">
+          <h1 class="t" data-en="Link expired">Lien expiré</h1>
+          <p class="lede" style="margin-bottom:22px" data-en="Invitation to join <b>Medina Digital</b>.">Invitation à rejoindre <b>Medina Digital</b>.</p>
+          <p class="gone" data-en="This invitation expired on 2 November.">Cette invitation a expiré le 2&nbsp;novembre.</p>
+          <p data-en="Ask Mehdi Chérif to send you a new one.">Demandez à Mehdi Chérif de vous en envoyer une nouvelle.</p>
+          <p class="alt" style="margin-top:30px" data-en="Already have an account? <a class='link'>Log in</a>">Vous avez déjà un compte&nbsp;? <a class="link">Se connecter</a></p>
+        </div>
+      </div></div>
+    </section>
+  </div>
+
+  <!-- 6 · Team -->
+  <section class="rv-shot" id="team">
+    <div class="rv-cap"><span class="rv-n">6</span><h2 data-en="Team">Équipe</h2><span class="rv-route">/team</span>
+      <p data-en="Three states at once: Karim Haddad is being deactivated (confirmation in the row), an invitation for Ines Belhadj has just been created (link on the right, since emails aren't sent yet), and the Design team is being edited.">Trois états en même temps&nbsp;: Karim Haddad est en cours de désactivation (confirmation dans la ligne), l'invitation d'Ines Belhadj vient d'être créée (lien à droite, car les e-mails ne partent pas encore) et l'équipe Design est en modification.</p></div>
+    <div class="frame-x frame"><div class="A app">
+      <div class="top">
+        <span class="logo">Quart</span>
+        <nav><a data-en="Today">Aujourd'hui</a><a data-en="Timesheets">Feuilles de temps</a><a data-en="Screenshots">Captures</a><a data-en="Reports">Rapports</a><a data-en="Projects">Projets</a><a class="on" data-en="Team">Équipe</a><a data-en="Settings">Paramètres</a></nav>
+        <button type="button" class="lang"><span class="l-fr">FR</span> / <span class="l-en">EN</span></button><span class="me">MC</span>
+      </div>
+      <div class="head">
+        <div><h1 class="t" data-en="Team">Équipe</h1><p data-en="9 active people, 1 pending invitation, 1 deactivated account.">9 personnes actives, 1 invitation en attente, 1 compte désactivé.</p></div>
+      </div>
+      <div class="body">
+        <div>
+          <div class="sheet tbl">
+            <div class="tr th"><div data-en="Person">Personne</div><div data-en="Role">Rôle</div><div data-en="Teams">Équipes</div><div data-en="Status">Statut</div><div></div></div>
+            <div class="tr"><div class="who"><b>Mehdi Chérif<em class="you" data-en="You">Vous</em></b><span>mehdi@medina-digital.tn</span></div><div class="plain" data-en="Owner">Propriétaire</div><div class="muted" data-en="No team">Sans équipe</div><div class="st" data-en="Active">Compte actif</div><div></div></div>
+            <div class="tr"><div class="who"><b>Sara Mansour</b><span>sara.mansour@medina-digital.tn</span></div><div><select class="inp sm"><option>Admin</option></select></div><div>Support</div><div class="st" data-en="Active">Compte actif</div><div class="act"><button type="button" class="quiet" data-en="Deactivate">Désactiver</button></div></div>
+            <div class="tr"><div class="who"><b>Hédi Gharbi</b><span>hedi.gharbi@medina-digital.tn</span></div><div><select class="inp sm"><option>Manager</option></select></div><div data-en="Development, Design">Développement, Design</div><div class="st" data-en="Active">Compte actif</div><div class="act"><button type="button" class="quiet" data-en="Deactivate">Désactiver</button></div></div>
+            <div class="tr"><div class="who"><b>Youssef Ben Ali</b><span>youssef.benali@medina-digital.tn</span></div><div><select class="inp sm"><option data-en="Member">Membre</option></select></div><div>Design</div><div class="st" data-en="Active">Compte actif</div><div class="act"><button type="button" class="quiet" data-en="Deactivate">Désactiver</button></div></div>
+            <div class="tr"><div class="who"><b>Amine Khelifi</b><span>amine.khelifi@medina-digital.tn</span></div><div><select class="inp sm"><option data-en="Member">Membre</option></select></div><div data-en="Development">Développement</div><div class="st" data-en="Active">Compte actif</div><div class="act"><button type="button" class="quiet" data-en="Deactivate">Désactiver</button></div></div>
+            <div class="tr"><div class="who"><b>Camille Roux</b><span>camille.roux@medina-digital.tn</span></div><div><select class="inp sm"><option data-en="Member">Membre</option></select></div><div data-en="Sales">Ventes</div><div class="st" data-en="Active">Compte actif</div><div class="act"><button type="button" class="quiet" data-en="Deactivate">Désactiver</button></div></div>
+            <div class="tr" style="border-bottom:0"><div class="who"><b>Karim Haddad</b><span>karim.haddad@medina-digital.tn</span></div><div><select class="inp sm"><option data-en="Member">Membre</option></select></div><div>Support</div><div class="st" data-en="Active">Compte actif</div><div class="act"><button type="button" class="quiet on" data-en="Deactivate">Désactiver</button></div></div>
+            <div class="confirm">
+              <p data-en="<b>Deactivate Karim Haddad?</b> They won't be able to log in or track time any more. Their history stays in reports, and their seat is freed."><b>Désactiver Karim Haddad&nbsp;?</b> Cette personne ne pourra plus se connecter ni suivre son temps. Son historique reste dans les rapports et sa place est libérée.</p>
+              <div class="acts"><button type="button" class="btn" data-en="Deactivate account">Désactiver le compte</button><button type="button" class="btn ghost" data-en="Cancel">Annuler</button></div>
+            </div>
+            <div class="tr" style="border-top:1px solid var(--rule)"><div class="who"><b>Nour Jaziri</b><span>nour.jaziri@medina-digital.tn</span></div><div><select class="inp sm"><option data-en="Member">Membre</option></select></div><div>Marketing</div><div class="st" data-en="Active">Compte actif</div><div class="act"><button type="button" class="quiet" data-en="Deactivate">Désactiver</button></div></div>
+            <div class="tr"><div class="who"><b>Lina Trabelsi</b><span>lina.trabelsi@medina-digital.tn</span></div><div><select class="inp sm"><option data-en="Member">Membre</option></select></div><div>Finance</div><div class="st" data-en="Active">Compte actif</div><div class="act"><button type="button" class="quiet" data-en="Deactivate">Désactiver</button></div></div>
+            <div class="tr"><div class="who"><b>ines.belhadj@medina-digital.tn</b><span data-en="No account yet">Pas encore de compte</span></div><div class="plain" data-en="Member">Membre</div><div class="muted">–</div><div class="st pending" data-en="Invitation pending<small>expires 12 November</small>">Invitation en attente<small>expire le 12&nbsp;novembre</small></div><div class="act"><button type="button" class="quiet" data-en="Copy link">Copier le lien</button></div></div>
+            <div class="tr off"><div class="who"><b>Walid Mejri</b><span>walid.mejri@medina-digital.tn</span></div><div class="plain" data-en="Member">Membre</div><div>Support</div><div class="st" data-en="Deactivated<small>on 2 October</small>">Compte désactivé<small>le 2&nbsp;octobre</small></div><div></div></div>
+          </div>
+
+          <div class="h4row"><h4 data-en="Teams">Équipes</h4><span data-en="6 teams">6 équipes</span></div>
+          <div class="sheet tbl teams">
+            <div class="tr th"><div data-en="Team">Équipe</div><div data-en="Managers">Managers</div><div data-en="Members">Membres</div><div></div></div>
+            <div class="edit">
+              <div class="cols">
+                <div class="who"><b>Design</b><span data-en="2 people">2 personnes</span></div>
+                <div>
+                  <span class="chip">Hédi Gharbi<button type="button" aria-label="Retirer">×</button></span><br>
+                  <select class="inp sm"><option data-en="Add someone">Ajouter une personne</option></select></div>
+                <div>
+                  <span class="chip">Youssef Ben Ali<button type="button" aria-label="Retirer">×</button></span><span class="chip">Hédi Gharbi<button type="button" aria-label="Retirer">×</button></span><br>
+                  <select class="inp sm"><option data-en="Add someone">Ajouter une personne</option></select></div>
+                <div></div>
+              </div>
+              <div class="foot"><button type="button" class="btn" data-en="Save team">Enregistrer l'équipe</button><button type="button" class="btn ghost" data-en="Cancel">Annuler</button>
+                <p class="hint" data-en="Managers see and approve time for the members of their teams.">Les managers voient et approuvent le temps des membres de leurs équipes.</p></div>
+            </div>
+            <div class="tr"><div class="who"><b data-en="Development">Développement</b><span data-en="2 people">2 personnes</span></div><div>Hédi Gharbi</div><div>Amine Khelifi, Hédi Gharbi</div><div class="act"><button type="button" class="quiet" data-en="Edit">Modifier</button></div></div>
+            <div class="tr"><div class="who"><b>Finance</b><span data-en="1 person">1 personne</span></div><div class="muted" data-en="No manager yet">Pas encore de manager</div><div>Lina Trabelsi</div><div class="act"><button type="button" class="quiet" data-en="Edit">Modifier</button></div></div>
+            <div class="tr"><div class="who"><b>Marketing</b><span data-en="1 person">1 personne</span></div><div>Sara Mansour</div><div>Nour Jaziri</div><div class="act"><button type="button" class="quiet" data-en="Edit">Modifier</button></div></div>
+            <div class="tr"><div class="who"><b>Support</b><span data-en="2 people">2 personnes</span></div><div>Sara Mansour</div><div>Karim Haddad, Sara Mansour</div><div class="act"><button type="button" class="quiet" data-en="Edit">Modifier</button></div></div>
+            <div class="tr"><div class="who"><b data-en="Sales">Ventes</b><span data-en="1 person">1 personne</span></div><div class="muted" data-en="No manager yet">Pas encore de manager</div><div>Camille Roux</div><div class="act"><button type="button" class="quiet" data-en="Edit">Modifier</button></div></div>
+            <div class="newteam"><input class="inp sm" data-en-ph="New team name" placeholder="Nom de la nouvelle équipe"><button type="button" class="btn ghost" data-en="Create team">Créer l'équipe</button></div>
+          </div>
+        </div>
+
+        <aside>
+          <h4 data-en="Invite someone">Inviter une personne</h4>
+          <div class="panel">
+            <label class="field"><span class="lbl" data-en="Email">E-mail</span><input class="inp" type="email" data-en-ph="first.last@medina-digital.tn" placeholder="prenom.nom@medina-digital.tn"></label>
+            <div class="field"><span class="lbl" data-en="Role">Rôle</span>
+              <div class="switch full"><span class="on" data-en="Member">Membre</span><span>Manager</span><span>Admin</span></div>
+              <p class="hint" data-en="Tracks their own time and sees only their own data.">Suit son temps et ne voit que ses propres données.</p></div>
+            <button type="button" class="btn lg block" data-en="Send invitation">Envoyer l'invitation</button>
+          </div>
+          <div class="panel done">
+            <p data-en="Invitation created for <b>ines.belhadj@medina-digital.tn</b>.">Invitation créée pour <b>ines.belhadj@medina-digital.tn</b>.</p>
+            <small data-en="Emails aren't sent yet. Send this link yourself, by email or message. It expires in 7 days.">Les e-mails ne partent pas encore. Envoyez ce lien vous-même, par e-mail ou message. Il expire dans 7 jours.</small>
+            <div class="copy"><input class="inp sm" readonly value="quart.app/invite/9fK2xQ7bLm4T"><button type="button" class="btn" data-en="Copy link">Copier le lien</button></div>
+          </div>
+        </aside>
+      </div>
+    </div></div>
+  </section>
+
+  <!-- 7 · Projects -->
+  <section class="rv-shot" id="projects">
+    <div class="rv-cap"><span class="rv-n">7</span><h2 data-en="Projects">Projets</h2><span class="rv-route">/projects</span>
+      <p data-en="Adding a task is open on “Website redesign”. The pointer is over “Mobile testing”, which reveals its archive action. Archived projects are folded away.">L'ajout d'une tâche est ouvert sur «&nbsp;Refonte site web&nbsp;». Le pointeur survole «&nbsp;Tests sur mobile&nbsp;», ce qui affiche son action d'archivage. Les projets archivés sont repliés.</p></div>
+    <div class="frame-x frame"><div class="A app">
+      <div class="top">
+        <span class="logo">Quart</span>
+        <nav><a data-en="Today">Aujourd'hui</a><a data-en="Timesheets">Feuilles de temps</a><a data-en="Screenshots">Captures</a><a data-en="Reports">Rapports</a><a class="on" data-en="Projects">Projets</a><a data-en="Team">Équipe</a><a data-en="Settings">Paramètres</a></nav>
+        <button type="button" class="lang"><span class="l-fr">FR</span> / <span class="l-en">EN</span></button><span class="me">MC</span>
+      </div>
+      <div class="head">
+        <div><h1 class="t" data-en="Projects">Projets</h1><p data-en="5 active projects, 14 tasks. Everyone can pick them in their timer.">5 projets en cours, 14 tâches. Chaque personne peut les choisir dans son minuteur.</p></div>
+      </div>
+      <div class="body">
+        <div>
+          <div class="sheet">
+            <div class="proj">
+              <div class="proj-h"><b data-en="Website redesign">Refonte site web</b><span class="n" data-en="3 tasks">3 tâches</span>
+                <span class="acts"><button type="button" class="quiet on" data-en="Add task">Ajouter une tâche</button><button type="button" class="quiet" data-en="Archive project">Archiver le projet</button></span></div>
+              <ul class="tasks">
+                <li data-en="Home page mockups">Maquettes page d'accueil</li>
+                <li data-en="Page build">Intégration des pages</li>
+                <li class="hover"><span data-en="Mobile testing">Tests sur mobile</span><button type="button" class="quiet" data-en="Archive task">Archiver la tâche</button></li>
+                <li class="add"><input class="inp sm focus" data-en-ph="Task name" placeholder="Nom de la tâche"><button type="button" class="btn" data-en="Add task">Ajouter la tâche</button><button type="button" class="btn ghost" data-en="Cancel">Annuler</button></li>
+              </ul>
+            </div>
+            <div class="proj">
+              <div class="proj-h"><b data-en="Sfax delivery app">Application livraison Sfax</b><span class="n" data-en="3 tasks">3 tâches</span>
+                <span class="acts"><button type="button" class="quiet" data-en="Add task">Ajouter une tâche</button><button type="button" class="quiet" data-en="Archive project">Archiver le projet</button></span></div>
+              <ul class="tasks"><li data-en="Ordering screens">Écrans de commande</li><li data-en="Online payment">Paiement en ligne</li><li data-en="Acceptance testing with the client">Recette avec le client</li></ul>
+            </div>
+            <div class="proj">
+              <div class="proj-h"><b data-en="Spring 2027 campaign">Campagne printemps 2027</b><span class="n" data-en="2 tasks">2 tâches</span>
+                <span class="acts"><button type="button" class="quiet" data-en="Add task">Ajouter une tâche</button><button type="button" class="quiet" data-en="Archive project">Archiver le projet</button></span></div>
+              <ul class="tasks"><li data-en="Social media visuals">Visuels réseaux sociaux</li><li data-en="Copywriting">Rédaction des textes</li></ul>
+            </div>
+            <div class="proj">
+              <div class="proj-h"><b data-en="Customer support">Support client</b><span class="n" data-en="3 tasks">3 tâches</span>
+                <span class="acts"><button type="button" class="quiet" data-en="Add task">Ajouter une tâche</button><button type="button" class="quiet" data-en="Archive project">Archiver le projet</button></span></div>
+              <ul class="tasks"><li>Tickets</li><li data-en="Customer calls">Appels clients</li><li data-en="Help centre articles">Articles du centre d'aide</li></ul>
+            </div>
+            <div class="proj">
+              <div class="proj-h"><b data-en="Internal">Interne</b><span class="n" data-en="3 tasks">3 tâches</span>
+                <span class="acts"><button type="button" class="quiet" data-en="Add task">Ajouter une tâche</button><button type="button" class="quiet" data-en="Archive project">Archiver le projet</button></span></div>
+              <ul class="tasks"><li data-en="Meetings">Réunions</li><li data-en="Training">Formation</li><li data-en="Admin">Administratif</li></ul>
+            </div>
+          </div>
+          <div class="archived"><b data-en="Archived projects (2)">Projets archivés (2)</b><span data-en="They're gone from timers. Their time stays in reports.">Ils n'apparaissent plus dans les minuteurs. Leur temps reste dans les rapports.</span></div>
+        </div>
+        <aside>
+          <h4 data-en="Create a project">Créer un projet</h4>
+          <div class="panel">
+            <label class="field"><span class="lbl" data-en="Project name">Nom du projet</span><input class="inp" data-en-ph="e.g. Dar Zarrouk website" placeholder="ex. Site Dar Zarrouk"></label>
+            <button type="button" class="btn lg block" data-en="Create project">Créer le projet</button>
+            <p class="hint" style="margin-top:10px" data-en="You add its tasks next. Everyone can track time on it straight away.">Vous ajoutez ses tâches ensuite. Tout le monde peut y suivre son temps tout de suite.</p>
+          </div>
+        </aside>
+      </div>
+    </div></div>
+  </section>
+
+  <!-- 8 · Settings -->
+  <section class="rv-shot" id="settings">
+    <div class="rv-cap"><span class="rv-n">8</span><h2 data-en="Settings">Paramètres</h2><span class="rv-route">/settings</span>
+      <p data-en="Tracking settings at their defaults. The right column turns the settings into plain words and updates as they change. Owners and admins only.">Réglages de suivi à leurs valeurs par défaut. La colonne de droite traduit les réglages en mots simples et suit les changements. Réservé aux propriétaires et aux admins.</p></div>
+    <div class="frame-x frame"><div class="A app">
+      <div class="top">
+        <span class="logo">Quart</span>
+        <nav><a data-en="Today">Aujourd'hui</a><a data-en="Timesheets">Feuilles de temps</a><a data-en="Screenshots">Captures</a><a data-en="Reports">Rapports</a><a data-en="Projects">Projets</a><a data-en="Team">Équipe</a><a class="on" data-en="Settings">Paramètres</a></nav>
+        <button type="button" class="lang"><span class="l-fr">FR</span> / <span class="l-en">EN</span></button><span class="me">MC</span>
+      </div>
+      <div class="head">
+        <div><h1 class="t" data-en="Settings">Paramètres</h1><p data-en="Shared by the whole company.">Communs à toute l'entreprise.</p></div>
+      </div>
+      <div class="body">
+        <div>
+          <div class="sec">
+            <h4 data-en="Company">Entreprise</h4>
+            <div class="sheet">
+              <div class="co">
+                <label class="field"><span class="lbl" data-en="Company name">Nom de l'entreprise</span><input class="inp" value="Medina Digital"></label>
+                <label class="field" style="margin-top:0"><span class="lbl" data-en="Default time zone">Fuseau horaire par défaut</span><select class="inp"><option>Tunis (UTC+01:00)</option></select>
+                  <span class="hint" style="display:block" data-en="It's <b>14:32</b> in Tunis. Each person can set their own.">Il est <b>14:32</b> à Tunis. Chaque personne peut choisir le sien.</span></label>
+              </div>
+            </div>
+          </div>
+
+          <div class="sec">
+            <h4 data-en="Default schedule">Horaire par défaut</h4>
+            <p class="sub" data-en="Used to spot who isn't in yet. Teams and people can have their own.">Sert à repérer qui n'a pas encore pointé. Les équipes et les personnes peuvent avoir le leur.</p>
+            <div class="sheet">
+              <div class="sched">
+                <div class="ctrls">
+                  <div><span class="lbl" data-en="Working days">Jours travaillés</span>
+                    <div class="switch cells"><span class="on" data-en="Mon">lun.</span><span class="on" data-en="Tue">mar.</span><span class="on" data-en="Wed">mer.</span><span class="on" data-en="Thu">jeu.</span><span class="on" data-en="Fri">ven.</span><span data-en="Sat">sam.</span><span data-en="Sun">dim.</span></div></div>
+                  <label><span class="lbl" data-en="Start">Début</span><input class="inp tm" value="09:00"></label>
+                  <label><span class="lbl" data-en="End">Fin</span><input class="inp tm" value="18:00"></label>
+                </div>
+                <div class="strip">
+                  <div class="axis"><span style="left:0">00:00</span><span style="left:12.5%">03:00</span><span style="left:25%">06:00</span><span style="left:37.5%">09:00</span><span style="left:50%">12:00</span><span style="left:62.5%">15:00</span><span style="left:75%">18:00</span><span style="left:87.5%">21:00</span><span style="left:100%">24:00</span></div>
+                  <div class="track"><i class="seg" style="left:37.5%;width:37.5%"></i></div>
+                </div>
+                <p class="sum" data-en="<b>9h 00m a day</b>, Monday to Friday.">
+                  <b>9&nbsp;h&nbsp;00 par jour</b>, du lundi au vendredi.</p>
+                <p class="hint" data-en="An end time earlier than the start means the next day, for example 22:00 to 06:00.">Une fin plus tôt que le début veut dire le lendemain, par exemple 22:00 à 06:00.</p>
+              </div>
+            </div>
+          </div>
+
+          <div class="sec">
+            <h4 data-en="Tracking">Suivi</h4>
+            <p class="sub" data-en="Only while someone's timer is running.">Uniquement quand le minuteur d'une personne tourne.</p>
+            <div class="sheet">
+              <div class="set"><div><b data-en="Screenshots per 10 minutes">Captures d'écran par tranche de 10 minutes</b><p data-en="Taken at a random moment. Each person sees theirs and can delete one the same day.">Prises à un moment au hasard. Chaque personne voit les siennes et peut en supprimer une le jour même.</p></div>
+                <div class="ctl"><div class="switch"><span data-en="None">Aucune</span><span class="on">1</span><span>2</span><span>3</span></div></div></div>
+              <div class="set"><div><b data-en="Blur screenshots">Flouter les captures</b><p data-en="Text becomes unreadable: you see that someone is working, not what's on screen.">Le texte devient illisible&nbsp;: on voit qu'une personne travaille, pas ce qui est à l'écran.</p></div>
+                <div class="ctl"><div class="switch"><span class="on" data-en="Off">Non</span><span data-en="On">Oui</span></div></div></div>
+              <div class="set"><div><b data-en="Idle after">Inactivité après</b><p data-en="After this long with no keyboard or mouse, Quart asks whether to keep that time.">Après ce délai sans clavier ni souris, Quart demande s'il faut garder ce temps.</p></div>
+                <div class="ctl"><span class="unit"><input value="5"><span>min</span></span></div></div>
+              <div class="set"><div><b data-en="Window titles">Titres des fenêtres</b><p data-en="A title can reveal a document name or an email subject. Off, only the app name is kept.">Un titre peut révéler le nom d'un document ou l'objet d'un e-mail. Sinon, seul le nom de l'application est gardé.</p></div>
+                <div class="ctl"><div class="switch"><span class="on" data-en="Off">Non</span><span data-en="On">Oui</span></div></div></div>
+              <div class="set"><div><b data-en="Full web addresses">Adresses web complètes</b><p data-en="A full address can reveal a search or a private page. Off, only the site is kept (github.com).">Une adresse complète peut révéler une recherche ou une page privée. Sinon, seul le site est gardé (github.com).</p></div>
+                <div class="ctl"><div class="switch"><span class="on" data-en="Off">Non</span><span data-en="On">Oui</span></div></div></div>
+              <div class="set"><div><b data-en="Keep screenshots for">Garder les captures</b><p data-en="After that, they're deleted automatically and for good.">Ensuite, elles sont supprimées automatiquement et pour de bon.</p></div>
+                <div class="ctl"><span class="unit"><input value="183" style="width:58px"><span data-en="days">jours</span></span><small data-en="about 6 months">environ 6 mois</small></div></div>
+            </div>
+          </div>
+          <div class="save"><button type="button" class="btn lg" data-en="Save settings">Enregistrer les paramètres</button></div>
+        </div>
+
+        <aside>
+          <h4 data-en="What Quart records">Ce que Quart enregistre</h4>
+          <div class="panel what">
+            <p class="lead" data-en="With these settings, only while the timer runs:">Avec ces réglages, seulement quand le minuteur tourne&nbsp;:</p>
+            <ul>
+              <li data-en="1 unblurred screenshot per 10 minutes">1 capture nette par tranche de 10 min</li>
+              <li data-en="the apps used, without window titles">les applications utilisées, sans le titre des fenêtres</li>
+              <li data-en="the websites visited, without full addresses">les sites visités, sans l'adresse complète</li>
+              <li data-en="how many seconds had keyboard or mouse input">le nombre de secondes avec clavier ou souris</li>
+            </ul>
+            <p class="lead never" data-en="Never:">Jamais&nbsp;:</p>
+            <ul><li data-en="the keys typed, the clipboard, the microphone or the camera">les touches tapées, le presse-papiers, le micro ni la caméra</li></ul>
+            <p class="foot" data-en="Screenshots are deleted after 183 days. Everyone sees what's recorded about them in My data.">Les captures sont supprimées après 183 jours. Chaque personne voit ce qui est enregistré sur elle dans Mes données.</p>
+          </div>
+        </aside>
+      </div>
+    </div></div>
+  </section>
+
+  <!-- 9 · Night shift detail -->
+  <section class="rv-shot" id="night">
+    <div class="rv-cap"><span class="rv-n">9</span><h2 data-en="Settings, night schedule">Paramètres, horaire de nuit</h2><span class="rv-route">/settings</span>
+      <p data-en="The same schedule block with a 22:00 to 06:00 shift. The strip runs from noon to noon so the bar stays in one piece across midnight.">Le même bloc d'horaire avec un quart de 22:00 à 06:00. La bande va de midi à midi pour que la barre reste d'un seul tenant au passage de minuit.</p></div>
+    <div class="frame"><div class="A nightframe">
+      <div class="sec">
+        <h4 data-en="Default schedule">Horaire par défaut</h4>
+        <p class="sub" data-en="Used to spot who isn't in yet. Teams and people can have their own.">Sert à repérer qui n'a pas encore pointé. Les équipes et les personnes peuvent avoir le leur.</p>
+        <div class="sheet">
+          <div class="sched">
+            <div class="ctrls">
+              <div><span class="lbl" data-en="Working days">Jours travaillés</span>
+                <div class="switch cells"><span class="on" data-en="Mon">lun.</span><span class="on" data-en="Tue">mar.</span><span class="on" data-en="Wed">mer.</span><span class="on" data-en="Thu">jeu.</span><span class="on" data-en="Fri">ven.</span><span data-en="Sat">sam.</span><span data-en="Sun">dim.</span></div></div>
+              <label><span class="lbl" data-en="Start">Début</span><input class="inp tm" value="22:00"></label>
+              <label><span class="lbl" data-en="End">Fin</span><span class="with-next"><input class="inp tm" value="06:00"><span class="next" data-en="next day">le lendemain</span></span></label>
+            </div>
+            <div class="strip night">
+              <div class="axis"><span style="left:0" data-en="<b>Mon</b>12:00"><b>lundi</b>12:00</span><span style="left:25%">18:00</span><span class="at-mid" style="left:50%" data-en="<b>Tue</b>00:00"><b>mardi</b>00:00</span><span style="left:75%">06:00</span><span style="left:100%">12:00</span></div>
+              <div class="track"><i class="seg" style="left:41.6667%;width:33.3333%"></i><span class="mid" style="left:50%"></span></div>
+              <div class="under"><span style="left:41.6667%" data-en="counts for Monday">compte pour lundi</span></div>
+            </div>
+            <p class="sum" data-en="<b>8h 00m a night</b>, Monday to Friday.">
+              <b>8&nbsp;h&nbsp;00 par nuit</b>, du lundi au vendredi.</p>
+            <ul class="rules">
+              <li data-en="A night counts for the day it starts: Monday night into Tuesday counts as Monday, in timesheets and reports.">Une nuit compte pour le jour où elle commence&nbsp;: la nuit du lundi au mardi compte pour lundi, dans les feuilles de temps et les rapports.</li>
+              <li data-en="Anyone not in by 22:00 shows up in To do on Today.">Une personne sans pointage à 22:00 apparaît dans «&nbsp;À traiter&nbsp;», sur Aujourd'hui.</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </div></div>
+  </section>
+
+  <!-- 10 · Empty Today -->
+  <section class="rv-shot" id="today-empty">
+    <div class="rv-cap"><span class="rv-n">10</span><h2 data-en="Today, empty">Aujourd'hui, vide</h2><span class="rv-route">/today</span>
+      <p data-en="Right after sign-up, before anyone else joins. The time card is ruled but blank, waiting for people.">Juste après l'inscription, avant que quelqu'un d'autre ne rejoigne l'entreprise. La feuille est lignée mais vide, en attente des personnes.</p></div>
+    <div class="frame-x frame"><div class="A app">
+      <div class="top">
+        <span class="logo">Quart</span>
+        <nav><a class="on" data-en="Today">Aujourd'hui</a><a data-en="Timesheets">Feuilles de temps</a><a data-en="Screenshots">Captures</a><a data-en="Reports">Rapports</a><a data-en="Projects">Projets</a><a data-en="Team">Équipe</a><a data-en="Settings">Paramètres</a></nav>
+        <button type="button" class="lang"><span class="l-fr">FR</span> / <span class="l-en">EN</span></button><span class="me">MC</span>
+      </div>
+      <div class="head">
+        <div><h1 class="t" data-en="Thursday 5 November">Jeudi 5 novembre</h1><p data-en="No one else has joined Medina Digital yet.">Personne d'autre n'a encore rejoint Medina Digital.</p></div>
+        <div class="switch"><span class="on" data-en="Day">Jour</span><span data-en="Week">Semaine</span><span data-en="Month">Mois</span></div>
+      </div>
+      <div class="body">
+        <div>
+          <div class="sheet">
+            <div class="tc">
+              <div class="row scale"><div></div><div class="track"><span style="left:0%">08:00</span><span style="left:16.6667%">10:00</span><span style="left:33.3333%">12:00</span><span style="left:66.6667%">16:00</span><span style="left:83.3333%">18:00</span><span style="left:100%">20:00</span></div><div></div></div>
+              <div class="row"><div class="who"><b>Mehdi Chérif</b><span data-en="No team">Sans équipe</span></div><div class="track"></div><div class="tot"><b data-en="0h 00m">0&nbsp;h&nbsp;00</b><small>&nbsp;</small></div></div>
+              <div class="row"><div></div><div class="track"></div><div></div></div>
+              <div class="row"><div></div><div class="track"></div><div></div></div>
+              <div class="row"><div></div><div class="track"></div><div></div></div>
+              <div class="now" style="left:calc(160px + (100% - 244px) * 0.544444)"><em>14:32</em></div>
+            </div>
+            <div class="empty">
+              <p data-en="Invite people and create a first project: each person's day will show here, on a line of its own.">Invitez des personnes et créez un premier projet&nbsp;: la journée de chaque personne apparaîtra ici, sur sa propre ligne.</p>
+              <div class="acts"><button type="button" class="btn lg" data-en="Invite people">Inviter des personnes</button><button type="button" class="btn lg ghost" data-en="Create a project">Créer un projet</button></div>
+            </div>
+          </div>
+          <div class="legend">
+            <span><i style="background:#1B2430"></i><span data-en="Work">Travail</span></span>
+            <span><i style="background:repeating-linear-gradient(-45deg,rgba(27,36,48,.55) 0 1.5px,transparent 1.5px 5px)"></i><span data-en="Idle">Inactif</span></span>
+            <span><i style="border:1.5px dashed #1B2430"></i><span data-en="Manual time">Temps manuel</span></span>
+            <span><i style="width:4px;height:4px;background:#7D877E"></i><span data-en="Screenshot">Capture d'écran</span></span>
+          </div>
+        </div>
+        <aside>
+          <h4 data-en="To do">À traiter</h4>
+          <p class="muted" style="margin:0" data-en="Nothing to do for now.">Rien à traiter pour l'instant.</p>
+        </aside>
+      </div>
+    </div></div>
+  </section>
+
+</div>
+
+<script>
+  // FR/EN switch for the mockups: swaps text, placeholders and the language marker. ?lang=en opens in English.
+  (function () {
+    var root = document.documentElement;
+    function setLang(l) {
+      root.lang = l;
+      document.querySelectorAll('[data-en]').forEach(function (el) {
+        if (!('fr' in el.dataset)) el.dataset.fr = el.innerHTML;
+        el.innerHTML = l === 'en' ? el.dataset.en : el.dataset.fr;
+      });
+      document.querySelectorAll('[data-en-ph]').forEach(function (el) {
+        if (!('frPh' in el.dataset)) el.dataset.frPh = el.getAttribute('placeholder') || '';
+        el.setAttribute('placeholder', l === 'en' ? el.dataset.enPh : el.dataset.frPh);
+      });
+      document.querySelectorAll('[data-set-lang]').forEach(function (b) {
+        b.setAttribute('aria-pressed', String(b.dataset.setLang === l));
+      });
+      document.title = l === 'en' ? 'Quart, first screens' : 'Quart, premiers écrans';
+    }
+    document.addEventListener('click', function (e) {
+      var b = e.target.closest('[data-set-lang]');
+      if (b) { setLang(b.dataset.setLang); return; }
+      if (e.target.closest('.lang')) setLang(root.lang === 'fr' ? 'en' : 'fr');
+    });
+    setLang(new URLSearchParams(location.search).get('lang') === 'en' ? 'en' : 'fr');
+  })();
+</script>
+</body>
+</html>
