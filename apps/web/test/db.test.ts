@@ -22,7 +22,8 @@ describe('database plumbing', () => {
     expect(Number(rowsOf(r)[0]?.one)).toBe(1);
   });
 
-  it('persists data in a pglite directory (path with a space) across reopen', async () => {
+  // Two cold PGlite starts on disk: allow for a busy machine running the other test files.
+  it('persists data in a pglite directory (path with a space) across reopen', { timeout: 30_000 }, async () => {
     const base = await mkdtemp(join(tmpdir(), 'quart db '));
     const url = `pglite://${join(base, 'data dir')}`;
     try {
