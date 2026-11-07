@@ -278,12 +278,28 @@ describe('Today board', () => {
       const next = await getBoard(db, viewerFor(ids.owner), { now: lateEvening });
       expect(next.day).toBe('2026-11-06');
       expect(next.rows.every((r) => r.segments.length === 0)).toBe(true);
+      // Timers still running from the 5th: working now, with hours and activity left on the 5th.
+      for (const key of ['sara', 'hedi', 'youssef', 'amine', 'camille'] as const) {
+        const row = rowOf(next, ids.people[key].id);
+        expect(row.status, key).toBe('working');
+        expect(row.stoppedAt, key).toBeNull();
+        expect(row.workedSeconds, key).toBe(0);
+        expect(row.activity, key).toBeNull();
+      }
+      const status = (key: keyof MockupIds['people']) => rowOf(next, ids.people[key].id).status;
+      expect(status('karim')).toBe('not_started'); // Friday 09:00 is still ahead
+      expect(status('nour')).toBe('not_started');
+      expect(status('lina')).toBe('off');
+      expect(next.counts).toEqual({ working: 5, stopped: 0, late: 0, not_started: 2, off: 2 });
+      expect(next.todo).toEqual([]);
     });
 
     it('a past day: entries of that day only, and the axis ignores now', async () => {
       const past = await getBoard(db, viewerFor(ids.owner), { day: '2026-11-04', now: NOW });
       expect(past.day).toBe('2026-11-04');
       expect(past.rows.every((r) => r.segments.length === 0 && r.workedSeconds === 0)).toBe(true);
+      // Today's running timers don't make anyone working on a past day.
+      expect(past.rows.some((r) => r.status === 'working')).toBe(false);
       expect(localDateTime(past.axis.start)).toBe('2026-11-04T08:00');
       expect(localDateTime(past.axis.end)).toBe('2026-11-04T20:00');
     });
@@ -366,6 +382,106 @@ describe('Today board', () => {
       expect(localDateTime(board.axis.start)).toBe('2026-11-05T08:00');
       expect(localDateTime(board.axis.end)).toBe('2026-11-06T06:00');
       expect(board.axis.end).toBe('2026-11-06T05:00:00.000Z');
+    });
+  });
+
+  describe('a timer running on another work day', () => {
+    async function smallCompany(over: { schedule?: boolean } = {}) {
+      const company = await insertCompany(db, { timezone: TZ });
+      if (over.schedule) {
+        await db.insert(schedules).values({
+          companyId: company.id,
+          scope: 'company',
+          weekdays: [1, 2, 3, 4, 5],
+          startMinute: 9 * 60,
+          endMinute: 18 * 60,
+        });
+      }
+      const owner = await addPerson(company.id, { name: 'Owner', role: 'owner' });
+      const [project] = await db
+        .insert(projects)
+        .values({ companyId: company.id, name: 'P' })
+        .returning();
+      return { company, owner, ids: { companyId: company.id, projectId: project!.id } };
+    }
+
+    it('a night shift still running after midnight is working on the default board', async () => {
+      const { company, owner, ids } = await smallCompany();
+      const night = await addPerson(company.id, { name: 'Omar Night' });
+      await addMemberSchedule(company.id, night.id, {
+        weekdays: [1, 2, 3, 4, 5, 6, 7],
+        startMinute: 22 * 60,
+        endMinute: 6 * 60,
+      });
+      // Wednesday's shift, closed; Thursday's, started 22:00 local and still running.
+      await addEntry(ids, night.id, '2026-11-04T21:00:00Z', '2026-11-05T05:00:00Z', '2026-11-04');
+      const running = await addEntry(ids, night.id, '2026-11-05T21:00:00Z', null, '2026-11-05');
+      await db.insert(activityBlocks).values({
+        companyId: company.id,
+        membershipId: night.id,
+        timeEntryId: running,
+        blockStart: new Date('2026-11-05T21:00:00Z'),
+        workDay: '2026-11-05',
+        trackedSeconds: 600,
+        activeSeconds: 60,
+        keyboardSeconds: 0,
+        mouseSeconds: 0,
+        idleSeconds: 0,
+      });
+      const now = new Date('2026-11-06T01:00:00Z'); // 02:00 on Friday in Tunis
+      const viewer = viewerFor(owner);
+
+      const today = await getBoard(db, viewer, { now });
+      expect(today.day).toBe('2026-11-06');
+      const row = rowOf(today, night.id);
+      expect(row.status).toBe('working');
+      expect(row.stoppedAt).toBeNull();
+      // Its hours, segments and activity stay on Thursday, the day the shift started.
+      expect(row.segments).toEqual([]);
+      expect(row.workedSeconds).toBe(0);
+      expect(row.activity).toBeNull();
+      expect(row.expectedStart).toBe('2026-11-06T21:00:00.000Z'); // tonight's shift
+      expect(today.todo).toEqual([]);
+
+      // Thursday's board, viewed on Friday: the shift's own entry still shows, running to now.
+      const thursday = rowOf(await getBoard(db, viewer, { day: '2026-11-05', now }), night.id);
+      expect(thursday.status).toBe('working');
+      expect(thursday.segments).toEqual([
+        { start: '2026-11-05T21:00:00.000Z', end: now.toISOString(), kind: 'work' },
+      ]);
+      expect(thursday.workedSeconds).toBe(4 * 3600);
+
+      // Wednesday's board: Thursday's running timer does not make them working there.
+      const wednesday = rowOf(await getBoard(db, viewer, { day: '2026-11-04', now }), night.id);
+      expect(wednesday.status).toBe('stopped');
+      expect(wednesday.stoppedAt).toBe('2026-11-05T05:00:00.000Z');
+      expect(wednesday.segments).toEqual([
+        { start: '2026-11-04T21:00:00.000Z', end: '2026-11-05T05:00:00.000Z', kind: 'work' },
+      ]);
+      expect(wednesday.workedSeconds).toBe(8 * 3600);
+    });
+
+    it('a Tokyo member who started their next day is working for a Tunis viewer at 23:30', async () => {
+      const { company, owner, ids } = await smallCompany({ schedule: true });
+      const tokyo = await addPerson(company.id, { name: 'Yui Sato', timezone: 'Asia/Tokyo' });
+      // Thursday 09:00–18:00 in Tokyo, closed; Friday from 07:00 in Tokyo, running.
+      await addEntry(ids, tokyo.id, '2026-11-05T00:00:00Z', '2026-11-05T09:00:00Z', '2026-11-05');
+      await addEntry(ids, tokyo.id, '2026-11-05T22:00:00Z', null, '2026-11-06');
+      const tunis = await addPerson(company.id, { name: 'Sami Tunis' });
+      await addEntry(ids, tunis.id, '2026-11-05T08:00:00Z', '2026-11-05T16:00:00Z', '2026-11-05');
+
+      const now = new Date('2026-11-05T22:30:00Z'); // 23:30 on Thursday in Tunis
+      const board = await getBoard(db, viewerFor(owner), { now });
+      expect(board.day).toBe('2026-11-05');
+      const row = rowOf(board, tokyo.id);
+      expect(row.status).toBe('working');
+      expect(row.stoppedAt).toBeNull();
+      expect(row.workedSeconds).toBe(9 * 3600); // Thursday's entry only
+      expect(row.segments).toEqual([
+        { start: '2026-11-05T00:00:00.000Z', end: '2026-11-05T09:00:00.000Z', kind: 'work' },
+      ]);
+      expect(rowOf(board, tunis.id).status).toBe('stopped');
+      expect(board.counts.working).toBe(1);
     });
   });
 

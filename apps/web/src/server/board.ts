@@ -57,6 +57,10 @@ export interface BoardRow {
   name: string;
   /** Oldest team first (the order schedules use); the row is grouped under the first. */
   teams: string[];
+  /**
+   * `working` when one of the day's entries runs, or, on the board of the current day, when a
+   * timer of another work day runs. The other fields count the day's entries only.
+   */
   status: BoardStatus;
   segments: BoardSegment[];
   screenshotTimes: string[];
@@ -193,10 +197,12 @@ export async function getBoard(
       .innerJoin(users, eq(users.id, memberships.userId))
       .innerJoin(companies, eq(companies.id, memberships.companyId))
       .where(and(eq(memberships.companyId, companyId), inArray(memberships.id, ids))),
+    // The day's entries, plus a timer running on another work day (at most one per person).
     db
       .select({
         id: timeEntries.id,
         membershipId: timeEntries.membershipId,
+        workDay: timeEntries.workDay,
         startedAt: timeEntries.startedAt,
         endedAt: timeEntries.endedAt,
       })
@@ -205,7 +211,7 @@ export async function getBoard(
         and(
           eq(timeEntries.companyId, companyId),
           inArray(timeEntries.membershipId, ids),
-          eq(timeEntries.workDay, day),
+          or(eq(timeEntries.workDay, day), isNull(timeEntries.endedAt)),
         ),
       )
       .orderBy(asc(timeEntries.startedAt)),
@@ -266,9 +272,17 @@ export async function getBoard(
   const shotsOf = groupBy(shotRows, (s) => s.membershipId);
   const teamsOf = groupBy(teamRows, (t) => t.membershipId);
 
+  // Whether now is on the board's day, on the viewer's clock (false for a past or future day).
+  const nowOnDay = now >= midnight.toMillis() && now < midnight.plus({ days: 1 }).toMillis();
+
   const built: Built[] = [];
   for (const person of people) {
-    const entries = entriesOf.get(person.id) ?? [];
+    const own = entriesOf.get(person.id) ?? [];
+    // Everything but the status counts the board day's entries only.
+    const entries = own.filter((e) => e.workDay === day);
+    // A timer of another work day (a night shift from yesterday, a far zone's tomorrow) still
+    // means working right now, but only on the board of the day it is now.
+    const runningElsewhere = nowOnDay && own.some((e) => e.workDay !== day && !e.endedAt);
     // Deactivated people stay on the days they worked, and only those.
     if (person.status !== 'active' && entries.length === 0) continue;
 
@@ -300,7 +314,8 @@ export async function getBoard(
     const active = blocks.reduce((s, b) => s + b.active, 0);
 
     let status: BoardStatus;
-    if (entries.length > 0) status = entries.some((e) => !e.endedAt) ? 'working' : 'stopped';
+    if (runningElsewhere || entries.some((e) => !e.endedAt)) status = 'working';
+    else if (entries.length > 0) status = 'stopped';
     else if (!shift) status = 'off';
     else if (now > shift.start.getTime() + LATE_GRACE_MINUTES * MINUTE_MS) status = 'late';
     else status = 'not_started';
@@ -388,7 +403,7 @@ export async function getBoard(
   return {
     day,
     timezone: zone,
-    axis: axisFor(midnight, built, now),
+    axis: axisFor(midnight, built, nowOnDay ? now : null),
     rows,
     todo: [...late, ...low].slice(0, TODO_LIMIT),
     counts,
@@ -435,10 +450,14 @@ function recentActivity(
 /**
  * On the viewer's clock: from the earliest of the expected starts, the segment starts and 08:00,
  * floored to the hour, to the latest of the expected ends, the segment ends, now and 20:00,
- * ceiled to the hour. Now only counts while it is on the day itself, so a past day keeps its
+ * ceiled to the hour. `now` is null unless it is on the day itself, so a past day keeps its
  * own hours.
  */
-function axisFor(midnight: DateTime, rows: Built[], now: number): { start: string; end: string } {
+function axisFor(
+  midnight: DateTime,
+  rows: Built[],
+  now: number | null,
+): { start: string; end: string } {
   const starts = [midnight.set({ hour: AXIS_MIN_START_HOUR }).toMillis()];
   const ends = [midnight.set({ hour: AXIS_MIN_END_HOUR }).toMillis()];
   for (const r of rows) {
@@ -449,7 +468,7 @@ function axisFor(midnight: DateTime, rows: Built[], now: number): { start: strin
       ends.push(s.end);
     }
   }
-  if (now >= midnight.toMillis() && now < midnight.plus({ days: 1 }).toMillis()) ends.push(now);
+  if (now !== null) ends.push(now);
 
   const zone = midnight.zone;
   const start = DateTime.fromMillis(Math.min(...starts), { zone }).startOf('hour');
