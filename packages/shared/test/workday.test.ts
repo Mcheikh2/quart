@@ -81,3 +81,20 @@ describe('resolveSchedule', () => {
     expect(resolveSchedule({})).toBeNull();
   });
 });
+
+describe('invalid input', () => {
+  const at = new Date('2026-11-05T08:00Z');
+  it('attributeWorkDay throws RangeError for invalid or empty zone', () => {
+    expect(() => attributeWorkDay(at, null, 'Not/AZone')).toThrow(RangeError);
+    expect(() => attributeWorkDay(at, night, 'Not/AZone')).toThrow(RangeError);
+    expect(() => attributeWorkDay(at, night, '')).toThrow(RangeError);
+  });
+  it('attributeWorkDay throws RangeError for invalid Date', () => {
+    expect(() => attributeWorkDay(new Date('nope'), night, 'Europe/Paris')).toThrow(RangeError);
+    expect(() => attributeWorkDay(new Date('nope'), null, 'Europe/Paris')).toThrow(RangeError);
+  });
+  it('shiftWindow throws RangeError for invalid zone', () => {
+    expect(() => shiftWindow('2026-11-05', office, 'Not/AZone')).toThrow(RangeError);
+    expect(() => shiftWindow('2026-11-05', office, '')).toThrow(RangeError);
+  });
+});

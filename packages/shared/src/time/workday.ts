@@ -1,15 +1,23 @@
-import { DateTime } from 'luxon';
+import { DateTime, IANAZone } from 'luxon';
 import type { IsoWeekday, Schedule } from './schedule';
 import { SHIFT_GRACE_MINUTES } from './schedule';
 
-/** The absolute window of the shift that starts on local `day` (YYYY-MM-DD), or null if not a work day. */
+function assertZone(timezone: string): void {
+  if (!timezone || !IANAZone.isValidZone(timezone)) {
+    throw new RangeError(`Invalid time zone: "${timezone}"`);
+  }
+}
+
+/** The absolute window of the shift that starts on local `day` (YYYY-MM-DD), or null if not a work day.
+ * Throws RangeError for an invalid time zone or day string. */
 export function shiftWindow(
   day: string,
   schedule: Schedule,
   timezone: string,
 ): { start: Date; end: Date } | null {
+  assertZone(timezone);
   const midnight = DateTime.fromISO(day, { zone: timezone });
-  if (!midnight.isValid) return null;
+  if (!midnight.isValid) throw new RangeError(`Invalid day: "${day}"`);
   if (!schedule.weekdays.includes(midnight.weekday as IsoWeekday)) return null;
   // Set local wall-clock times on a calendar day (not add elapsed minutes), so DST days keep 06:00 as 06:00.
   const atMinute = (d: DateTime, m: number) =>
@@ -28,13 +36,18 @@ export function attributeWorkDay(
   timezone: string,
   graceMinutes: number = SHIFT_GRACE_MINUTES,
 ): string {
+  assertZone(timezone);
+  if (Number.isNaN(at.getTime())) throw new RangeError("Invalid date");
   const local = DateTime.fromJSDate(at, { zone: timezone });
-  const localDay = local.toISODate() as string;
+  const localDay = local.toISODate();
+  if (localDay === null) throw new RangeError("Invalid date");
   if (!schedule) return localDay;
 
   const t = at.getTime();
   const graceMs = graceMinutes * 60_000;
-  const candidates = [localDay, local.minus({ days: 1 }).toISODate() as string];
+  const prevDay = local.minus({ days: 1 }).toISODate();
+  if (prevDay === null) throw new RangeError("Invalid date");
+  const candidates = [localDay, prevDay];
 
   let best: { day: string; contains: boolean; start: number } | null = null;
   for (const day of candidates) {
