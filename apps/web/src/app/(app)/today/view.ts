@@ -3,7 +3,14 @@
  * axis, hour labels, the summary sentence and the row notes. No React, no I/O.
  */
 import { DateTime } from 'luxon';
-import { formatClock, t, type Locale, type MessageKey } from '@quart/shared';
+import {
+  formatClock,
+  formatDuration,
+  formatPercent,
+  t,
+  type Locale,
+  type MessageKey,
+} from '@quart/shared';
 import {
   BOARD_STATUSES,
   LOW_ACTIVITY_THRESHOLD,
@@ -164,6 +171,54 @@ export function rowNote(row: BoardRow, viewerMembershipId: string): RowNote | nu
   if (row.status === 'late') return { kind: 'late', at: row.expectedStart };
   if (row.status === 'not_started') return { kind: 'start', at: row.expectedStart };
   return null;
+}
+
+const NOTE_KEYS: Record<RowNote['kind'], MessageKey> = {
+  late: 'today.lateNote',
+  start: 'today.startNote',
+  stopped: 'today.stoppedNote',
+};
+
+/** A row note as written on the track: "Arrêt à 11:54", on the viewer's clock. */
+export function noteText(locale: Locale, note: RowNote, timezone: string): string {
+  return t(locale, NOTE_KEYS[note.kind], { time: formatClock(note.at, timezone) });
+}
+
+const STATUS_KEYS: Record<BoardStatus, MessageKey> = {
+  working: 'today.a11y.status.working',
+  stopped: 'today.a11y.status.stopped',
+  late: 'today.a11y.status.late',
+  not_started: 'today.a11y.status.notStarted',
+  off: 'today.a11y.status.off',
+};
+
+/**
+ * What a screen reader hears for a row instead of the drawing: "Karim Haddad, Support. Arrêt à
+ * 11:54. Temps travaillé : 3 h 54, activité 62 %." A stop time stands in for the status; other
+ * notes follow it.
+ */
+export function rowSummary(
+  locale: Locale,
+  row: BoardRow,
+  opts: { timezone: string; viewerMembershipId: string },
+): string {
+  const team = row.teams.length ? row.teams.join(', ') : t(locale, 'today.noTeam');
+  const note = rowNote(row, opts.viewerMembershipId);
+  const sentences = [`${row.name}, ${team}`];
+  if (note?.kind === 'stopped') {
+    sentences.push(noteText(locale, note, opts.timezone));
+  } else {
+    sentences.push(t(locale, STATUS_KEYS[row.status]));
+    if (note) sentences.push(noteText(locale, note, opts.timezone));
+  }
+  let worked = t(locale, 'today.a11y.worked', {
+    duration: formatDuration(locale, row.workedSeconds),
+  });
+  if (row.activity !== null) {
+    worked += `, ${t(locale, 'today.activity', { value: formatPercent(locale, row.activity) })}`;
+  }
+  sentences.push(worked);
+  return `${sentences.join('. ')}.`;
 }
 
 /** Nobody but the viewer on the board: a company that has just signed up. */

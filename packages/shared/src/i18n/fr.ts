@@ -36,6 +36,17 @@ export const fr: Messages = {
     activity: 'activité {value}',
     noTeam: 'Sans équipe',
     self: "Votre journée telle que Quart l'enregistre.",
+    a11y: {
+      now: 'Il est {time}.',
+      worked: 'Temps travaillé : {duration}',
+      status: {
+        working: 'Au travail',
+        stopped: "À l'arrêt",
+        late: 'En retard',
+        notStarted: 'Pas encore en poste',
+        off: "En repos aujourd'hui",
+      },
+    },
     empty: {
       lede: "Personne d'autre n'a encore rejoint {company}.",
       body: 'Invitez des personnes et créez un premier projet : la journée de chaque personne apparaîtra ici, sur sa propre ligne.',

@@ -33,6 +33,18 @@ export const en = {
     activity: '{value} active',
     noTeam: 'No team',
     self: 'Your day as Quart records it.',
+    /** Read by screen readers in place of the drawn time card. */
+    a11y: {
+      now: 'It is {time}.',
+      worked: 'Worked {duration}',
+      status: {
+        working: 'Working',
+        stopped: 'Stopped',
+        late: 'Late',
+        notStarted: 'Not in yet',
+        off: 'Off today',
+      },
+    },
     empty: {
       lede: 'No one else has joined {company} yet.',
       body: "Invite people and create a first project: each person's day will show here, on a line of its own.",

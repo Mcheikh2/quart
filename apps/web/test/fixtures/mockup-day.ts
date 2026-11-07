@@ -84,6 +84,8 @@ export interface ExtraPerson {
   team: string;
   activity?: number;
   entries: PlannedEntry[];
+  /** A fixed address instead of a random one. */
+  email?: string;
 }
 
 interface PlannedPerson {
@@ -160,7 +162,14 @@ const overlapMs = (a: number, b: number, c: number, d: number) =>
 
 export async function seedMockupDay(
   db: Db,
-  opts: { day: string; timezone: string; now: Date; extra?: ExtraPerson[] },
+  opts: {
+    day: string;
+    timezone: string;
+    now: Date;
+    extra?: ExtraPerson[];
+    /** Fixed addresses instead of random ones (the demo seed's). */
+    emails?: Partial<Record<MockupPerson | 'owner', string>>;
+  },
 ): Promise<MockupIds> {
   const { day, timezone, now } = opts;
   const nowMs = now.getTime();
@@ -183,7 +192,12 @@ export async function seedMockupDay(
   const teams = {} as Record<MockupTeam, Team>;
   for (const [key, name] of TEAMS) teams[key] = await insertTeam(db, company.id, name);
 
-  const ownerUser = await insertUser(db, { name: 'Malek Chebbi', locale: 'fr' });
+  const email = (address: string | undefined) => (address ? { email: address } : {});
+  const ownerUser = await insertUser(db, {
+    name: 'Malek Chebbi',
+    locale: 'fr',
+    ...email(opts.emails?.owner),
+  });
   const owner = await insertMembership(db, company.id, ownerUser.id, 'owner');
   await db.insert(schedules).values({
     companyId: company.id,
@@ -199,14 +213,15 @@ export async function seedMockupDay(
   const blockRows: Array<typeof activityBlocks.$inferInsert> = [];
   const shotRows: Array<typeof screenshots.$inferInsert> = [];
 
-  const everyone: Array<Omit<PlannedPerson, 'key' | 'team'> & { key?: MockupPerson; team: Team }> =
-    PEOPLE.map((p) => ({ ...p, team: teams[p.team] }));
+  const everyone: Array<
+    Omit<PlannedPerson, 'key' | 'team'> & { key?: MockupPerson; team: Team; email?: string }
+  > = PEOPLE.map((p) => ({ ...p, team: teams[p.team], email: opts.emails?.[p.key] }));
   for (const p of opts.extra ?? []) {
     everyone.push({ ...p, team: await insertTeam(db, company.id, p.team) });
   }
 
   for (const person of everyone) {
-    const user = await insertUser(db, { name: person.name, locale: 'fr' });
+    const user = await insertUser(db, { name: person.name, locale: 'fr', ...email(person.email) });
     const membership = await insertMembership(db, company.id, user.id, 'employee');
     if (person.key) people[person.key] = membership;
     else extra.push(membership);

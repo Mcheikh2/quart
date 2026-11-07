@@ -10,8 +10,10 @@ import {
   initials,
   isAlone,
   isLowActivity,
+  noteText,
   nowPct,
   rowNote,
+  rowSummary,
   spanBox,
 } from '@/app/(app)/today/view';
 
@@ -221,5 +223,79 @@ describe('isAlone', () => {
     expect(isAlone([row({ membershipId: 'me' })], 'me')).toBe(true);
     expect(isAlone([], 'me')).toBe(true);
     expect(isAlone([row({ membershipId: 'me' }), row({ membershipId: 'x' })], 'me')).toBe(false);
+  });
+});
+
+describe('rowSummary', () => {
+  const opts = { timezone: TZ, viewerMembershipId: 'viewer' };
+  const sara = row({
+    name: 'Sara Mansour',
+    teams: ['Support'],
+    status: 'working',
+    workedSeconds: 5 * 3600 + 27 * 60,
+    activity: 0.74,
+  });
+  const karim = row({
+    name: 'Karim Haddad',
+    teams: ['Support'],
+    status: 'stopped',
+    stoppedAt: local('11:54'),
+    workedSeconds: 3 * 3600 + 54 * 60,
+    activity: 0.62,
+  });
+  const nour = row({ name: 'Nour Jaziri', teams: ['Marketing'], status: 'late' });
+
+  it('reads a working row: name, team, status, worked time, activity', () => {
+    expect(rowSummary('fr', sara, opts)).toBe(
+      'Sara Mansour, Support. Au travail. Temps travaillé : 5 h 27, activité 74 %.',
+    );
+    expect(rowSummary('en', sara, opts)).toBe(
+      'Sara Mansour, Support. Working. Worked 5h 27m, 74% active.',
+    );
+  });
+
+  it('says when a stopped row stopped', () => {
+    expect(rowSummary('fr', karim, opts)).toBe(
+      'Karim Haddad, Support. Arrêt à 11:54. Temps travaillé : 3 h 54, activité 62 %.',
+    );
+    expect(rowSummary('en', karim, opts)).toBe(
+      'Karim Haddad, Support. Stopped at 11:54. Worked 3h 54m, 62% active.',
+    );
+  });
+
+  it('reads the late note, and leaves out a missing activity', () => {
+    expect(rowSummary('fr', nour, opts)).toBe(
+      'Nour Jaziri, Marketing. En retard. Début prévu à 09:00, aucun pointage. Temps travaillé : 0 h 00.',
+    );
+    expect(rowSummary('en', nour, opts)).toBe(
+      'Nour Jaziri, Marketing. Late. Expected at 09:00, not in yet. Worked 0h 00m.',
+    );
+  });
+
+  it('gives the status without the note on the viewer own row', () => {
+    expect(rowSummary('en', nour, { timezone: TZ, viewerMembershipId: nour.membershipId })).toBe(
+      'Nour Jaziri, Marketing. Late. Worked 0h 00m.',
+    );
+  });
+
+  it('reads rows not started yet and rows off today', () => {
+    expect(rowSummary('fr', row({ status: 'not_started' }), opts)).toBe(
+      'Nour Jaziri, Marketing. Pas encore en poste. Début prévu à 09:00. Temps travaillé : 0 h 00.',
+    );
+    const off = row({ name: 'Malek Chebbi', teams: [], status: 'off', expectedStart: null });
+    expect(rowSummary('en', off, opts)).toBe('Malek Chebbi, No team. Off today. Worked 0h 00m.');
+    expect(rowSummary('fr', off, opts)).toBe(
+      "Malek Chebbi, Sans équipe. En repos aujourd'hui. Temps travaillé : 0 h 00.",
+    );
+  });
+});
+
+describe('noteText', () => {
+  it('writes a note with its time on the viewer clock', () => {
+    expect(noteText('fr', { kind: 'stopped', at: local('11:54') }, TZ)).toBe('Arrêt à 11:54');
+    expect(noteText('en', { kind: 'start', at: local('09:00') }, TZ)).toBe('Starts at 09:00');
+    expect(noteText('en', { kind: 'late', at: local('09:00') }, TZ)).toBe(
+      'Expected at 09:00, not in yet',
+    );
   });
 });

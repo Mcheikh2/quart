@@ -1,20 +1,15 @@
 import type { CSSProperties } from 'react';
-import {
-  formatClock,
-  formatDuration,
-  formatPercent,
-  t,
-  type Locale,
-  type MessageKey,
-} from '@quart/shared';
+import { formatClock, formatDuration, formatPercent, t, type Locale } from '@quart/shared';
 import type { Board, BoardRow } from '@/server/board';
 import {
   axisHours,
   axisPct,
   hourTicks,
   isLowActivity,
+  noteText,
   nowPct,
   rowNote,
+  rowSummary,
   spanBox,
   type Axis,
   type RowNote,
@@ -33,10 +28,16 @@ interface Props {
 
 const pct = (n: number) => `${n}%`;
 
-/** The time card: one line per person on the board's axis, with the now-line across. */
+/**
+ * The time card: one line per person on the board's axis, with the now-line across.
+ *
+ * The drawing is hidden from screen readers. They get the time once, then a list with one
+ * sentence per person (name, team, status, note, worked time, activity).
+ */
 export function TimeSheetGrid({ board, locale, viewerMembershipId, now, blankRows = 0 }: Props) {
   const { axis, timezone } = board;
   const at = nowPct(axis, now);
+  const nowClock = at !== null && now !== null ? formatClock(now, timezone) : null;
   return (
     <div className={s.grid} style={{ '--hours': axisHours(axis) } as CSSProperties}>
       <div className={`${s.row} ${s.scale}`} aria-hidden="true">
@@ -50,16 +51,19 @@ export function TimeSheetGrid({ board, locale, viewerMembershipId, now, blankRow
         </div>
         <div />
       </div>
-      {board.rows.map((row) => (
-        <Row
-          key={row.membershipId}
-          row={row}
-          axis={axis}
-          timezone={timezone}
-          locale={locale}
-          note={rowNote(row, viewerMembershipId)}
-        />
-      ))}
+      {nowClock && <p className={s.srOnly}>{t(locale, 'today.a11y.now', { time: nowClock })}</p>}
+      <ul className={s.rows}>
+        {board.rows.map((row) => (
+          <Row
+            key={row.membershipId}
+            row={row}
+            axis={axis}
+            timezone={timezone}
+            locale={locale}
+            viewerMembershipId={viewerMembershipId}
+          />
+        ))}
+      </ul>
       {Array.from({ length: blankRows }, (_, i) => (
         <div key={i} className={s.row} aria-hidden="true">
           <div />
@@ -67,20 +71,15 @@ export function TimeSheetGrid({ board, locale, viewerMembershipId, now, blankRow
           <div />
         </div>
       ))}
-      {at !== null && now !== null && (
-        <div className={s.now} style={{ '--at': at / 100 } as CSSProperties}>
-          <em>{formatClock(now, timezone)}</em>
+      {nowClock && (
+        <div className={s.now} style={{ '--at': at! / 100 } as CSSProperties} aria-hidden="true">
+          <em>{nowClock}</em>
         </div>
       )}
     </div>
   );
 }
 
-const NOTE_TEXT: Record<RowNote['kind'], MessageKey> = {
-  late: 'today.lateNote',
-  start: 'today.startNote',
-  stopped: 'today.stoppedNote',
-};
 const NOTE_CLASS: Record<RowNote['kind'], string | undefined> = {
   late: s.warn,
   start: s.start,
@@ -92,22 +91,26 @@ function Row({
   axis,
   timezone,
   locale,
-  note,
+  viewerMembershipId,
 }: {
   row: BoardRow;
   axis: Axis;
   timezone: string;
   locale: Locale;
-  note: RowNote | null;
+  viewerMembershipId: string;
 }) {
   const team = row.teams.length ? row.teams.join(', ') : t(locale, 'today.noTeam');
+  const note = rowNote(row, viewerMembershipId);
   return (
-    <div className={s.row}>
-      <div className={s.who}>
+    <li className={s.row}>
+      <span className={s.srOnly}>
+        {rowSummary(locale, row, { timezone, viewerMembershipId })}
+      </span>
+      <div className={s.who} aria-hidden="true">
         <b title={row.name}>{row.name}</b>
         <span title={team}>{team}</span>
       </div>
-      <div className={s.track}>
+      <div className={s.track} aria-hidden="true">
         {row.segments.map((seg) => {
           const box = spanBox(axis, seg.start, seg.end);
           return (
@@ -124,12 +127,12 @@ function Row({
         {note && (
           <span className={s.lane} style={{ '--at': pct(axisPct(axis, note.at)) } as CSSProperties}>
             <span className={[s.note, NOTE_CLASS[note.kind]].filter(Boolean).join(' ')}>
-              {t(locale, NOTE_TEXT[note.kind], { time: formatClock(note.at, timezone) })}
+              {noteText(locale, note, timezone)}
             </span>
           </span>
         )}
       </div>
-      <div className={s.tot}>
+      <div className={s.tot} aria-hidden="true">
         <b>{formatDuration(locale, row.workedSeconds)}</b>
         {row.activity === null ? (
           <small>&nbsp;</small>
@@ -139,7 +142,7 @@ function Row({
           </small>
         )}
       </div>
-    </div>
+    </li>
   );
 }
 
@@ -148,19 +151,19 @@ export function Legend({ locale }: { locale: Locale }) {
   return (
     <ul className={s.legend}>
       <li>
-        <i className={s.work} />
+        <i className={s.work} aria-hidden="true" />
         {t(locale, 'legend.work')}
       </li>
       <li>
-        <i className={s.idle} />
+        <i className={s.idle} aria-hidden="true" />
         {t(locale, 'legend.idle')}
       </li>
       <li>
-        <i className={s.keyManual} />
+        <i className={s.keyManual} aria-hidden="true" />
         {t(locale, 'legend.manual')}
       </li>
       <li>
-        <i className={s.keyShot} />
+        <i className={s.keyShot} aria-hidden="true" />
         {t(locale, 'legend.screenshot')}
       </li>
     </ul>
