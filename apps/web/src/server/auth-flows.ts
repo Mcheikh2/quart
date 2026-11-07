@@ -116,6 +116,10 @@ export async function acceptInviteFlow(
     });
     return { ok: true, token: await webToken(db, userId, ctx.now) };
   } catch (err) {
+    // The invite form has no email field, so this one is a form-level message.
+    if (err instanceof AppError && err.code === 'email_taken') {
+      return fail(ctx, 'auth.error.inviteEmailTaken');
+    }
     return fromAppError(err, ctx);
   }
 }

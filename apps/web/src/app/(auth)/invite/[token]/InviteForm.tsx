@@ -19,7 +19,7 @@ export function InviteForm({
   const [state, action, pending] = useActionState<FormState, FormData>(boundAction, {});
   const nameError = fieldError(state, 'name');
   const passwordError = fieldError(state, 'password');
-  const topError = formError(state);
+  const topError = formError(state, ['name', 'password']);
 
   return (
     <form action={action} noValidate>

@@ -9,7 +9,7 @@ import s from '../auth.module.css';
 
 export function LoginForm({ locale }: { locale: Locale }) {
   const [state, action, pending] = useActionState<FormState, FormData>(loginAction, {});
-  const passwordError = fieldError(state, 'password') ?? formError(state);
+  const passwordError = fieldError(state, 'password') ?? formError(state, ['password']);
 
   return (
     <form action={action} noValidate>

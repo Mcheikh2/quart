@@ -36,7 +36,7 @@ export const fr: Messages = {
   },
   auth: {
     invalid: 'E-mail ou mot de passe incorrect.',
-    deactivated: 'Ce compte a été désactivé. Contactez votre administrateur.',
+    deactivated: "Ce compte a été désactivé. Contactez l'administration de votre entreprise.",
     generic: "Une erreur s'est produite. Réessayez.",
     error: {
       companyName: "Saisissez le nom de l'entreprise.",
@@ -45,7 +45,8 @@ export const fr: Messages = {
       emailTaken: 'Un compte utilise déjà cet e-mail. Connectez-vous plutôt.',
       password: '10 caractères minimum.',
       timezone: 'Choisissez un fuseau horaire dans la liste.',
-      inviteExpired: 'Cette invitation a expiré. Demandez-en une nouvelle à la personne qui vous a invité.',
+      inviteExpired: "Cette invitation a expiré. Demandez une nouvelle invitation à la personne qui vous l'a envoyée.",
+      inviteEmailTaken: 'Un compte Quart existe déjà pour cet e-mail. Connectez-vous plutôt.',
       inviteUsed: 'Cette invitation a déjà été utilisée. Connectez-vous plutôt.',
       inviteNotFound: "Ce lien d'invitation n'est pas valide.",
     },
@@ -92,7 +93,7 @@ export const fr: Messages = {
       usedLede: 'Invitation à rejoindre {company}.',
       usedNote: 'Cette invitation a déjà été acceptée.',
       missingTitle: 'Lien non valide',
-      missingNote: "Cette invitation est introuvable. Vérifiez le lien, ou demandez un nouvel envoi à la personne qui vous a invité.",
+      missingNote: "Cette invitation est introuvable. Vérifiez le lien, ou demandez un nouvel envoi à la personne qui vous a envoyé l'invitation.",
     },
   },
   role: {

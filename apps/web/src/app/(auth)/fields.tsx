@@ -8,9 +8,9 @@ export function fieldError(state: FormState, name: FieldName): string | undefine
   return state.field === name ? state.error : undefined;
 }
 
-/** The error that belongs above the button: one that names no field. */
-export function formError(state: FormState): string | undefined {
-  return state.field ? undefined : state.error;
+/** The error for the whole form: one with no field, or one whose field this form does not render. */
+export function formError(state: FormState, rendered: FieldName[]): string | undefined {
+  return !state.field || !rendered.includes(state.field) ? state.error : undefined;
 }
 
 export function Field({

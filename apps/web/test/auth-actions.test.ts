@@ -185,6 +185,27 @@ describe('auth flows', () => {
       expect(t('fr', 'auth.error.inviteExpired')).not.toBe(t('en', 'auth.error.inviteExpired'));
     });
 
+    it('for an address that already has an account returns a message with no field (the form has no email field)', async () => {
+      const { token } = await invite('taken@example.com');
+      await signUpCompany(db, {
+        companyName: 'Other',
+        ownerName: 'Taken Person',
+        email: 'taken@example.com',
+        password: PW,
+        locale: 'en',
+        timezone: 'Africa/Tunis',
+        now: NOW,
+      });
+      for (const locale of ['fr', 'en'] as const) {
+        const res = await acceptInviteFlow(db, token, form({ name: 'Nour', password: PW }), {
+          locale,
+          now: NOW,
+        });
+        expect(res).toEqual({ ok: false, error: t(locale, 'auth.error.inviteEmailTaken') });
+        expect(res).not.toHaveProperty('field');
+      }
+    });
+
     it('maps used, unknown and field problems to translated messages', async () => {
       const { token } = await invite();
       const ctx = (locale: 'fr' | 'en') => ({ locale, now: NOW });

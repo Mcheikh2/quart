@@ -2,12 +2,15 @@
 
 import { useActionState } from 'react';
 import { t, type Locale } from '@quart/shared';
+import type { FieldName } from '@/server/auth-flows';
 import { signUpAction } from '../actions';
 import { Field, describe, fieldError, formError } from '../fields';
 import type { FormState } from '../form-state';
 import { TimezoneField } from './TimezoneField';
 import { DEFAULT_ZONE } from './timezones';
 import s from '../auth.module.css';
+
+const SIGNUP_FIELDS: FieldName[] = ['companyName', 'ownerName', 'email', 'password', 'timezone'];
 
 export function SignupForm({ locale, nowIso }: { locale: Locale; nowIso: string }) {
   const [state, action, pending] = useActionState<FormState, FormData>(signUpAction, {});
@@ -86,9 +89,9 @@ export function SignupForm({ locale, nowIso }: { locale: Locale; nowIso: string 
           </label>
         </div>
       </div>
-      {formError(state) ? (
+      {formError(state, SIGNUP_FIELDS) ? (
         <p className={s.err} role="alert">
-          {formError(state)}
+          {formError(state, SIGNUP_FIELDS)}
         </p>
       ) : null}
       <button className={s.submit} type="submit" disabled={pending}>
