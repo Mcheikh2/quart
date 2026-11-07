@@ -18,7 +18,8 @@ export type Action =
  * How a target membership is checked when one is given:
  * - visible: must be in visibleMembershipIds (self, managed team, or whole company)
  * - managedOrAll: owner/admin may act on anyone in the company; a manager only on
- *   members of their own teams (not themselves)
+ *   members of their own teams (never themselves, even if they sit in their own team)
+ * Role-only actions (no rule.target) still require a given target to be in the viewer's company.
  */
 type TargetRule = 'visible' | 'managedOrAll';
 
@@ -82,6 +83,17 @@ export async function visibleMembershipIds(db: Db, viewer: Viewer): Promise<stri
   return rows.map((r) => r.id);
 }
 
+/**
+ * Throws `forbidden` (403) unless the viewer's role allows `action`.
+ *
+ * - No target = role capability only; the caller must scope its data with
+ *   `visibleMembershipIds` (e.g. `assertCan(db, v, 'member.viewData')` passes for every role).
+ * - With a target it must also be in scope: visible (member.viewData, time.edit); managed or
+ *   company-wide (approvals.decide; a manager never decides on themselves); or, for role-only
+ *   actions, a membership of the viewer's company. Other-company, nonexistent or malformed ids
+ *   are forbidden.
+ * - Relies on `viewerFromToken` having already rejected deactivated memberships.
+ */
 export async function assertCan(
   db: Db,
   viewer: Viewer,
@@ -90,13 +102,22 @@ export async function assertCan(
 ): Promise<void> {
   const rule = RULES[action];
   if (!rule.roles.includes(viewer.role)) throw new AppError('forbidden', 403);
-  if (targetMembershipId === undefined || !rule.target) return;
+  if (targetMembershipId === undefined) return;
 
   let allowed: boolean;
   if (rule.target === 'managedOrAll' && viewer.role === 'manager') {
-    allowed = (await managedMembershipIds(db, viewer)).has(targetMembershipId);
-  } else {
+    allowed =
+      targetMembershipId !== viewer.membershipId &&
+      (await managedMembershipIds(db, viewer)).has(targetMembershipId);
+  } else if (rule.target) {
     allowed = (await visibleMembershipIds(db, viewer)).includes(targetMembershipId);
+  } else {
+    // Role-only action: compare in memory so a malformed id is forbidden, not a Postgres error.
+    const rows = await db
+      .select({ id: memberships.id })
+      .from(memberships)
+      .where(eq(memberships.companyId, viewer.companyId));
+    allowed = rows.some((r) => r.id === targetMembershipId);
   }
   if (!allowed) throw new AppError('forbidden', 403);
 }

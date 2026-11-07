@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { closeDb, type Db } from '@/server/db/client';
+import { teams } from '@/server/db/schema';
 import {
   assertCan,
   managedMembershipIds,
@@ -144,5 +145,32 @@ describe('permissions', () => {
     expect(await can(v.owner, 'member.viewData', '00000000-0000-0000-0000-000000000000')).toBe(
       false,
     );
+  });
+
+  it('manager who sits in their own managed team cannot decide on themselves', async () => {
+    const { v, m } = await world();
+    const [team] = await db.select().from(teams);
+    await addTeamMember(db, team!, m.manager.id);
+    expect(await can(v.manager, 'approvals.decide', m.manager.id)).toBe(false);
+    expect(await can(v.manager, 'approvals.decide', m.a.id)).toBe(true);
+    expect(await can(v.manager, 'member.viewData', m.manager.id)).toBe(true);
+  });
+
+  it('target on a role-only action must be in the viewer company', async () => {
+    const { v, m } = await world();
+    expect(await can(v.owner, 'people.manage', m.otherM.id)).toBe(false);
+    expect(await can(v.owner, 'people.manage', 'not-a-uuid')).toBe(false);
+    expect(await can(v.owner, 'people.manage', m.b.id)).toBe(true);
+    expect(await can(v.manager, 'projects.manage', m.otherM.id)).toBe(false);
+  });
+
+  it('no target = role capability only', async () => {
+    const { v } = await world();
+    for (const who of ['owner', 'admin', 'manager', 'a', 'b'] as const)
+      expect(await can(v[who], 'member.viewData')).toBe(true);
+    expect(await can(v.owner, 'time.edit')).toBe(true);
+    expect(await can(v.manager, 'time.edit')).toBe(false);
+    expect(await can(v.manager, 'approvals.decide')).toBe(true);
+    expect(await can(v.a, 'approvals.decide')).toBe(false);
   });
 });
