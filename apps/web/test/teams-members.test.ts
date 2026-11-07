@@ -105,6 +105,19 @@ describe('teams, roles, deactivation', () => {
     ).toHaveLength(2);
   });
 
+  it('validates role and status at call time, inside the transaction', async () => {
+    const s = await seed();
+    const v = viewerFor(s.admin.m);
+    const { teamId } = await createTeam(db, v, 'Ops');
+    await setTeamManagers(db, v, teamId, [s.manager.m.id]);
+    await changeRole(db, v, s.manager.m.id, 'employee');
+    await expectCode(setTeamManagers(db, v, teamId, [s.manager.m.id]), 'role_not_manager');
+    await deactivateMember(db, v, s.emp.m.id, NOW);
+    await expectCode(setTeamMembers(db, v, teamId, [s.emp.m.id]), 'validation');
+    expect(await db.select().from(teamManagers)).toHaveLength(0);
+    expect(await db.select().from(teamMembers)).toHaveLength(0);
+  });
+
   it('ids from another company', async () => {
     const s = await seed();
     const v = viewerFor(s.admin.m);

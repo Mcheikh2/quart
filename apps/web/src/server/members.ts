@@ -27,6 +27,7 @@ async function activeOwnerIds(tx: Db, companyId: string): Promise<string[]> {
         eq(memberships.status, 'active'),
       ),
     )
+    .orderBy(memberships.id)
     .for('update');
   return rows.map((r) => r.id);
 }
