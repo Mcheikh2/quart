@@ -1,0 +1,25 @@
+export const SESSION_COOKIE = 'quart_session';
+
+export type AppErrorCode =
+  | 'unauthorized'
+  | 'forbidden'
+  | 'not_found'
+  | 'company_read_only'
+  | 'validation'
+  | 'overlap'
+  | 'already_member'
+  | 'invite_expired'
+  | 'invite_used'
+  | 'email_taken'
+  | 'last_owner'
+  | 'role_not_manager';
+
+export class AppError extends Error {
+  constructor(
+    public code: AppErrorCode | (string & {}),
+    public status: 400 | 401 | 403 | 404 | 409 | 422,
+  ) {
+    super(code);
+    this.name = 'AppError';
+  }
+}
