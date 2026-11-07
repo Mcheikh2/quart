@@ -28,7 +28,7 @@ function packageRoot(): string {
 }
 
 /** Which driver a connection string selects, kept so migrations can match it. */
-const drivers = new WeakMap<object, 'pglite' | 'postgres'>();
+const drivers = new WeakMap<object, { driver: 'pglite' | 'postgres'; close: () => Promise<void> }>();
 
 export async function createDb(url: string): Promise<Db> {
   if (url.startsWith('pglite://')) {
@@ -43,14 +43,15 @@ export async function createDb(url: string): Promise<Db> {
       client = new PGlite(dir);
     }
     const db = drizzle(client, { schema });
-    drivers.set(db, 'pglite');
+    drivers.set(db, { driver: 'pglite', close: () => client.close() });
     return db;
   }
   if (url.startsWith('postgres://') || url.startsWith('postgresql://')) {
     const { default: postgres } = await import('postgres');
     const { drizzle } = await import('drizzle-orm/postgres-js');
-    const db = drizzle(postgres(url), { schema });
-    drivers.set(db, 'postgres');
+    const sql = postgres(url);
+    const db = drizzle(sql, { schema });
+    drivers.set(db, { driver: 'postgres', close: () => sql.end() });
     return db;
   }
   throw new Error(`Unsupported DATABASE_URL scheme: ${url.split(':')[0]}`);
@@ -60,7 +61,7 @@ export async function createDb(url: string): Promise<Db> {
 export async function runMigrations(db: Db): Promise<void> {
   const migrationsFolder = join(packageRoot(), 'drizzle');
   if (!existsSync(join(migrationsFolder, 'meta', '_journal.json'))) return;
-  const driver = drivers.get(db);
+  const driver = drivers.get(db)?.driver;
   if (driver === 'pglite') {
     const { migrate } = await import('drizzle-orm/pglite/migrator');
     await migrate(db as Parameters<typeof migrate>[0], { migrationsFolder });
@@ -72,19 +73,36 @@ export async function runMigrations(db: Db): Promise<void> {
   }
 }
 
-let singleton: Promise<Db> | undefined;
+declare global {
+  var __quartDb: Promise<Db> | undefined;
+}
 
-export function getDb(): Promise<Db> {
-  if (!singleton) {
+/** Singleton cached on globalThis so Next dev HMR does not open a second connection. */
+export async function getDb(): Promise<Db> {
+  if (!globalThis.__quartDb) {
     const url = process.env.DATABASE_URL;
     if (!url) throw new Error('DATABASE_URL is not set');
-    singleton = createDb(url);
+    const pending = createDb(url);
+    globalThis.__quartDb = pending;
+    pending.catch(() => {
+      if (globalThis.__quartDb === pending) globalThis.__quartDb = undefined;
+    });
   }
-  return singleton;
+  return globalThis.__quartDb;
 }
 
 export function setDbForTests(db: Db): void {
-  singleton = Promise.resolve(db);
+  globalThis.__quartDb = Promise.resolve(db);
+}
+
+/** Forgets the cached singleton (tests only). */
+export function resetDbForTests(): void {
+  globalThis.__quartDb = undefined;
+}
+
+/** Closes the underlying connection of a database made by createDb. */
+export async function closeDb(db: Db): Promise<void> {
+  await drivers.get(db)?.close();
 }
 
 /** Normalizes the result of `db.execute()` to a row array for either driver. */
