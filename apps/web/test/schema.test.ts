@@ -1,10 +1,16 @@
 import { getTableColumns, getTableName, is } from 'drizzle-orm';
 import { PgTable } from 'drizzle-orm/pg-core';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
+import { closeDb, type Db } from '@/server/db/client';
 import * as schema from '@/server/db/schema';
 import { createTestDb } from './helpers/db';
 
 const tables = (Object.values(schema) as unknown[]).filter((v): v is PgTable => is(v, PgTable));
+
+const opened: Db[] = [];
+afterEach(async () => {
+  while (opened.length) await closeDb(opened.pop()!);
+});
 
 async function pgCode(p: Promise<unknown>): Promise<string | undefined> {
   try {
@@ -18,7 +24,9 @@ async function pgCode(p: Promise<unknown>): Promise<string | undefined> {
 
 async function seed() {
   const db = await createTestDb();
+  opened.push(db);
   const [company] = await db.insert(schema.companies).values({ name: 'Acme' }).returning();
+  const [other] = await db.insert(schema.companies).values({ name: 'Other' }).returning();
   const [user] = await db
     .insert(schema.users)
     .values({ email: 'a@acme.test', passwordHash: 'x', name: 'A', locale: 'fr' })
@@ -31,19 +39,40 @@ async function seed() {
     .insert(schema.projects)
     .values({ companyId: company!.id, name: 'P' })
     .returning();
-  return { db, company: company!, user: user!, membership: membership!, project: project! };
+  const [team] = await db
+    .insert(schema.teams)
+    .values({ companyId: company!.id, name: 'T' })
+    .returning();
+  return {
+    db,
+    company: company!,
+    other: other!,
+    user: user!,
+    membership: membership!,
+    project: project!,
+    team: team!,
+  };
 }
+
+const schedule = (companyId: string) => ({
+  companyId,
+  weekdays: [1, 2] as schema.ScheduleRow['weekdays'],
+  startMinute: 540,
+  endMinute: 1020,
+});
 
 describe('data model', () => {
   it('company scoping: every table except companies, users and sessions has company_id', () => {
-    expect(tables.length).toBeGreaterThanOrEqual(15);
+    expect(tables).toHaveLength(17);
     for (const t of tables) {
       const name = getTableName(t);
       // companies is the tenant itself; users and sessions are not company-owned
       if (name === 'companies' || name === 'users' || name === 'sessions') continue;
-      expect(getTableColumns(t), name).toHaveProperty('companyId');
+      const cols = getTableColumns(t);
+      expect(cols, name).toHaveProperty('companyId');
+      const col = (cols as Record<string, { notNull: boolean }>).companyId!;
+      expect(col.notNull, name).toBe(name !== 'audit_log');
     }
-    expect(getTableColumns(schema.auditLog).companyId.notNull).toBe(false);
   });
 
   it('one running timer per membership', async () => {
@@ -67,32 +96,145 @@ describe('data model', () => {
   });
 
   it('one company per user', async () => {
-    const { db, user } = await seed();
-    const [other] = await db.insert(schema.companies).values({ name: 'Other' }).returning();
+    const { db, user, other } = await seed();
     expect(
       await pgCode(
         db
           .insert(schema.memberships)
-          .values({ companyId: other!.id, userId: user.id, role: 'employee', status: 'active' }),
+          .values({ companyId: other.id, userId: user.id, role: 'employee', status: 'active' }),
       ),
     ).toBe('23505');
   });
 
-  it('CHECK constraints reject out-of-range values', async () => {
+  it('CHECK: company settings ranges', async () => {
+    const { db } = await seed();
+    expect(
+      await pgCode(db.insert(schema.companies).values({ name: 'X', screenshotsPer10Min: 4 })),
+    ).toBe('23514');
+  });
+
+  it('CHECK: schedule minutes in 0-1439', async () => {
     const { db, company } = await seed();
     expect(
       await pgCode(
+        db.insert(schema.schedules).values({ ...schedule(company.id), scope: 'company', startMinute: 1440 }),
+      ),
+    ).toBe('23514');
+  });
+
+  it('CHECK: schedule scope target', async () => {
+    const { db, company, team, membership } = await seed();
+    await db.insert(schema.schedules).values({ ...schedule(company.id), scope: 'company' });
+    await db.insert(schema.schedules).values({ ...schedule(company.id), scope: 'team', teamId: team.id });
+    await db
+      .insert(schema.schedules)
+      .values({ ...schedule(company.id), scope: 'member', membershipId: membership.id });
+    expect(
+      await pgCode(
         db.insert(schema.schedules).values({
-          companyId: company.id,
-          scope: 'company',
-          weekdays: [1, 2],
-          startMinute: 1440,
-          endMinute: 1000,
+          ...schedule(company.id),
+          scope: 'team',
+          teamId: team.id,
+          membershipId: membership.id,
         }),
       ),
     ).toBe('23514');
     expect(
-      await pgCode(db.insert(schema.companies).values({ name: 'X', screenshotsPer10Min: 4 })),
+      await pgCode(db.insert(schema.schedules).values({ ...schedule(company.id), scope: 'member' })),
+    ).toBe('23514');
+  });
+
+  it('CHECK: schedule weekdays are non-empty and within 1-7', async () => {
+    const { db, company } = await seed();
+    const bad = (w: number[]) =>
+      pgCode(
+        db
+          .insert(schema.schedules)
+          .values({ ...schedule(company.id), scope: 'company', weekdays: w as schema.ScheduleRow['weekdays'] }),
+      );
+    expect(await bad([])).toBe('23514');
+    expect(await bad([0])).toBe('23514');
+    expect(await bad([8])).toBe('23514');
+  });
+
+  it('CHECK: activity block seconds are consistent', async () => {
+    const { db, company, membership, project } = await seed();
+    const [entry] = await db
+      .insert(schema.timeEntries)
+      .values({
+        companyId: company.id,
+        membershipId: membership.id,
+        projectId: project.id,
+        source: 'desktop',
+        workDay: '2026-11-07',
+        startedAt: new Date('2026-11-07T08:00:00Z'),
+      })
+      .returning();
+    const block = {
+      companyId: company.id,
+      membershipId: membership.id,
+      timeEntryId: entry!.id,
+      blockStart: new Date('2026-11-07T08:00:00Z'),
+      workDay: '2026-11-07',
+      trackedSeconds: 600,
+      activeSeconds: 300,
+      keyboardSeconds: 100,
+      mouseSeconds: 200,
+      idleSeconds: 0,
+    };
+    expect(
+      await pgCode(
+        db.insert(schema.activityBlocks).values({ ...block, trackedSeconds: 100, activeSeconds: 101 }),
+      ),
+    ).toBe('23514');
+    expect(await pgCode(db.insert(schema.activityBlocks).values({ ...block, trackedSeconds: 601 }))).toBe(
+      '23514',
+    );
+    await db.insert(schema.activityBlocks).values(block);
+  });
+
+  it('cross-tenant: time_entries cannot mix a company with another company membership', async () => {
+    const { db, other, membership, project } = await seed();
+    expect(
+      await pgCode(
+        db.insert(schema.timeEntries).values({
+          companyId: other.id,
+          membershipId: membership.id,
+          projectId: project.id,
+          source: 'manual',
+          workDay: '2026-11-07',
+          startedAt: new Date('2026-11-07T08:00:00Z'),
+        }),
+      ),
+    ).toBe('23503');
+  });
+
+  it('cross-tenant: team_members cannot mix companies', async () => {
+    const { db, other, membership, team, company } = await seed();
+    expect(
+      await pgCode(
+        db.insert(schema.teamMembers).values({ teamId: team.id, membershipId: membership.id, companyId: other.id }),
+      ),
+    ).toBe('23503');
+    await db
+      .insert(schema.teamMembers)
+      .values({ teamId: team.id, membershipId: membership.id, companyId: company.id });
+  });
+
+  it('a second pending invite for the same email in a company is rejected', async () => {
+    const { db, company, user } = await seed();
+    const invite = (hash: string) => ({
+      companyId: company.id,
+      email: 'new@acme.test',
+      role: 'employee' as const,
+      tokenHash: hash,
+      invitedByUserId: user.id,
+      expiresAt: new Date('2026-12-01T00:00:00Z'),
+    });
+    await db.insert(schema.invites).values(invite('h1'));
+    expect(await pgCode(db.insert(schema.invites).values(invite('h2')))).toBe('23505');
+    expect(
+      await pgCode(db.insert(schema.invites).values({ ...invite('h3'), email: 'New@acme.test' })),
     ).toBe('23514');
   });
 });

@@ -3,6 +3,7 @@ import {
   boolean,
   check,
   date,
+  foreignKey,
   index,
   integer,
   jsonb,
@@ -11,9 +12,11 @@ import {
   primaryKey,
   text,
   timestamp,
+  unique,
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
+import type { IsoWeekday } from '@quart/shared';
 
 /* ---------- enums ---------- */
 
@@ -108,7 +111,10 @@ export const memberships = pgTable(
     status: membershipStatusEnum('status').notNull().default('active'),
     createdAt: createdAt(),
   },
-  (t) => [index('memberships_company_id_idx').on(t.companyId)],
+  (t) => [
+    index('memberships_company_id_idx').on(t.companyId),
+    unique('memberships_id_company_id_key').on(t.id, t.companyId),
+  ],
 );
 
 export const invites = pgTable(
@@ -128,48 +134,74 @@ export const invites = pgTable(
     acceptedAt: ts('accepted_at'),
     createdAt: createdAt(),
   },
-  (t) => [index('invites_company_id_idx').on(t.companyId)],
+  (t) => [
+    index('invites_company_id_idx').on(t.companyId),
+    check('invites_email_lowercase', sql`${t.email} = lower(${t.email})`),
+    uniqueIndex('invites_pending_company_email_idx')
+      .on(t.companyId, t.email)
+      .where(sql`${t.acceptedAt} is null`),
+  ],
 );
 
-export const teams = pgTable('teams', {
-  id: id(),
-  companyId: uuid('company_id')
-    .notNull()
-    .references(() => companies.id, { onDelete: 'restrict' }),
-  name: text('name').notNull(),
-  createdAt: createdAt(),
-});
+export const teams = pgTable(
+  'teams',
+  {
+    id: id(),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'restrict' }),
+    name: text('name').notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [unique('teams_id_company_id_key').on(t.id, t.companyId)],
+);
 
 export const teamMembers = pgTable(
   'team_members',
   {
-    teamId: uuid('team_id')
-      .notNull()
-      .references(() => teams.id, { onDelete: 'cascade' }),
-    membershipId: uuid('membership_id')
-      .notNull()
-      .references(() => memberships.id, { onDelete: 'cascade' }),
+    teamId: uuid('team_id').notNull(),
+    membershipId: uuid('membership_id').notNull(),
     companyId: uuid('company_id')
       .notNull()
       .references(() => companies.id, { onDelete: 'restrict' }),
   },
-  (t) => [primaryKey({ columns: [t.teamId, t.membershipId] })],
+  (t) => [
+    primaryKey({ columns: [t.teamId, t.membershipId] }),
+    foreignKey({
+      name: 'team_members_team_fk',
+      columns: [t.teamId, t.companyId],
+      foreignColumns: [teams.id, teams.companyId],
+    }).onDelete('cascade'),
+    foreignKey({
+      name: 'team_members_membership_fk',
+      columns: [t.membershipId, t.companyId],
+      foreignColumns: [memberships.id, memberships.companyId],
+    }).onDelete('cascade'),
+  ],
 );
 
 export const teamManagers = pgTable(
   'team_managers',
   {
-    teamId: uuid('team_id')
-      .notNull()
-      .references(() => teams.id, { onDelete: 'cascade' }),
-    membershipId: uuid('membership_id')
-      .notNull()
-      .references(() => memberships.id, { onDelete: 'cascade' }),
+    teamId: uuid('team_id').notNull(),
+    membershipId: uuid('membership_id').notNull(),
     companyId: uuid('company_id')
       .notNull()
       .references(() => companies.id, { onDelete: 'restrict' }),
   },
-  (t) => [primaryKey({ columns: [t.teamId, t.membershipId] })],
+  (t) => [
+    primaryKey({ columns: [t.teamId, t.membershipId] }),
+    foreignKey({
+      name: 'team_managers_team_fk',
+      columns: [t.teamId, t.companyId],
+      foreignColumns: [teams.id, teams.companyId],
+    }).onDelete('cascade'),
+    foreignKey({
+      name: 'team_managers_membership_fk',
+      columns: [t.membershipId, t.companyId],
+      foreignColumns: [memberships.id, memberships.companyId],
+    }).onDelete('cascade'),
+  ],
 );
 
 export const schedules = pgTable(
@@ -180,9 +212,9 @@ export const schedules = pgTable(
       .notNull()
       .references(() => companies.id, { onDelete: 'restrict' }),
     scope: scheduleScopeEnum('scope').notNull(),
-    teamId: uuid('team_id').references(() => teams.id, { onDelete: 'restrict' }),
-    membershipId: uuid('membership_id').references(() => memberships.id, { onDelete: 'restrict' }),
-    weekdays: integer('weekdays').array().notNull(),
+    teamId: uuid('team_id'),
+    membershipId: uuid('membership_id'),
+    weekdays: integer('weekdays').array().$type<IsoWeekday[]>().notNull(),
     startMinute: integer('start_minute').notNull(),
     endMinute: integer('end_minute').notNull(),
     createdAt: createdAt(),
@@ -197,34 +229,57 @@ export const schedules = pgTable(
     check(
       'schedules_scope_target',
       sql`(${t.scope} = 'company' and ${t.teamId} is null and ${t.membershipId} is null)
-        or (${t.scope} = 'team' and ${t.teamId} is not null)
-        or (${t.scope} = 'member' and ${t.membershipId} is not null)`,
+        or (${t.scope} = 'team' and ${t.teamId} is not null and ${t.membershipId} is null)
+        or (${t.scope} = 'member' and ${t.membershipId} is not null and ${t.teamId} is null)`,
     ),
+    foreignKey({
+      name: 'schedules_team_fk',
+      columns: [t.teamId, t.companyId],
+      foreignColumns: [teams.id, teams.companyId],
+    }).onDelete('restrict'),
+    foreignKey({
+      name: 'schedules_membership_fk',
+      columns: [t.membershipId, t.companyId],
+      foreignColumns: [memberships.id, memberships.companyId],
+    }).onDelete('restrict'),
   ],
 );
 
-export const projects = pgTable('projects', {
-  id: id(),
-  companyId: uuid('company_id')
-    .notNull()
-    .references(() => companies.id, { onDelete: 'restrict' }),
-  name: text('name').notNull(),
-  archivedAt: ts('archived_at'),
-  createdAt: createdAt(),
-});
+export const projects = pgTable(
+  'projects',
+  {
+    id: id(),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'restrict' }),
+    name: text('name').notNull(),
+    archivedAt: ts('archived_at'),
+    createdAt: createdAt(),
+  },
+  (t) => [unique('projects_id_company_id_key').on(t.id, t.companyId)],
+);
 
-export const tasks = pgTable('tasks', {
-  id: id(),
-  companyId: uuid('company_id')
-    .notNull()
-    .references(() => companies.id, { onDelete: 'restrict' }),
-  projectId: uuid('project_id')
-    .notNull()
-    .references(() => projects.id, { onDelete: 'restrict' }),
-  name: text('name').notNull(),
-  archivedAt: ts('archived_at'),
-  createdAt: createdAt(),
-});
+export const tasks = pgTable(
+  'tasks',
+  {
+    id: id(),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'restrict' }),
+    projectId: uuid('project_id').notNull(),
+    name: text('name').notNull(),
+    archivedAt: ts('archived_at'),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    unique('tasks_id_company_id_key').on(t.id, t.companyId),
+    foreignKey({
+      name: 'tasks_project_fk',
+      columns: [t.projectId, t.companyId],
+      foreignColumns: [projects.id, projects.companyId],
+    }).onDelete('restrict'),
+  ],
+);
 
 export const sessions = pgTable(
   'sessions',
@@ -251,13 +306,9 @@ export const timeEntries = pgTable(
     companyId: uuid('company_id')
       .notNull()
       .references(() => companies.id, { onDelete: 'restrict' }),
-    membershipId: uuid('membership_id')
-      .notNull()
-      .references(() => memberships.id, { onDelete: 'restrict' }),
-    projectId: uuid('project_id')
-      .notNull()
-      .references(() => projects.id, { onDelete: 'restrict' }),
-    taskId: uuid('task_id').references(() => tasks.id, { onDelete: 'restrict' }),
+    membershipId: uuid('membership_id').notNull(),
+    projectId: uuid('project_id').notNull(),
+    taskId: uuid('task_id'),
     startedAt: ts('started_at').notNull(),
     endedAt: ts('ended_at'),
     source: entrySourceEnum('source').notNull(),
@@ -271,6 +322,22 @@ export const timeEntries = pgTable(
       .where(sql`${t.endedAt} is null`),
     index('time_entries_membership_work_day_idx').on(t.membershipId, t.workDay),
     check('time_entries_end_after_start', sql`${t.endedAt} is null or ${t.endedAt} > ${t.startedAt}`),
+    unique('time_entries_id_company_id_key').on(t.id, t.companyId),
+    foreignKey({
+      name: 'time_entries_membership_fk',
+      columns: [t.membershipId, t.companyId],
+      foreignColumns: [memberships.id, memberships.companyId],
+    }).onDelete('restrict'),
+    foreignKey({
+      name: 'time_entries_project_fk',
+      columns: [t.projectId, t.companyId],
+      foreignColumns: [projects.id, projects.companyId],
+    }).onDelete('restrict'),
+    foreignKey({
+      name: 'time_entries_task_fk',
+      columns: [t.taskId, t.companyId],
+      foreignColumns: [tasks.id, tasks.companyId],
+    }).onDelete('restrict'),
   ],
 );
 
@@ -281,12 +348,8 @@ export const activityBlocks = pgTable(
     companyId: uuid('company_id')
       .notNull()
       .references(() => companies.id, { onDelete: 'restrict' }),
-    membershipId: uuid('membership_id')
-      .notNull()
-      .references(() => memberships.id, { onDelete: 'restrict' }),
-    timeEntryId: uuid('time_entry_id')
-      .notNull()
-      .references(() => timeEntries.id, { onDelete: 'cascade' }),
+    membershipId: uuid('membership_id').notNull(),
+    timeEntryId: uuid('time_entry_id').notNull(),
     blockStart: ts('block_start').notNull(),
     workDay: date('work_day', { mode: 'string' }).notNull(),
     trackedSeconds: integer('tracked_seconds').notNull(),
@@ -299,6 +362,17 @@ export const activityBlocks = pgTable(
   (t) => [
     uniqueIndex('activity_blocks_membership_block_start_idx').on(t.membershipId, t.blockStart),
     index('activity_blocks_membership_work_day_idx').on(t.membershipId, t.workDay),
+    index('activity_blocks_time_entry_id_idx').on(t.timeEntryId),
+    foreignKey({
+      name: 'activity_blocks_membership_fk',
+      columns: [t.membershipId, t.companyId],
+      foreignColumns: [memberships.id, memberships.companyId],
+    }).onDelete('restrict'),
+    foreignKey({
+      name: 'activity_blocks_time_entry_fk',
+      columns: [t.timeEntryId, t.companyId],
+      foreignColumns: [timeEntries.id, timeEntries.companyId],
+    }).onDelete('cascade'),
     check(
       'activity_blocks_seconds_range',
       sql`${t.activeSeconds} >= 0 and ${t.keyboardSeconds} >= 0 and ${t.mouseSeconds} >= 0 and ${t.idleSeconds} >= 0
@@ -316,9 +390,7 @@ export const appUsage = pgTable(
     companyId: uuid('company_id')
       .notNull()
       .references(() => companies.id, { onDelete: 'restrict' }),
-    membershipId: uuid('membership_id')
-      .notNull()
-      .references(() => memberships.id, { onDelete: 'restrict' }),
+    membershipId: uuid('membership_id').notNull(),
     blockStart: ts('block_start').notNull(),
     kind: usageKindEnum('kind').notNull(),
     name: text('name').notNull(),
@@ -329,6 +401,11 @@ export const appUsage = pgTable(
   (t) => [
     index('app_usage_membership_block_start_idx').on(t.membershipId, t.blockStart),
     check('app_usage_seconds_nonnegative', sql`${t.seconds} >= 0`),
+    foreignKey({
+      name: 'app_usage_membership_fk',
+      columns: [t.membershipId, t.companyId],
+      foreignColumns: [memberships.id, memberships.companyId],
+    }).onDelete('restrict'),
   ],
 );
 
@@ -339,9 +416,7 @@ export const screenshots = pgTable(
     companyId: uuid('company_id')
       .notNull()
       .references(() => companies.id, { onDelete: 'restrict' }),
-    membershipId: uuid('membership_id')
-      .notNull()
-      .references(() => memberships.id, { onDelete: 'restrict' }),
+    membershipId: uuid('membership_id').notNull(),
     blockStart: ts('block_start').notNull(),
     takenAt: ts('taken_at').notNull(),
     storageKey: text('storage_key').notNull(),
@@ -350,19 +425,34 @@ export const screenshots = pgTable(
     deletedAt: ts('deleted_at'),
     createdAt: createdAt(),
   },
-  (t) => [index('screenshots_membership_block_start_idx').on(t.membershipId, t.blockStart)],
+  (t) => [
+    index('screenshots_membership_block_start_idx').on(t.membershipId, t.blockStart),
+    foreignKey({
+      name: 'screenshots_membership_fk',
+      columns: [t.membershipId, t.companyId],
+      foreignColumns: [memberships.id, memberships.companyId],
+    }).onDelete('restrict'),
+  ],
 );
 
-export const presence = pgTable('presence', {
-  membershipId: uuid('membership_id')
-    .primaryKey()
-    .references(() => memberships.id, { onDelete: 'restrict' }),
-  companyId: uuid('company_id')
-    .notNull()
-    .references(() => companies.id, { onDelete: 'restrict' }),
-  lastHeartbeatAt: ts('last_heartbeat_at').notNull(),
-  platform: text('platform'),
-});
+export const presence = pgTable(
+  'presence',
+  {
+    membershipId: uuid('membership_id').primaryKey(),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id, { onDelete: 'restrict' }),
+    lastHeartbeatAt: ts('last_heartbeat_at').notNull(),
+    platform: text('platform'),
+  },
+  (t) => [
+    foreignKey({
+      name: 'presence_membership_fk',
+      columns: [t.membershipId, t.companyId],
+      foreignColumns: [memberships.id, memberships.companyId],
+    }).onDelete('restrict'),
+  ],
+);
 
 export const auditLog = pgTable('audit_log', {
   id: id(),
@@ -383,7 +473,9 @@ export type User = typeof users.$inferSelect;
 export type Membership = typeof memberships.$inferSelect;
 export type Invite = typeof invites.$inferSelect;
 export type Team = typeof teams.$inferSelect;
-export type Schedule = typeof schedules.$inferSelect;
+export type ScheduleRow = typeof schedules.$inferSelect;
+export type TeamMember = typeof teamMembers.$inferSelect;
+export type TeamManager = typeof teamManagers.$inferSelect;
 export type Project = typeof projects.$inferSelect;
 export type Task = typeof tasks.$inferSelect;
 export type Session = typeof sessions.$inferSelect;

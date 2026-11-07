@@ -1,5 +1,5 @@
 {
-  "id": "b751b550-0e31-4095-ad08-ae52b9ff8509",
+  "id": "ab54b999-1478-4828-ab7e-144031d7d534",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -125,6 +125,21 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
+        },
+        "activity_blocks_time_entry_id_idx": {
+          "name": "activity_blocks_time_entry_id_idx",
+          "columns": [
+            {
+              "expression": "time_entry_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
@@ -141,28 +156,32 @@
           "onDelete": "restrict",
           "onUpdate": "no action"
         },
-        "activity_blocks_membership_id_memberships_id_fk": {
-          "name": "activity_blocks_membership_id_memberships_id_fk",
+        "activity_blocks_membership_fk": {
+          "name": "activity_blocks_membership_fk",
           "tableFrom": "activity_blocks",
           "tableTo": "memberships",
           "columnsFrom": [
-            "membership_id"
+            "membership_id",
+            "company_id"
           ],
           "columnsTo": [
-            "id"
+            "id",
+            "company_id"
           ],
           "onDelete": "restrict",
           "onUpdate": "no action"
         },
-        "activity_blocks_time_entry_id_time_entries_id_fk": {
-          "name": "activity_blocks_time_entry_id_time_entries_id_fk",
+        "activity_blocks_time_entry_fk": {
+          "name": "activity_blocks_time_entry_fk",
           "tableFrom": "activity_blocks",
           "tableTo": "time_entries",
           "columnsFrom": [
-            "time_entry_id"
+            "time_entry_id",
+            "company_id"
           ],
           "columnsTo": [
-            "id"
+            "id",
+            "company_id"
           ],
           "onDelete": "cascade",
           "onUpdate": "no action"
@@ -278,15 +297,17 @@
           "onDelete": "restrict",
           "onUpdate": "no action"
         },
-        "app_usage_membership_id_memberships_id_fk": {
-          "name": "app_usage_membership_id_memberships_id_fk",
+        "app_usage_membership_fk": {
+          "name": "app_usage_membership_fk",
           "tableFrom": "app_usage",
           "tableTo": "memberships",
           "columnsFrom": [
-            "membership_id"
+            "membership_id",
+            "company_id"
           ],
           "columnsTo": [
-            "id"
+            "id",
+            "company_id"
           ],
           "onDelete": "restrict",
           "onUpdate": "no action"
@@ -579,6 +600,28 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
+        },
+        "invites_pending_company_email_idx": {
+          "name": "invites_pending_company_email_idx",
+          "columns": [
+            {
+              "expression": "company_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "email",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"invites\".\"accepted_at\" is null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
@@ -620,7 +663,12 @@
         }
       },
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "invites_email_lowercase": {
+          "name": "invites_email_lowercase",
+          "value": "\"invites\".\"email\" = lower(\"invites\".\"email\")"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.memberships": {
@@ -722,6 +770,14 @@
           "columns": [
             "user_id"
           ]
+        },
+        "memberships_id_company_id_key": {
+          "name": "memberships_id_company_id_key",
+          "nullsNotDistinct": false,
+          "columns": [
+            "id",
+            "company_id"
+          ]
         }
       },
       "policies": {},
@@ -759,19 +815,6 @@
       },
       "indexes": {},
       "foreignKeys": {
-        "presence_membership_id_memberships_id_fk": {
-          "name": "presence_membership_id_memberships_id_fk",
-          "tableFrom": "presence",
-          "tableTo": "memberships",
-          "columnsFrom": [
-            "membership_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        },
         "presence_company_id_companies_id_fk": {
           "name": "presence_company_id_companies_id_fk",
           "tableFrom": "presence",
@@ -781,6 +824,21 @@
           ],
           "columnsTo": [
             "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "presence_membership_fk": {
+          "name": "presence_membership_fk",
+          "tableFrom": "presence",
+          "tableTo": "memberships",
+          "columnsFrom": [
+            "membership_id",
+            "company_id"
+          ],
+          "columnsTo": [
+            "id",
+            "company_id"
           ],
           "onDelete": "restrict",
           "onUpdate": "no action"
@@ -846,7 +904,16 @@
         }
       },
       "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
+      "uniqueConstraints": {
+        "projects_id_company_id_key": {
+          "name": "projects_id_company_id_key",
+          "nullsNotDistinct": false,
+          "columns": [
+            "id",
+            "company_id"
+          ]
+        }
+      },
       "policies": {},
       "checkConstraints": {},
       "isRLSEnabled": false
@@ -928,28 +995,32 @@
           "onDelete": "restrict",
           "onUpdate": "no action"
         },
-        "schedules_team_id_teams_id_fk": {
-          "name": "schedules_team_id_teams_id_fk",
+        "schedules_team_fk": {
+          "name": "schedules_team_fk",
           "tableFrom": "schedules",
           "tableTo": "teams",
           "columnsFrom": [
-            "team_id"
+            "team_id",
+            "company_id"
           ],
           "columnsTo": [
-            "id"
+            "id",
+            "company_id"
           ],
           "onDelete": "restrict",
           "onUpdate": "no action"
         },
-        "schedules_membership_id_memberships_id_fk": {
-          "name": "schedules_membership_id_memberships_id_fk",
+        "schedules_membership_fk": {
+          "name": "schedules_membership_fk",
           "tableFrom": "schedules",
           "tableTo": "memberships",
           "columnsFrom": [
-            "membership_id"
+            "membership_id",
+            "company_id"
           ],
           "columnsTo": [
-            "id"
+            "id",
+            "company_id"
           ],
           "onDelete": "restrict",
           "onUpdate": "no action"
@@ -973,7 +1044,7 @@
         },
         "schedules_scope_target": {
           "name": "schedules_scope_target",
-          "value": "(\"schedules\".\"scope\" = 'company' and \"schedules\".\"team_id\" is null and \"schedules\".\"membership_id\" is null)\n        or (\"schedules\".\"scope\" = 'team' and \"schedules\".\"team_id\" is not null)\n        or (\"schedules\".\"scope\" = 'member' and \"schedules\".\"membership_id\" is not null)"
+          "value": "(\"schedules\".\"scope\" = 'company' and \"schedules\".\"team_id\" is null and \"schedules\".\"membership_id\" is null)\n        or (\"schedules\".\"scope\" = 'team' and \"schedules\".\"team_id\" is not null and \"schedules\".\"membership_id\" is null)\n        or (\"schedules\".\"scope\" = 'member' and \"schedules\".\"membership_id\" is not null and \"schedules\".\"team_id\" is null)"
         }
       },
       "isRLSEnabled": false
@@ -1083,15 +1154,17 @@
           "onDelete": "restrict",
           "onUpdate": "no action"
         },
-        "screenshots_membership_id_memberships_id_fk": {
-          "name": "screenshots_membership_id_memberships_id_fk",
+        "screenshots_membership_fk": {
+          "name": "screenshots_membership_fk",
           "tableFrom": "screenshots",
           "tableTo": "memberships",
           "columnsFrom": [
-            "membership_id"
+            "membership_id",
+            "company_id"
           ],
           "columnsTo": [
-            "id"
+            "id",
+            "company_id"
           ],
           "onDelete": "restrict",
           "onUpdate": "no action"
@@ -1270,22 +1343,33 @@
           "onDelete": "restrict",
           "onUpdate": "no action"
         },
-        "tasks_project_id_projects_id_fk": {
-          "name": "tasks_project_id_projects_id_fk",
+        "tasks_project_fk": {
+          "name": "tasks_project_fk",
           "tableFrom": "tasks",
           "tableTo": "projects",
           "columnsFrom": [
-            "project_id"
+            "project_id",
+            "company_id"
           ],
           "columnsTo": [
-            "id"
+            "id",
+            "company_id"
           ],
           "onDelete": "restrict",
           "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
+      "uniqueConstraints": {
+        "tasks_id_company_id_key": {
+          "name": "tasks_id_company_id_key",
+          "nullsNotDistinct": false,
+          "columns": [
+            "id",
+            "company_id"
+          ]
+        }
+      },
       "policies": {},
       "checkConstraints": {},
       "isRLSEnabled": false
@@ -1315,32 +1399,6 @@
       },
       "indexes": {},
       "foreignKeys": {
-        "team_managers_team_id_teams_id_fk": {
-          "name": "team_managers_team_id_teams_id_fk",
-          "tableFrom": "team_managers",
-          "tableTo": "teams",
-          "columnsFrom": [
-            "team_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "team_managers_membership_id_memberships_id_fk": {
-          "name": "team_managers_membership_id_memberships_id_fk",
-          "tableFrom": "team_managers",
-          "tableTo": "memberships",
-          "columnsFrom": [
-            "membership_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
         "team_managers_company_id_companies_id_fk": {
           "name": "team_managers_company_id_companies_id_fk",
           "tableFrom": "team_managers",
@@ -1352,6 +1410,36 @@
             "id"
           ],
           "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "team_managers_team_fk": {
+          "name": "team_managers_team_fk",
+          "tableFrom": "team_managers",
+          "tableTo": "teams",
+          "columnsFrom": [
+            "team_id",
+            "company_id"
+          ],
+          "columnsTo": [
+            "id",
+            "company_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "team_managers_membership_fk": {
+          "name": "team_managers_membership_fk",
+          "tableFrom": "team_managers",
+          "tableTo": "memberships",
+          "columnsFrom": [
+            "membership_id",
+            "company_id"
+          ],
+          "columnsTo": [
+            "id",
+            "company_id"
+          ],
+          "onDelete": "cascade",
           "onUpdate": "no action"
         }
       },
@@ -1394,32 +1482,6 @@
       },
       "indexes": {},
       "foreignKeys": {
-        "team_members_team_id_teams_id_fk": {
-          "name": "team_members_team_id_teams_id_fk",
-          "tableFrom": "team_members",
-          "tableTo": "teams",
-          "columnsFrom": [
-            "team_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "team_members_membership_id_memberships_id_fk": {
-          "name": "team_members_membership_id_memberships_id_fk",
-          "tableFrom": "team_members",
-          "tableTo": "memberships",
-          "columnsFrom": [
-            "membership_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
         "team_members_company_id_companies_id_fk": {
           "name": "team_members_company_id_companies_id_fk",
           "tableFrom": "team_members",
@@ -1431,6 +1493,36 @@
             "id"
           ],
           "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "team_members_team_fk": {
+          "name": "team_members_team_fk",
+          "tableFrom": "team_members",
+          "tableTo": "teams",
+          "columnsFrom": [
+            "team_id",
+            "company_id"
+          ],
+          "columnsTo": [
+            "id",
+            "company_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "team_members_membership_fk": {
+          "name": "team_members_membership_fk",
+          "tableFrom": "team_members",
+          "tableTo": "memberships",
+          "columnsFrom": [
+            "membership_id",
+            "company_id"
+          ],
+          "columnsTo": [
+            "id",
+            "company_id"
+          ],
+          "onDelete": "cascade",
           "onUpdate": "no action"
         }
       },
@@ -1496,7 +1588,16 @@
         }
       },
       "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
+      "uniqueConstraints": {
+        "teams_id_company_id_key": {
+          "name": "teams_id_company_id_key",
+          "nullsNotDistinct": false,
+          "columns": [
+            "id",
+            "company_id"
+          ]
+        }
+      },
       "policies": {},
       "checkConstraints": {},
       "isRLSEnabled": false
@@ -1622,48 +1723,63 @@
           "onDelete": "restrict",
           "onUpdate": "no action"
         },
-        "time_entries_membership_id_memberships_id_fk": {
-          "name": "time_entries_membership_id_memberships_id_fk",
+        "time_entries_membership_fk": {
+          "name": "time_entries_membership_fk",
           "tableFrom": "time_entries",
           "tableTo": "memberships",
           "columnsFrom": [
-            "membership_id"
+            "membership_id",
+            "company_id"
           ],
           "columnsTo": [
-            "id"
+            "id",
+            "company_id"
           ],
           "onDelete": "restrict",
           "onUpdate": "no action"
         },
-        "time_entries_project_id_projects_id_fk": {
-          "name": "time_entries_project_id_projects_id_fk",
+        "time_entries_project_fk": {
+          "name": "time_entries_project_fk",
           "tableFrom": "time_entries",
           "tableTo": "projects",
           "columnsFrom": [
-            "project_id"
+            "project_id",
+            "company_id"
           ],
           "columnsTo": [
-            "id"
+            "id",
+            "company_id"
           ],
           "onDelete": "restrict",
           "onUpdate": "no action"
         },
-        "time_entries_task_id_tasks_id_fk": {
-          "name": "time_entries_task_id_tasks_id_fk",
+        "time_entries_task_fk": {
+          "name": "time_entries_task_fk",
           "tableFrom": "time_entries",
           "tableTo": "tasks",
           "columnsFrom": [
-            "task_id"
+            "task_id",
+            "company_id"
           ],
           "columnsTo": [
-            "id"
+            "id",
+            "company_id"
           ],
           "onDelete": "restrict",
           "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
+      "uniqueConstraints": {
+        "time_entries_id_company_id_key": {
+          "name": "time_entries_id_company_id_key",
+          "nullsNotDistinct": false,
+          "columns": [
+            "id",
+            "company_id"
+          ]
+        }
+      },
       "policies": {},
       "checkConstraints": {
         "time_entries_end_after_start": {
