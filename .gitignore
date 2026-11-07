@@ -1,1 +1,7 @@
 node_modules/
+.next/
+.data/
+.mail-outbox/
+*.log
+.env*
+!.env.example
