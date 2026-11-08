@@ -16,6 +16,7 @@ import {
   projects,
   teamManagers,
   teamMembers,
+  teams,
   timeEntries,
 } from '@/server/db/schema';
 import { changeRole, deactivateMember, listMembers } from '@/server/members';
@@ -75,6 +76,20 @@ describe('teams, roles, deactivation', () => {
     expect(row).toMatchObject({ targetId: teamId, companyId: s.company.id });
     await expectCode(createTeam(db, viewerFor(s.emp.m), 'X'), 'forbidden');
     await expectCode(createTeam(db, viewerFor(s.admin.m), '  '), 'validation');
+  });
+
+  it('team names: trimmed, 1 to 120 characters, one per name in the company whatever the case', async () => {
+    const s = await seed();
+    const v = viewerFor(s.admin.m);
+    const { teamId } = await createTeam(db, v, '  Support client  ');
+    expect((await db.select().from(teams).where(eq(teams.id, teamId)))[0]!.name).toBe('Support client');
+    await expectCode(createTeam(db, v, 'Support client'), 'validation', 422);
+    await expectCode(createTeam(db, v, ' SUPPORT CLIENT '), 'validation', 422);
+    await expectCode(createTeam(db, v, 'é'.repeat(121)), 'validation', 422);
+    await createTeam(db, v, 'é'.repeat(120));
+    // the other company's "Foreign" team doesn't take the name here
+    await createTeam(db, v, 'foreign');
+    expect(await db.select().from(teams).where(eq(teams.companyId, s.company.id))).toHaveLength(3);
   });
 
   it('manager assignment requires manager role', async () => {

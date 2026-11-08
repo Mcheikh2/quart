@@ -241,7 +241,7 @@ export const en = {
       create: 'Create team',
     },
     error: {
-      teamName: 'Enter a team name.',
+      teamName: "Enter a team name of up to 120 characters that isn't already used.",
       selfDeactivate: "You can't deactivate your own account.",
       alreadyMember: 'This person is already part of the company.',
       email: 'Enter a valid email address.',
@@ -283,6 +283,8 @@ export const en = {
       title: 'Company',
       name: 'Company name',
       timezone: 'Default time zone',
+      zonesCommon: 'Common time zones',
+      zonesAll: 'All time zones',
       hint: "It's {time} in {city}. Each person can set their own.",
     },
     schedule: {

@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import type { Schedule } from '@quart/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { closeDb, type Db } from '@/server/db/client';
@@ -6,6 +6,7 @@ import { auditLog, companies, schedules } from '@/server/db/schema';
 import {
   getCompanySchedule,
   getCompanySettings,
+  saveCompanySettings,
   setCompanySchedule,
   updateCompanySettings,
 } from '@/server/settings';
@@ -131,5 +132,76 @@ describe('company settings', () => {
     const settings = rows.find((r) => r.action === 'settings.updated');
     expect(settings!.meta).toEqual({ changed: { name: { from: 'Acme', to: 'Renamed' } } });
     expect(rows.some((r) => r.action === 'schedule.updated')).toBe(true);
+  });
+});
+
+describe('saveCompanySettings: settings and schedule in one transaction', () => {
+  let db: Db;
+  beforeEach(async () => {
+    db = await createTestDb();
+  });
+  afterEach(async () => {
+    await closeDb(db);
+  });
+
+  async function owner() {
+    const company = await insertCompany(db, { name: 'Acme', timezone: 'Africa/Tunis' });
+    return {
+      company,
+      viewer: viewerFor(await insertMembership(db, company.id, (await insertUser(db)).id, 'owner')),
+    };
+  }
+  const nameOf = async (id: string) =>
+    (await db.select().from(companies).where(eq(companies.id, id)))[0]!.name;
+  const office: Schedule = { weekdays: [1, 2, 3, 4, 5], startMinute: 540, endMinute: 1080 };
+
+  it('saves both, audited', async () => {
+    const { company, viewer } = await owner();
+    await saveCompanySettings(db, viewer, {
+      settings: { name: 'Atelier', timezone: 'Europe/Paris', tracking: { idleMinutes: 10 } },
+      schedule: office,
+    });
+    expect(await getCompanySettings(db, viewer)).toMatchObject({
+      name: 'Atelier',
+      timezone: 'Europe/Paris',
+      tracking: { idleMinutes: 10 },
+    });
+    expect(await getCompanySchedule(db, viewer)).toEqual(office);
+    const actions = (await db.select().from(auditLog).where(eq(auditLog.companyId, company.id))).map(
+      (r) => r.action,
+    );
+    expect(actions.sort()).toEqual(['schedule.updated', 'settings.updated']);
+  });
+
+  it('an invalid schedule leaves the settings unchanged', async () => {
+    const { company, viewer } = await owner();
+    await expectCode(
+      saveCompanySettings(db, viewer, { settings: { name: 'Atelier' }, schedule: { ...office, weekdays: [] } }),
+      'validation',
+    );
+    expect(await nameOf(company.id)).toBe('Acme');
+    expect(await getCompanySchedule(db, viewer)).toBeNull();
+  });
+
+  it('a schedule the database refuses rolls the settings back too', async () => {
+    const { company, viewer } = await owner();
+    // Valid for the service, refused by the table: the failure happens after the settings write.
+    await db.execute(sql`alter table schedules add constraint test_refuse check (start_minute <> 541)`);
+    await expect(
+      saveCompanySettings(db, viewer, {
+        settings: { name: 'Atelier', tracking: { idleMinutes: 10 } },
+        schedule: { ...office, startMinute: 541 },
+      }),
+    ).rejects.toThrow();
+    expect(await nameOf(company.id)).toBe('Acme');
+    expect((await getCompanySettings(db, viewer)).tracking.idleMinutes).toBe(5);
+    expect(await getCompanySchedule(db, viewer)).toBeNull();
+    expect(await db.select().from(auditLog).where(eq(auditLog.companyId, company.id))).toEqual([]);
+  });
+
+  it('only people who manage settings', async () => {
+    const { company } = await owner();
+    const manager = viewerFor(await insertMembership(db, company.id, (await insertUser(db)).id, 'manager'));
+    await expectCode(saveCompanySettings(db, manager, { settings: { name: 'X' }, schedule: office }), 'forbidden');
   });
 });

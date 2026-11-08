@@ -1,9 +1,9 @@
 'use client';
 
-import { useActionState, useEffect, useState, useTransition, type ReactNode } from 'react';
+import { useActionState, useEffect, useMemo, useState, useTransition, type ReactNode } from 'react';
 import { t, type IsoWeekday, type Locale, type TrackingSettings } from '@quart/shared';
 import { bold } from '../../(auth)/fields';
-import { cityOf, clockIn, zoneLabel } from '../../(auth)/signup/timezones';
+import { cityOf, clockIn } from '../../(auth)/signup/timezones';
 import { saveSettingsAction, type SettingsState } from './actions';
 import {
   buildStrip,
@@ -14,6 +14,7 @@ import {
   parseClock,
   retentionApprox,
   summarizeSchedule,
+  type ZoneOption,
 } from './view';
 import ui from '../ui.module.css';
 import s from './settings.module.css';
@@ -98,7 +99,7 @@ export function SettingsForm({
 }: {
   locale: Locale;
   initial: SettingsValues;
-  zones: string[];
+  zones: { common: ZoneOption[]; all: ZoneOption[] };
   nowIso: string;
 }) {
   const [state, action, pending] = useActionState<SettingsState, FormData>(saveSettingsAction, {});
@@ -154,7 +155,22 @@ export function SettingsForm({
   const tzHint = bold(t(locale, 'settings.company.hint', { city: cityOf(timezone) }), {
     time: clockIn(timezone, new Date(now)),
   });
-  const at = new Date(nowIso);
+  // Some 400 options: built once, not on every keystroke.
+  const zoneOptions = useMemo(() => {
+    const option = (z: ZoneOption) => (
+      <option key={z.value} value={z.value}>
+        {z.label}
+      </option>
+    );
+    return (
+      <>
+        <optgroup label={t(locale, 'settings.company.zonesCommon')}>
+          {zones.common.map(option)}
+        </optgroup>
+        <optgroup label={t(locale, 'settings.company.zonesAll')}>{zones.all.map(option)}</optgroup>
+      </>
+    );
+  }, [locale, zones]);
 
   return (
     <form
@@ -196,11 +212,7 @@ export function SettingsForm({
                   value={timezone}
                   onChange={(e) => setTimezone(e.target.value)}
                 >
-                  {zones.map((z) => (
-                    <option key={z} value={z}>
-                      {zoneLabel(z, at)}
-                    </option>
-                  ))}
+                  {zoneOptions}
                 </select>
                 <span className={ui.hint} style={{ display: 'block' }}>
                   {tzHint}

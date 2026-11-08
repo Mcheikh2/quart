@@ -8,6 +8,7 @@ import { getCompanySchedule, getCompanySettings } from '@/server/settings';
 import { requireWebViewer } from '@/server/web-session';
 import { CURATED_ZONES } from '../../(auth)/signup/timezones';
 import { SettingsForm } from './SettingsForm';
+import { zoneGroups, zoneOptions } from './view';
 import ui from '../ui.module.css';
 
 export async function generateMetadata(): Promise<Metadata> {
@@ -24,8 +25,11 @@ export default async function SettingsPage() {
     getCompanySettings(db, viewer),
     getCompanySchedule(db, viewer),
   ]);
-  const zones: string[] = [...CURATED_ZONES];
-  if (!zones.includes(settings.timezone)) zones.unshift(settings.timezone);
+  const now = new Date();
+  const zones = zoneOptions(
+    zoneGroups(settings.timezone, Intl.supportedValuesOf('timeZone'), CURATED_ZONES),
+    now,
+  );
 
   return (
     <>
@@ -38,7 +42,7 @@ export default async function SettingsPage() {
       <SettingsForm
         locale={locale}
         zones={zones}
-        nowIso={new Date().toISOString()}
+        nowIso={now.toISOString()}
         initial={{
           name: settings.name,
           timezone: settings.timezone,

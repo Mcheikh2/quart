@@ -6,6 +6,7 @@ import {
   type Schedule,
   type TrackingSettings,
 } from '@quart/shared';
+import { offsetOf, zoneLabel } from '../../(auth)/signup/timezones';
 
 const NBSP = ' ';
 const DAY = 1440;
@@ -219,5 +220,42 @@ export function describeRecording(
       n === 0
         ? t(locale, 'settings.record.footNone')
         : t(locale, 'settings.record.footDays', { days: retentionDays }),
+  };
+}
+
+/**
+ * The time-zone select: the curated common zones first, then every other zone the runtime knows
+ * (`Intl.supportedValuesOf('timeZone')`), A–Z. The company's current zone is always offered,
+ * once: on top when the runtime doesn't list it (an alias such as America/Montreal).
+ */
+export function zoneGroups(
+  current: string,
+  supported: readonly string[],
+  curated: readonly string[],
+): { common: string[]; all: string[] } {
+  const common = [...curated];
+  if (!common.includes(current) && !supported.includes(current)) common.unshift(current);
+  const taken = new Set(common);
+  const all = [...new Set(supported)].filter((z) => !taken.has(z)).sort();
+  return { common, all };
+}
+
+export interface ZoneOption {
+  value: string;
+  label: string;
+}
+
+/**
+ * The select's labels, made once on the server so the browser's time-zone data can't disagree:
+ * "Tunis (UTC+01:00)" for a common zone, "America/Port of Spain (UTC-04:00)" in the full list,
+ * region first so that typing "Eu" in the open select jumps to Europe.
+ */
+export function zoneOptions(
+  groups: { common: string[]; all: string[] },
+  at: Date,
+): { common: ZoneOption[]; all: ZoneOption[] } {
+  return {
+    common: groups.common.map((z) => ({ value: z, label: zoneLabel(z, at) })),
+    all: groups.all.map((z) => ({ value: z, label: `${z.replace(/_/g, ' ')} (${offsetOf(z, at)})` })),
   };
 }

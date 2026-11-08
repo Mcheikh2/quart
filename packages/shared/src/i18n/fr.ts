@@ -243,7 +243,7 @@ export const fr: Messages = {
       create: "Créer l'équipe",
     },
     error: {
-      teamName: "Entrez un nom d'équipe.",
+      teamName: "Entrez un nom d'équipe de 120 caractères au plus, pas déjà utilisé.",
       selfDeactivate: 'Vous ne pouvez pas désactiver votre propre compte.',
       alreadyMember: "Cette personne fait déjà partie de l'entreprise.",
       email: 'Entrez une adresse e-mail valide.',
@@ -285,6 +285,8 @@ export const fr: Messages = {
       title: 'Entreprise',
       name: "Nom de l'entreprise",
       timezone: 'Fuseau horaire par défaut',
+      zonesCommon: 'Fuseaux horaires courants',
+      zonesAll: 'Tous les fuseaux horaires',
       hint: 'Il est {time} à {city}. Chaque personne peut choisir le sien.',
     },
     schedule: {

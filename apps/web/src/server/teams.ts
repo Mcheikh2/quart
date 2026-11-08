@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray } from 'drizzle-orm';
+import { and, asc, eq, inArray, sql } from 'drizzle-orm';
 import type { Viewer } from '@/server/auth/viewer';
 import { audit } from '@/server/audit';
 import type { Db } from '@/server/db/client';
@@ -6,11 +6,25 @@ import { memberships, teamManagers, teamMembers, teams, users } from '@/server/d
 import { AppError } from '@/server/errors';
 import { assertCan } from '@/server/permissions';
 
+export const TEAM_NAME_MAX = 120;
+
+/**
+ * A new team: its name trimmed, 1 to 120 characters, and not the name of another team of the
+ * company whatever the case (`validation`).
+ */
 export async function createTeam(db: Db, viewer: Viewer, name: string): Promise<{ teamId: string }> {
   await assertCan(db, viewer, 'people.manage');
-  const trimmed = name.trim();
-  if (!trimmed) throw new AppError('validation', 422);
+  const trimmed = typeof name === 'string' ? name.trim() : '';
+  if (trimmed.length < 1 || trimmed.length > TEAM_NAME_MAX) throw new AppError('validation', 422);
   return db.transaction(async (tx) => {
+    // Serialises name checks within the company so two concurrent creates can't both pass.
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'teams:' + viewer.companyId}))`);
+    const [taken] = await tx
+      .select({ id: teams.id })
+      .from(teams)
+      .where(and(eq(teams.companyId, viewer.companyId), sql`lower(${teams.name}) = lower(${trimmed})`))
+      .limit(1);
+    if (taken) throw new AppError('validation', 422);
     const [team] = await tx
       .insert(teams)
       .values({ companyId: viewer.companyId, name: trimmed })

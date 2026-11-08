@@ -3,7 +3,7 @@
 import { revalidatePath } from 'next/cache';
 import { IANAZone } from 'luxon';
 import type { IsoWeekday, TrackingSettings } from '@quart/shared';
-import { setCompanySchedule, updateCompanySettings } from '@/server/settings';
+import { saveCompanySettings } from '@/server/settings';
 import { runAction, text } from '../action';
 import { t } from '@quart/shared';
 import { parseClock } from './view';
@@ -52,13 +52,11 @@ export async function saveSettingsAction(
       trackWindowTitles: text(form, 'titles') === 'on',
       trackFullUrls: text(form, 'urls') === 'on',
     };
-    await updateCompanySettings(db, viewer, {
-      name,
-      timezone,
-      tracking,
-      screenshotRetentionDays: retention,
+    // One transaction: a schedule that fails leaves the settings as they were.
+    await saveCompanySettings(db, viewer, {
+      settings: { name, timezone, tracking, screenshotRetentionDays: retention },
+      schedule: { weekdays: days, startMinute: start, endMinute: end },
     });
-    await setCompanySchedule(db, viewer, { weekdays: days, startMinute: start, endMinute: end });
     revalidatePath('/settings');
     return {};
   });

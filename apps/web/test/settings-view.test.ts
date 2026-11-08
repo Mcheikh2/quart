@@ -9,6 +9,8 @@ import {
   parseClock,
   retentionApprox,
   summarizeSchedule,
+  zoneGroups,
+  zoneOptions,
 } from '@/app/(app)/settings/view';
 
 const defaults: TrackingSettings = {
@@ -135,5 +137,46 @@ describe('plural', () => {
     expect(plural('fr', 2, 'team.lede.activeOne', 'team.lede.activeMany')).toBe('2 personnes actives');
     expect(plural('en', 0, 'team.lede.activeOne', 'team.lede.activeMany')).toBe('0 active people');
     expect(plural('en', 1, 'team.lede.activeOne', 'team.lede.activeMany')).toBe('1 active person');
+  });
+});
+
+describe('zoneGroups (the Settings time-zone select)', () => {
+  const curated = ['Africa/Tunis', 'Europe/Paris', 'UTC'];
+  const supported = ['Europe/Paris', 'Africa/Abidjan', 'Asia/Tokyo', 'Africa/Tunis', 'America/Toronto'];
+
+  it('puts the common zones first, then every other supported zone A–Z', () => {
+    expect(zoneGroups('Africa/Tunis', supported, curated)).toEqual({
+      common: ['Africa/Tunis', 'Europe/Paris', 'UTC'],
+      all: ['Africa/Abidjan', 'America/Toronto', 'Asia/Tokyo'],
+    });
+  });
+
+  it("always offers the company's current zone, once", () => {
+    expect(zoneGroups('Asia/Tokyo', supported, curated).common).toEqual(curated);
+    expect(zoneGroups('Asia/Tokyo', supported, curated).all).toContain('Asia/Tokyo');
+    // a valid zone the runtime doesn't list (an alias) goes on top
+    const odd = zoneGroups('America/Montreal', supported, curated);
+    expect(odd.common[0]).toBe('America/Montreal');
+    expect(odd.all).not.toContain('America/Montreal');
+  });
+
+  it('lists every IANA zone of the runtime', () => {
+    const all = Intl.supportedValuesOf('timeZone');
+    const groups = zoneGroups('Africa/Tunis', all, curated);
+    expect(new Set([...groups.common, ...groups.all]).size).toBe(groups.common.length + groups.all.length);
+    for (const zone of all) expect([...groups.common, ...groups.all]).toContain(zone);
+  });
+});
+
+describe('zoneOptions', () => {
+  it('labels common zones by city and the full list by region, with the offset at that instant', () => {
+    const at = new Date('2026-11-05T12:00:00Z');
+    expect(zoneOptions({ common: ['Africa/Tunis', 'UTC'], all: ['America/Port_of_Spain'] }, at)).toEqual({
+      common: [
+        { value: 'Africa/Tunis', label: 'Tunis (UTC+01:00)' },
+        { value: 'UTC', label: 'UTC' },
+      ],
+      all: [{ value: 'America/Port_of_Spain', label: 'America/Port of Spain (UTC-04:00)' }],
+    });
   });
 });
