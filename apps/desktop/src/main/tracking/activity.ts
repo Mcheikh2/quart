@@ -15,6 +15,7 @@ interface BlockAcc {
   apps: Map<number, { app: string; title: string | null }>
 }
 
+const valid = (d: Date): boolean => !Number.isNaN(d.getTime())
 const sec = (d: Date): number => Math.floor(d.getTime() / 1000)
 /** Idle spans longer than this are clamped to their last day. */
 const MAX_SPAN_SECONDS = 86400
@@ -41,6 +42,7 @@ export class ActivityAccumulator {
   }
 
   setTracking(on: boolean, at: Date): void {
+    if (!valid(at)) return
     const s = sec(at)
     this.latest = Math.max(this.latest, s)
     const open = this.intervals[this.intervals.length - 1]
@@ -50,11 +52,14 @@ export class ActivityAccumulator {
     } else if (!on && isOpen) {
       open.to = Math.max(s, open.from)
       this.lastTo = open.to
+      // A zero-length interval holds no time; drop it.
+      if (open.to === open.from) this.intervals.pop()
     }
     this.prune()
   }
 
   onInput(kind: InputKind, at: Date): void {
+    if (!valid(at)) return
     const s = sec(at)
     this.latest = Math.max(this.latest, s)
     if (!this.isTracked(s)) return
@@ -66,6 +71,7 @@ export class ActivityAccumulator {
   }
 
   onIdleSpan(from: Date, to: Date): void {
+    if (!valid(from) || !valid(to)) return
     const end = sec(to)
     this.latest = Math.max(this.latest, end)
     const start = Math.max(sec(from), end - MAX_SPAN_SECONDS)
@@ -77,6 +83,7 @@ export class ActivityAccumulator {
   }
 
   onAppSample(s: { app: string; title: string | null }, at: Date, seconds: number): void {
+    if (!valid(at)) return
     const end = sec(at)
     this.latest = Math.max(this.latest, end)
     const name = s.app.trim().slice(0, 2048)
@@ -89,6 +96,7 @@ export class ActivityAccumulator {
   }
 
   flush(blockStart: Date, entryId: string, until: Date): BlockUpload | null {
+    if (!valid(blockStart) || !valid(until)) return null
     const start = sec(blockStart)
     if (this.done.has(start)) return null
     const end = Math.min(sec(until), start + this.size)
@@ -149,6 +157,7 @@ export class ActivityAccumulator {
   private openStarts(): number[] {
     const starts = new Set<number>()
     for (const iv of this.intervals) {
+      if (iv.to !== null && iv.to <= iv.from) continue
       const last = Math.max(iv.to === null ? this.latest : iv.to - 1, iv.from)
       for (let b = this.blockOf(iv.from); b <= last; b += this.size) {
         if (!this.done.has(b)) starts.add(b)
@@ -160,7 +169,7 @@ export class ActivityAccumulator {
   /** Drop closed intervals and data older than the oldest block that is not done. */
   private prune(): void {
     const oldest = this.openStarts()[0] ?? Number.POSITIVE_INFINITY
-    this.intervals = this.intervals.filter((iv) => iv.to === null || iv.to > oldest)
+    this.intervals = this.intervals.filter((iv) => iv.to === null || (iv.to > iv.from && iv.to > oldest))
     for (const k of this.blocks.keys()) if (k < oldest) this.blocks.delete(k)
     // Nothing can be tracked before the first remaining interval (or the last stop), so older done marks are dead.
     const floor = this.intervals[0]?.from ?? (Number.isFinite(this.lastTo) ? this.lastTo : 0)

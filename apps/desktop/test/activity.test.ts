@@ -256,3 +256,52 @@ describe('uiohook adapter lifecycle', () => {
     expect(handlers.size).toBe(0)
   })
 })
+
+describe('ActivityAccumulator empty intervals and invalid dates', () => {
+  const fullBlocksAfter = (a: ActivityAccumulator, from: number) => {
+    a.setTracking(true, at(from))
+    for (let i = 0; i < 6; i++) a.onInput('mouse', at(from + i * 600))
+    a.setTracking(false, at(from + 6 * 600))
+    for (let i = 0; i < 6; i++) expect(a.flush(at(from + i * 600), E1, at(from + 6 * 600))).not.toBeNull()
+  }
+  const intervalCount = (a: ActivityAccumulator) => (a as unknown as { intervals: unknown[] }).intervals.length
+
+  it('start and stop in the same second leaves no open block and pruning resumes', () => {
+    const a = mk()
+    a.setTracking(true, at(5.2))
+    a.setTracking(false, at(5.8))
+    expect(a.openBlockStarts()).toEqual([])
+    fullBlocksAfter(a, 600)
+    expect(a.openBlockStarts()).toEqual([])
+    expect(intervalCount(a)).toBe(0)
+  })
+
+  it('a past stop before the start leaves no open block and pruning resumes', () => {
+    const a = mk()
+    a.setTracking(true, at(100))
+    a.setTracking(false, at(40))
+    expect(a.openBlockStarts()).toEqual([])
+    fullBlocksAfter(a, 1200)
+    expect(a.openBlockStarts()).toEqual([])
+    expect(intervalCount(a)).toBe(0)
+  })
+
+  it('ignores invalid dates and keeps working', () => {
+    const a = mk()
+    const bad = new Date(Number.NaN)
+    a.setTracking(true, bad)
+    expect(a.openBlockStarts()).toEqual([])
+    a.setTracking(true, at(0))
+    a.setTracking(false, bad)
+    a.onInput('mouse', bad)
+    a.onIdleSpan(bad, at(10))
+    a.onAppSample({ app: 'X', title: null }, bad, 5)
+    expect(a.flush(bad, E1, at(10))).toBeNull()
+    a.setTracking(false, at(50))
+    a.setTracking(true, at(60))
+    a.setTracking(false, at(100))
+    const b = a.flush(B0, E1, at(600))!
+    expect(b.trackedSeconds).toBe(90)
+    expect(blockUploadSchema.safeParse(b).success).toBe(true)
+  })
+})
