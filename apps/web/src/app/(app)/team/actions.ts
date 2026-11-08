@@ -6,7 +6,7 @@ import { AppError } from '@/server/errors';
 import type { Role } from '@/server/db/schema';
 import { createInvite, INVITE_DAYS, listPendingInvites } from '@/server/invites';
 import { changeRole, deactivateMember } from '@/server/members';
-import { createTeam, setTeamManagers, setTeamMembers } from '@/server/teams';
+import { createTeam, setTeamComposition } from '@/server/teams';
 import { runAction, text, type ActionState } from '../action';
 
 export type InviteResult =
@@ -94,8 +94,7 @@ export async function saveTeamAction(form: FormData): Promise<ActionState> {
   const managers = form.getAll('managers').filter((v): v is string => typeof v === 'string');
   const members = form.getAll('members').filter((v): v is string => typeof v === 'string');
   const res = await runAction(async ({ db, viewer }) => {
-    await setTeamManagers(db, viewer, teamId, managers);
-    await setTeamMembers(db, viewer, teamId, members);
+    await setTeamComposition(db, viewer, teamId, { managerIds: managers, memberIds: members });
   });
   if (res.error !== undefined) return { error: res.error };
   revalidatePath('/team');

@@ -170,3 +170,68 @@ export async function listTeams(db: Db, viewer: Viewer): Promise<TeamListing[]> 
     members: members.get(r.id) ?? [],
   }));
 }
+
+/**
+ * Replaces a team's managers and members in one transaction: both lists are checked (company,
+ * manager role, active status) before anything is written, so a bad list changes nothing.
+ * Deactivated members keep their team_members rows, so their history stays with the team.
+ * One audit row, `team.updated`, carries both lists.
+ */
+export async function setTeamComposition(
+  db: Db,
+  viewer: Viewer,
+  teamId: string,
+  input: { managerIds: string[]; memberIds: string[] },
+): Promise<void> {
+  await assertCan(db, viewer, 'people.manage');
+  await db.transaction(async (tx) => {
+    const managerIds = [...new Set(input.managerIds)];
+    const memberIds = [...new Set(input.memberIds)];
+    const { rows } = await loadScope(tx, viewer, teamId, [...managerIds, ...memberIds]);
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    if (managerIds.some((id) => byId.get(id)!.role === 'employee')) {
+      throw new AppError('role_not_manager', 422);
+    }
+    if ([...managerIds, ...memberIds].some((id) => byId.get(id)!.status !== 'active')) {
+      throw new AppError('validation', 422);
+    }
+    await tx
+      .delete(teamManagers)
+      .where(and(eq(teamManagers.teamId, teamId), eq(teamManagers.companyId, viewer.companyId)));
+    if (managerIds.length > 0) {
+      await tx
+        .insert(teamManagers)
+        .values(managerIds.map((membershipId) => ({ teamId, membershipId, companyId: viewer.companyId })));
+    }
+    const activeIds = (
+      await tx
+        .select({ id: memberships.id })
+        .from(memberships)
+        .where(and(eq(memberships.companyId, viewer.companyId), eq(memberships.status, 'active')))
+    ).map((m) => m.id);
+    if (activeIds.length > 0) {
+      await tx
+        .delete(teamMembers)
+        .where(
+          and(
+            eq(teamMembers.teamId, teamId),
+            eq(teamMembers.companyId, viewer.companyId),
+            inArray(teamMembers.membershipId, activeIds),
+          ),
+        );
+    }
+    if (memberIds.length > 0) {
+      await tx
+        .insert(teamMembers)
+        .values(memberIds.map((membershipId) => ({ teamId, membershipId, companyId: viewer.companyId })));
+    }
+    await audit(tx, {
+      companyId: viewer.companyId,
+      actorUserId: viewer.userId,
+      action: 'team.updated',
+      targetType: 'team',
+      targetId: teamId,
+      meta: { managerIds, memberIds },
+    });
+  });
+}

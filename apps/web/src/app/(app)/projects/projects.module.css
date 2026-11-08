@@ -61,15 +61,15 @@
 }
 /* the archive action shows when the pointer or focus is on the task */
 .taskArchive button {
-  visibility: hidden;
+  opacity: 0;
 }
 .tasks li:hover .taskArchive button,
 .tasks li:focus-within .taskArchive button {
-  visibility: visible;
+  opacity: 1;
 }
 @media (hover: none) {
   .taskArchive button {
-    visibility: visible;
+    opacity: 1;
   }
 }
 .noTasks {

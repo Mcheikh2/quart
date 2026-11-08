@@ -241,6 +241,8 @@ export const en = {
     addTask: 'Add task',
     archiveProject: 'Archive project',
     archiveTask: 'Archive task',
+    archiveProjectNamed: 'Archive project {name}',
+    archiveTaskNamed: 'Archive task {name}',
     taskName: 'Task name',
     addTaskSubmit: 'Add task',
     createTitle: 'Create a project',

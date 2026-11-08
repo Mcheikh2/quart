@@ -87,7 +87,11 @@ export default async function ProjectsPage({
                         </Link>
                         <ActionForm action={archiveProjectAction}>
                           <input type="hidden" name="projectId" value={p.id} />
-                          <button type="submit" className={ui.quiet}>
+                          <button
+                            type="submit"
+                            className={ui.quiet}
+                            aria-label={t(locale, 'projects.archiveProjectNamed', { name: p.name })}
+                          >
                             {t(locale, 'projects.archiveProject')}
                           </button>
                         </ActionForm>
@@ -100,7 +104,11 @@ export default async function ProjectsPage({
                             <span className={s.taskName}>{task.name}</span>
                             <ActionForm action={archiveTaskAction} className={s.taskArchive}>
                               <input type="hidden" name="taskId" value={task.id} />
-                              <button type="submit" className={ui.quiet}>
+                              <button
+                                type="submit"
+                                className={ui.quiet}
+                                aria-label={t(locale, 'projects.archiveTaskNamed', { name: task.name })}
+                              >
                                 {t(locale, 'projects.archiveTask')}
                               </button>
                             </ActionForm>

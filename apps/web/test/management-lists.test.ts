@@ -8,7 +8,9 @@ import {
   createTask,
   listProjectsForManagement,
 } from '@/server/projects';
-import { listTeams } from '@/server/teams';
+import { eq } from 'drizzle-orm';
+import { auditLog, teamManagers, teamMembers } from '@/server/db/schema';
+import { listTeams, setTeamComposition } from '@/server/teams';
 import { createTestDb } from './helpers/db';
 import {
   addTeamManager,
@@ -96,5 +98,44 @@ describe('listings for the management pages', () => {
     const dates = await listDeactivationDates(db, owner.viewer);
     expect(dates.size).toBe(1);
     expect(dates.get(gone.id)!.getTime()).toBeGreaterThanOrEqual(before - 5000);
+  });
+
+  it('setTeamComposition: one transaction, deactivated links survive, foreign ids not_found', async () => {
+    const { company, owner, manager, emp, foreign } = await world();
+    const gone = await insertMembership(db, company.id, (await insertUser(db, { name: 'Gus' })).id, 'employee');
+    const team = await insertTeam(db, company.id, 'Support');
+    await addTeamMember(db, team, gone.id);
+    await addTeamMember(db, team, emp.m.id);
+    await deactivateMember(db, owner.viewer, gone.id, new Date());
+    await addTeamManager(db, team, owner.m.id);
+
+    // A bad member list (deactivated person) writes nothing, managers included.
+    await expect(
+      setTeamComposition(db, owner.viewer, team.id, { managerIds: [manager.m.id], memberIds: [gone.id] }),
+    ).rejects.toMatchObject({ code: 'validation' });
+    // An employee as manager is refused before any write.
+    await expect(
+      setTeamComposition(db, owner.viewer, team.id, { managerIds: [emp.m.id], memberIds: [] }),
+    ).rejects.toMatchObject({ code: 'role_not_manager' });
+    // Another company's ids are not_found.
+    await expect(
+      setTeamComposition(db, owner.viewer, team.id, { managerIds: [], memberIds: [foreign.m.id] }),
+    ).rejects.toMatchObject({ code: 'not_found' });
+    const untouched = await db.select().from(teamManagers).where(eq(teamManagers.teamId, team.id));
+    expect(untouched.map((r) => r.membershipId)).toEqual([owner.m.id]);
+
+    await setTeamComposition(db, owner.viewer, team.id, {
+      managerIds: [manager.m.id],
+      memberIds: [manager.m.id],
+    });
+    const managers = await db.select().from(teamManagers).where(eq(teamManagers.teamId, team.id));
+    expect(managers.map((r) => r.membershipId)).toEqual([manager.m.id]);
+    const members = await db.select().from(teamMembers).where(eq(teamMembers.teamId, team.id));
+    expect(members.map((r) => r.membershipId).sort()).toEqual([gone.id, manager.m.id].sort());
+    const audits = await db.select().from(auditLog).where(eq(auditLog.action, 'team.updated'));
+    expect(audits).toHaveLength(1);
+    await expect(
+      setTeamComposition(db, manager.viewer, team.id, { managerIds: [], memberIds: [] }),
+    ).rejects.toMatchObject({ code: 'forbidden' });
   });
 });

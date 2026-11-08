@@ -151,7 +151,7 @@ export const fr: Messages = {
     notFound: "Cet élément n'existe plus. Actualisez la page.",
     validation: 'Vérifiez les valeurs saisies.',
     lastOwner: "L'entreprise doit garder au moins un propriétaire.",
-    roleNotManager: 'Seuls les managers, les admins et les propriétaires peuvent gérer une équipe.',
+    roleNotManager: 'Il faut être manager, admin ou propriétaire pour gérer une équipe.',
     readOnly: "L'entreprise est en lecture seule pour le moment.",
   },
   team: {
@@ -243,6 +243,8 @@ export const fr: Messages = {
     addTask: 'Ajouter une tâche',
     archiveProject: 'Archiver le projet',
     archiveTask: 'Archiver la tâche',
+    archiveProjectNamed: 'Archiver le projet {name}',
+    archiveTaskNamed: 'Archiver la tâche {name}',
     taskName: 'Nom de la tâche',
     addTaskSubmit: 'Ajouter la tâche',
     createTitle: 'Créer un projet',
