@@ -394,6 +394,7 @@ export const en = {
       stopRejected: 'The server refused the stop time of your timer. Check your timesheet on the web dashboard.',
       outboxCorrupt: 'The list of changes waiting to sync could not be read. It was set aside and a new one started.',
       captureFailed: 'No screen could be captured, so this screenshot was skipped.',
+      accountBusy: 'The timer can only start once the sign-in or sign-out has finished.',
     },
     error: {
       deleteOffline: 'You need to be online to delete a screenshot',

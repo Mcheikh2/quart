@@ -181,7 +181,9 @@ const isReadOnly = (me: MeResponse) => me.company.status === 'read_only' || me.c
  * - "Counting": the accumulator's tracked interval is open (`segments` label it with the entry).
  * - Idle: once nobody touched the keyboard or mouse for `idleMinutes`, counting stops back at
  *   the last input and the prompt opens. Keep counts the span again, as idle; discard stops the
- *   entry at `idleSince` (and may start a new one).
+ *   entry at `idleSince` (and may start a new one). Only the person keeps: a prompt ended any
+ *   other way (Stop, start/switch, quit, sign-out, 401, read-only) is a discard, and one whose
+ *   timer ended elsewhere closes as discarded. The same timer under a new id keeps it open.
  * - A block (10 minutes) is complete-flushed only once no idle decision, pending or still
  *   possible, can change it; a screenshot is queued under the same rule. A stop, a suspend and
  *   shutdown also queue a snapshot of the open block (safe: the last upload of a slot wins).
@@ -243,6 +245,10 @@ export class Tracker {
   private dirty = false
   private disposed = false
   private readonly powerListeners: Array<[PowerEvent, () => void]> = []
+  /** The sign-in or sign-out running now; the next one waits for it, the same one joins it. */
+  private accountOp: { kind: 'signIn' | 'signOut'; done: Promise<unknown> } | null = null
+  /** Starts and switches in flight: an account change waits for them. */
+  private readonly timerOps = new Set<Promise<unknown>>()
 
   constructor(private readonly deps: TrackerDeps) {
     this.fs = deps.fs ?? nodeFs
@@ -328,7 +334,12 @@ export class Tracker {
     return () => void this.viewListeners.delete(cb)
   }
 
-  async signIn(email: string, password: string): Promise<BridgeResult> {
+  /** Runs once even when called twice at the same time; waits for a sign-out in flight. */
+  signIn(email: string, password: string): Promise<BridgeResult> {
+    return this.account('signIn', () => this.doSignIn(email, password))
+  }
+
+  private async doSignIn(email: string, password: string): Promise<BridgeResult> {
     const session = this.session
     if (!session) return this.failure('auth.generic')
     if (this.signedIn) return this.failure('desktop.error.alreadySignedIn')
@@ -339,7 +350,9 @@ export class Tracker {
       return this.failure(signInError(e))
     }
     try {
-      await this.settled()
+      // Writes still in flight must land before the outbox may be moved aside. Not `settled()`:
+      // a server sign-out queued behind this sign-in is one of the background tasks.
+      await this.quiesce()
       const userId = login.me.user.id
       // The outbox belongs to the person who queued it: another person starts with a fresh one.
       if (this.cache.userId !== null && !sameId(this.cache.userId, userId)) await this.switchPerson(this.cache.userId)
@@ -377,8 +390,9 @@ export class Tracker {
 
   /** Stops the timer first, tries to send the queue for a moment, keeps what is left, forgets the token. */
   async signOut(): Promise<void> {
-    if (!this.signedIn) return
-    await this.endSession(true)
+    await this.account('signOut', async () => {
+      if (this.signedIn) await this.endSession(true)
+    })
   }
 
   /** Starts the timer (switches while running). Refused while read-only; throws while signed out. */
@@ -400,24 +414,17 @@ export class Tracker {
     const p = this.prompt
     const session = this.session
     if (!p || !session) return
-    const now = this.nowMs()
     if (choice === 'keep') {
-      this.keepPrompt(now, true)
+      this.keepPrompt(this.nowMs())
       this.bg(this.settleBlocks(false))
       this.emitView()
       return
     }
-    this.prompt = null
-    // Shots taken while nobody was there go with the discarded span.
-    this.dropHeld((h) => h.takenAt >= p.idleSince)
     const st = session.timer.state()
-    if (st.status === 'running' && sameId(st.entryId, p.entryId)) {
-      const stopAt = Math.min(now, Math.max(p.idleSince, Date.parse(st.startedAt) + SECOND_MS))
-      await session.timer.stop(new Date(stopAt))
-      if (choice === 'discard_continue') await session.timer.start(st.projectId, st.taskId)
+    await this.discardPrompt()
+    if (choice === 'discard_continue' && st.status === 'running' && sameId(st.entryId, p.entryId)) {
+      await session.timer.start(st.projectId, st.taskId)
     }
-    // The blocks that waited for the decision can go now.
-    this.bg(this.settleBlocks(true))
     this.emitView()
   }
 
@@ -615,6 +622,11 @@ export class Tracker {
     taskId: string | null,
     act: (timer: TimerService) => Promise<TimerState>,
   ): Promise<void> {
+    // Never in the middle of a sign-in or sign-out (its drain, a person switch).
+    if (this.accountOp) {
+      this.addNotice('account_busy')
+      return
+    }
     const session = this.session
     if (!this.signedIn || !session) throw new Error('Not signed in')
     if (this.readOnly) {
@@ -622,16 +634,21 @@ export class Tracker {
       return
     }
     this.checkProject(projectId, taskId)
-    // Starting or switching answers an open prompt: the span stays, as idle.
-    if (this.prompt) {
-      this.keepPrompt(this.nowMs(), false)
-      this.bg(this.settleBlocks(false))
-    }
+    const run = (async () => {
+      // Starting or switching is not an answer to an open prompt: its span is discarded first.
+      if (this.prompt) await this.discardPrompt()
+      try {
+        await act(session.timer)
+      } finally {
+        // Also when the timer refused the change: counting follows whatever it holds now.
+        this.applyState()
+      }
+    })()
+    this.timerOps.add(run)
     try {
-      await act(session.timer)
+      await run
     } finally {
-      // Also when the timer refused the change: counting follows whatever it holds now.
-      this.applyState()
+      this.timerOps.delete(run)
     }
     this.bg(this.pumpSync())
   }
@@ -642,13 +659,22 @@ export class Tracker {
     if (taskId !== null && !project.tasks.some((k) => sameId(k.id, taskId))) throw new Error('Unknown task')
   }
 
-  /** Stops the timer now; an open prompt is answered "keep" up to now (the time stays, as idle). */
+  /**
+   * Stops the timer now. With the idle prompt open the person never answered it: the span is
+   * discarded and the entry stops at `idleSince` (quit, sign-out, 401, read-only, Stop).
+   */
   private async stopTimer(): Promise<void> {
     const session = this.session
     if (!session) return
-    const now = this.nowMs()
     if (this.prompt) {
-      this.keepPrompt(now, false)
+      await this.discardPrompt()
+      return
+    }
+    const now = this.nowMs()
+    // Nothing more is recorded from the press on, even while the stop is being written.
+    if (this.counting !== null) {
+      this.closeCount(now)
+      this.stopSensing()
       this.bg(this.settleBlocks(true))
     }
     try {
@@ -658,8 +684,41 @@ export class Tracker {
     }
   }
 
+  /**
+   * The prompt ends without an explicit answer, or with a discard: the span since `idleSince`
+   * goes. The entry stops there (at least 1 s after its start), and screenshots taken in the
+   * span are dropped. If the stop can't be written the prompt stays open.
+   */
+  private async discardPrompt(): Promise<void> {
+    const p = this.prompt
+    const session = this.session
+    if (!p || !session) return
+    const st = session.timer.state()
+    if (st.status === 'running' && sameId(st.entryId, p.entryId)) {
+      const at = Math.min(this.nowMs(), Math.max(p.idleSince, Date.parse(st.startedAt) + SECOND_MS))
+      try {
+        await session.timer.stop(new Date(at))
+      } finally {
+        this.applyState()
+      }
+    }
+    if (this.prompt === p) this.dropPrompt()
+  }
+
+  /** Closes the prompt as discarded; nothing runs any more for its entry. */
+  private dropPrompt(): void {
+    const p = this.prompt
+    if (!p) return
+    this.prompt = null
+    // Shots taken while nobody was there go with the discarded span.
+    this.dropHeld((h) => h.takenAt >= p.idleSince)
+    // The blocks that waited for the decision can go now.
+    this.bg(this.settleBlocks(true))
+    this.emitView()
+  }
+
   private onTimerChange(s: TimerState): void {
-    if (s.status === 'running') this.removeNotice('other_device', 'stop_rejected')
+    if (s.status === 'running') this.removeNotice('other_device', 'stop_rejected', 'account_busy')
     else {
       if (s.otherDevice) this.addNotice('other_device')
       if (s.stopRejected) this.addNotice('stop_rejected')
@@ -689,10 +748,12 @@ export class Tracker {
       return
     }
     const run = this.runningState()
-    if (this.prompt && (!run || !sameId(run.entryId, this.prompt.entryId))) {
-      // The timer stopped or moved on while the person was away: the span stays as it was.
-      this.keepPrompt(at, false)
-      this.bg(this.settleBlocks(true))
+    if (this.prompt) {
+      // Never answered on the person's behalf: the same timer under a new id (an adopted tail,
+      // a reconcile) keeps the question open; only a timer that ended elsewhere closes it, as
+      // discarded (a closed entry can't be changed any more).
+      if (!run) this.dropPrompt()
+      else if (!sameId(run.entryId, this.prompt.entryId)) this.prompt.entryId = run.entryId
     }
     const want = run && this.suspendedAt === null && !this.prompt ? run.entryId : null
     if (want === this.counting || (want !== null && this.counting !== null && sameId(want, this.counting))) return
@@ -815,7 +876,10 @@ export class Tracker {
     this.sampling = true
     try {
       const sample = await this.deps.sampler.sample({ includeTitle: this.includeTitle() })
-      if (sample && this.sensing) this.acc.onAppSample(sample, new Date(now), seconds)
+      // The company may have turned titles off while the window was being read.
+      if (sample && this.sensing) {
+        this.acc.onAppSample(this.includeTitle() ? sample : { app: sample.app, title: null }, new Date(now), seconds)
+      }
     } catch (e) {
       this.log('Window sampling failed', e)
     } finally {
@@ -852,16 +916,16 @@ export class Tracker {
   }
 
   /**
-   * Counts the prompt's awake spans again and marks them idle up to `at`. With `resume`,
-   * counting and sensing go on from there; otherwise counting ends at `at`.
+   * The person answered "keep": the prompt's awake spans are counted again and marked idle up
+   * to `at`, and counting and sensing go on from there. Only an explicit answer keeps.
    */
-  private keepPrompt(at: number, resume: boolean): void {
+  private keepPrompt(at: number): void {
     const p = this.prompt
     if (!p) return
     this.prompt = null
     p.awake.forEach((span, i) => {
       const last = i === p.awake.length - 1
-      if (last && span.to === null && resume) {
+      if (last && span.to === null) {
         this.openCount(p.entryId, Math.min(span.from, at))
         return
       }
@@ -872,7 +936,7 @@ export class Tracker {
       }
     })
     this.acc.onIdleSpan(new Date(p.idleSince), new Date(at))
-    if (resume && this.counting !== null) this.startSensing(at)
+    if (this.counting !== null) this.startSensing(at)
   }
 
   /* ---------- power ---------- */
@@ -1020,6 +1084,10 @@ export class Tracker {
     const session = this.session
     if (!session) return
     const out: Array<{ block: BlockUpload; complete: boolean }> = []
+    // Titles already held in an open block never leave once the company turned them off.
+    const titles = this.includeTitle()
+    const send = (block: BlockUpload, complete: boolean) =>
+      out.push({ block: titles ? block : withoutTitles(block), complete })
     for (const start of this.acc.openBlockStarts()) {
       const b = start.getTime()
       const end = b + BLOCK_MS
@@ -1028,10 +1096,10 @@ export class Tracker {
         if (!this.decidedBefore(end)) continue
         const block = this.acc.flush(start, entryId ?? '', new Date(end))
         if (!entryId) this.log(`No entry for the block at ${iso(b)}; it was not sent`)
-        else if (block && !this.deletedSlots.has(b)) out.push({ block, complete: true })
+        else if (block && !this.deletedSlots.has(b)) send(block, true)
       } else if (snapshot && entryId && !this.deletedSlots.has(b)) {
         const block = this.acc.flush(start, entryId, new Date(now))
-        if (block) out.push({ block, complete: false })
+        if (block) send(block, false)
       }
     }
     this.prune(now)
@@ -1296,11 +1364,14 @@ export class Tracker {
 
   /** Settles queued ops while the engine makes progress (at most MAX_OPS_PER_PUMP per round); one run at a time. */
   private pumpSync(): Promise<void> {
+    if (!this.signedIn || !this.session || this.disposed) return Promise.resolve()
     if (this.pumping) {
       this.pumpAgain = true
       return this.pumping
     }
     const run = async (): Promise<void> => {
+      // Never settles synchronously, so `this.pumping` is assigned before the `finally` runs.
+      await Promise.resolve()
       try {
         do {
           this.pumpAgain = false
@@ -1319,12 +1390,13 @@ export class Tracker {
           }
         } while (this.pumpAgain)
       } finally {
-        this.pumping = null
+        if (this.pumping === pump) this.pumping = null
         this.emitView()
       }
     }
-    this.pumping = run()
-    return this.pumping
+    const pump = run()
+    this.pumping = pump
+    return pump
   }
 
   private async drain(ms: number): Promise<void> {
@@ -1377,7 +1449,9 @@ export class Tracker {
   private async onSignedOutByServer(): Promise<void> {
     if (!this.signedIn) return
     this.addNotice('signed_out')
-    await this.endSession(false)
+    await this.account('signOut', async () => {
+      if (this.signedIn) await this.endSession(false)
+    })
   }
 
   /** 401 anywhere signs out; 403 company_read_only stops; offline is expected; the rest is logged. */
@@ -1498,6 +1572,8 @@ export class Tracker {
         return t(locale, 'desktop.notice.outboxCorrupt')
       case 'capture_failed':
         return t(locale, 'desktop.notice.captureFailed')
+      case 'account_busy':
+        return t(locale, 'desktop.notice.accountBusy')
       default:
         return ''
     }
@@ -1544,6 +1620,29 @@ export class Tracker {
     const tracked = p.catch((e: unknown) => this.log('Background task failed', e))
     this.tasks.add(tracked)
     void tracked.finally(() => this.tasks.delete(tracked))
+  }
+
+  /**
+   * Sign-in and sign-out run one at a time, never while a start or switch is being written.
+   * A call of the same kind as the one in flight joins it (two sign-ins run once).
+   */
+  private account<T>(kind: 'signIn' | 'signOut', fn: () => Promise<T>): Promise<T> {
+    const current = this.accountOp
+    if (current?.kind === kind) return current.done as Promise<T>
+    const before = [current?.done, ...this.timerOps].filter((p): p is Promise<unknown> => p !== undefined)
+    const done = Promise.allSettled(before).then(fn)
+    const op = { kind, done }
+    this.accountOp = op
+    const clear = () => {
+      if (this.accountOp === op) this.accountOp = null
+    }
+    done.then(clear, clear)
+    return done
+  }
+
+  /** Waits for the writes in flight (block flushes, the pump, the session cache), not for every background task. */
+  private async quiesce(): Promise<void> {
+    await Promise.allSettled([this.settleChain, this.pumping ?? Promise.resolve(), this.cacheWrite])
   }
 
   /** Waits for `p`, at most `ms`. */
@@ -1638,6 +1737,10 @@ function signInError(e: unknown): MessageKey {
   if (e instanceof QuartValidationError) return 'auth.invalid'
   if (e instanceof QuartApiError && (e.status === 401 || e.status === 422)) return 'auth.invalid'
   return 'auth.generic'
+}
+
+function withoutTitles(block: BlockUpload): BlockUpload {
+  return { ...block, apps: block.apps.map(({ title: _title, ...app }) => app) }
 }
 
 function latestShot(list: readonly ScreenshotDto[]): ScreenshotDto | null {

@@ -396,6 +396,7 @@ export const fr: Messages = {
         "Le serveur a refusé l'heure d'arrêt de votre minuteur. Vérifiez votre feuille de temps sur le tableau de bord web.",
       outboxCorrupt:
         'La liste des modifications en attente de synchronisation était illisible. Elle a été mise de côté et une nouvelle liste a démarré.',
+      accountBusy: 'Le minuteur pourra démarrer une fois la connexion ou la déconnexion terminée.',
       captureFailed: "Aucun écran n'a pu être capturé : cette capture a été ignorée.",
     },
     error: {

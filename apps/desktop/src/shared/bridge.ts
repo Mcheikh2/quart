@@ -11,9 +11,15 @@ import type { TimerState } from '../main/tracking/timer'
 /**
  * What a notice is about. The sync events and `other_device` come from the device-API
  * contract; the rest are local: a stop the server keeps refusing, an unreadable outbox moved
- * aside, a screenshot that could not be captured.
+ * aside, a screenshot that could not be captured, a start refused during a sign-in or sign-out.
  */
-export type NoticeKind = SyncEvent['type'] | 'other_device' | 'stop_rejected' | 'outbox_corrupt' | 'capture_failed'
+export type NoticeKind =
+  | SyncEvent['type']
+  | 'other_device'
+  | 'stop_rejected'
+  | 'outbox_corrupt'
+  | 'capture_failed'
+  | 'account_busy'
 
 export interface AppNotice {
   id: string
