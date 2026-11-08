@@ -11,7 +11,9 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "db:generate": "drizzle-kit generate",
-    "seed:demo": "tsx scripts/seed-demo.ts"
+    "seed:demo": "tsx scripts/seed-demo.ts",
+    "db:migrate": "tsx scripts/migrate.ts",
+    "simulate:device": "tsx scripts/simulate-device.ts"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.5.15",

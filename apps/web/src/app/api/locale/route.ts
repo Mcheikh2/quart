@@ -23,8 +23,9 @@ function backPath(req: Request): string {
  * logged in, also saves it on the user.
  */
 export async function POST(req: Request) {
+  // Pages with Referrer-Policy: no-referrer (the invite page) post with the literal Origin "null".
   const origin = req.headers.get('origin');
-  if (origin && new URL(origin).host !== new URL(req.url).host) {
+  if (origin && origin !== 'null' && new URL(origin).host !== new URL(req.url).host) {
     return NextResponse.json({ error: 'forbidden' }, { status: 403 });
   }
 

@@ -1,0 +1,116 @@
+/**
+ * Device simulator and reference client for the desktop app. Uses only the public /api/v1
+ * endpoints and the @quart/shared types and schemas.
+ *
+ *   pnpm --filter @quart/web simulate:device -- --email e --password p --minutes 30 \
+ *     [--base http://localhost:3000] [--keep-running]
+ *
+ * Logs in as a device, starts a timer on the first project/task from `me` that began `--minutes`
+ * ago (at most 7 days), uploads 10-minute activity blocks for the span, sends a heartbeat, then
+ * stops the timer (or leaves it running with --keep-running). Exits 1 on any HTTP error.
+ */
+import { randomUUID } from 'node:crypto';
+import {
+  blocksUploadSchema,
+  deviceLoginSchema,
+  entryUpsertSchema,
+  heartbeatSchema,
+  type BlocksUploadResponse,
+  type DeviceLoginResponse,
+  type EntryUpsert,
+  type MeResponse,
+} from '@quart/shared';
+import { chunk, planBlocks } from './device-blocks';
+
+const MAX_MINUTES = 7 * 24 * 60;
+
+function arg(name: string): string | undefined {
+  const i = process.argv.indexOf(`--${name}`);
+  return i === -1 ? undefined : process.argv[i + 1];
+}
+
+class HttpError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    where: string,
+  ) {
+    super(`${where} failed: HTTP ${status} ${code}`);
+  }
+}
+
+async function main(): Promise<void> {
+  const base = (arg('base') ?? 'http://localhost:3000').replace(/\/$/, '');
+  const email = arg('email');
+  const password = arg('password');
+  const minutes = Number(arg('minutes') ?? 30);
+  const keepRunning = process.argv.includes('--keep-running');
+  if (!email || !password) throw new Error('Usage: --email <e> --password <p> [--minutes 30] [--base url] [--keep-running]');
+  if (!Number.isFinite(minutes) || minutes < 1 || minutes > MAX_MINUTES) {
+    throw new Error(`--minutes must be between 1 and ${MAX_MINUTES} (7 days)`);
+  }
+
+  let token: string | undefined;
+  async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+    const res = await fetch(`${base}/api/v1${path}`, {
+      method,
+      headers: {
+        ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+        ...(token ? { authorization: `Bearer ${token}` } : {}),
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const json = (await res.json().catch(() => ({}))) as { error?: string };
+    if (!res.ok) throw new HttpError(res.status, json.error ?? 'unknown_error', `${method} ${path}`);
+    return json as T;
+  }
+
+  const login = deviceLoginSchema.parse({ email, password, deviceName: 'Quart device simulator', platform: 'windows' });
+  const session = await call<DeviceLoginResponse>('POST', '/auth/device-login', login);
+  token = session.token;
+  const me: MeResponse = await call<MeResponse>('GET', '/me');
+  const project = me.projects.find((p) => p.tasks.length > 0) ?? me.projects[0];
+  if (!project) throw new Error('This account has no active project to track on');
+  const task = project.tasks[0] ?? null;
+
+  const now = new Date();
+  const startedAt = new Date(now.getTime() - minutes * 60_000);
+  const entryId = randomUUID();
+  const entryUrl = `/entries/${entryId}`;
+  const running: EntryUpsert = entryUpsertSchema.parse({
+    projectId: project.id,
+    taskId: task?.id ?? null,
+    startedAt: startedAt.toISOString(),
+    endedAt: null,
+    source: 'desktop',
+  });
+  await call('PUT', entryUrl, running);
+
+  const blocks = planBlocks({ entryId, start: startedAt, end: now });
+  let accepted = 0;
+  for (const batch of chunk(blocks)) {
+    const body = blocksUploadSchema.parse({ blocks: batch });
+    accepted += (await call<BlocksUploadResponse>('POST', '/blocks', body)).accepted;
+  }
+
+  await call('POST', '/heartbeat', heartbeatSchema.parse({ platform: 'windows' }));
+
+  if (!keepRunning) {
+    await call('PUT', entryUrl, entryUpsertSchema.parse({ ...running, endedAt: now.toISOString() }));
+  }
+
+  console.log(
+    [
+      `${me.user.name} <${me.user.email}> (${me.membership.role}) at ${me.company.name}`,
+      `project "${project.name}"${task ? `, task "${task.name}"` : ''}`,
+      `entry ${entryId}: ${startedAt.toISOString()} -> ${keepRunning ? 'running' : now.toISOString()} (${minutes} min)`,
+      `blocks accepted: ${accepted}/${blocks.length}, heartbeat sent`,
+    ].join('\n'),
+  );
+}
+
+main().catch((err: unknown) => {
+  if (err instanceof HttpError) console.error(`error: ${err.message}`);
+  else console.error(`error: ${err instanceof Error ? err.message : String(err)}`);
+  process.exit(1);
+});
