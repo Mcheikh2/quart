@@ -1,0 +1,457 @@
+import { BLOCK_SECONDS, type BlockUpload, type EntryDto } from '@quart/shared'
+import type { QuartClient } from '../api/client'
+import { QuartApiError, QuartNetworkError, QuartValidationError } from '../api/errors'
+import type { Clock } from '../util/clock'
+import type { NewOutboxOp, Outbox, OutboxOp } from './outbox'
+
+/** The client calls the engine makes; a `QuartClient` fits. */
+export type SyncClient = Pick<
+  QuartClient,
+  'upsertEntry' | 'getEntry' | 'running' | 'uploadBlocks' | 'requestScreenshotUpload' | 'putObject' | 'registerScreenshot'
+>
+
+export type DropReason =
+  | 'entry_closed'
+  | 'overlap'
+  | 'backfill_window'
+  | 'block_outside_entry'
+  | 'validation'
+  /** A block whose entry the server doesn't know and that no queued op will create. */
+  | 'not_found'
+  | 'screenshot_limit'
+  | 'screenshots_disabled'
+
+/**
+ * What the engine tells the app.
+ * - `signed_out`, `company_read_only`: sync is paused until `resume()`; the op stays queued.
+ * - `dropped`: queued items the server refused for good (or, for `backfill_window`, that it
+ *   would refuse), counted per reason.
+ * - `entry_reconciled`: an entry change was refused (409 `entry_closed`, 422 `validation`) or
+ *   ignored (a closed entry answering a running upsert); this is the entry as the server stores it.
+ * - `running_adopted`: the server's running entry (`GET /entries/running`; null when no timer
+ *   runs), fetched because `staleEntryId` turned out closed or trimmed on the server: after an
+ *   entry recovery above, or before dropping or re-pointing `block_outside_entry` blocks. The
+ *   timer adopts `entry` only if the entry it runs locally is `staleEntryId`: a timer that has
+ *   moved on to an entry still queued must keep it.
+ */
+export type SyncEvent =
+  | { type: 'signed_out' }
+  | { type: 'company_read_only' }
+  | { type: 'dropped'; reason: DropReason; count: number }
+  | { type: 'entry_reconciled'; entry: EntryDto }
+  | { type: 'running_adopted'; staleEntryId: string; entry: EntryDto | null }
+
+export interface SyncEngineDeps {
+  outbox: Outbox
+  client: SyncClient
+  clock: Clock
+  onEvent: (e: SyncEvent) => void
+  readFile: (p: string) => Promise<Uint8Array>
+  removeFile: (p: string) => Promise<void>
+}
+
+/**
+ * - `idle`: nothing queued.
+ * - `progress`: the head op was settled (sent, dropped or rewritten); call again for the next.
+ * - `backoff`: the head op waits for its next attempt.
+ * - `paused`: signed out or company read-only; nothing happens until `resume()`.
+ */
+export type TickResult = 'idle' | 'progress' | 'backoff' | 'paused'
+
+const BACKOFF_FIRST_MS = 1_000
+const BACKOFF_CAP_MS = 300_000
+/** New entries start at most 7 days back (server `MAX_BACKDATE_MS`). */
+const BACKFILL_MS = 7 * 24 * 3_600_000
+const BLOCK_MS = BLOCK_SECONDS * 1000
+/**
+ * A block refused as starting in the future (the device clock is ahead) is retried until this
+ * long after its start, then dropped: a clock further ahead breaks its entries as well.
+ */
+const FUTURE_BLOCK_RETRY_MS = 30 * 60_000
+
+/** 1 s, 2 s, 4 s … capped at 300 s, by the failed attempts so far. */
+export const backoffMs = (attempts: number) => Math.min(BACKOFF_CAP_MS, BACKOFF_FIRST_MS * 2 ** attempts)
+
+/**
+ * Sends the outbox to the server in order, one op per `tick()`, and applies every answer of
+ * the device-API contract (`packages/shared/src/api.ts`). Only the head op is ever sent, once
+ * its `nextAttemptAt` has come, so nothing overtakes a change that is waiting to retry. Each
+ * outcome is written to the outbox in one atomic change before any event is emitted.
+ */
+export class SyncEngine {
+  private paused = false
+  private inFlight: Promise<TickResult> | null = null
+
+  constructor(private readonly deps: SyncEngineDeps) {}
+
+  /**
+   * Settles at most the head op. Concurrent calls share the run in flight, so an op is never
+   * sent twice at once. Rejects only if the outbox can't be written or `onEvent` throws.
+   */
+  tick(): Promise<TickResult> {
+    this.inFlight ??= this.run().finally(() => {
+      this.inFlight = null
+    })
+    return this.inFlight
+  }
+
+  /** Restarts a paused engine (after a new sign-in, or when the company can write again). */
+  resume(): void {
+    this.paused = false
+  }
+
+  private async run(): Promise<TickResult> {
+    if (this.paused) return 'paused'
+    const op = this.deps.outbox.head()
+    if (!op) return 'idle'
+    const now = this.deps.clock.now()
+    const wait = Date.parse(op.nextAttemptAt) - now.getTime()
+    // Every wait is set at most BACKOFF_CAP_MS ahead; a longer one means the clock went back.
+    if (wait > 0 && wait <= BACKOFF_CAP_MS) return 'backoff'
+
+    const events: SyncEvent[] = []
+    let result: TickResult
+    try {
+      result = await this.process(op, now, events)
+    } catch (e) {
+      events.length = 0 // nothing of a failed run was committed
+      result = await this.fail(op, e, now, events)
+    }
+    this.emit(events)
+    return result
+  }
+
+  private process(op: OutboxOp, now: Date, events: SyncEvent[]): Promise<TickResult> {
+    switch (op.kind) {
+      case 'entry':
+        return this.sendEntry(op, now, events)
+      case 'blocks':
+        return this.sendBlocks(op, now, events)
+      case 'screenshot':
+        return this.sendScreenshot(op, events)
+    }
+  }
+
+  /** Answers every op kind shares; op-specific ones are handled before they get here. */
+  private async fail(op: OutboxOp, e: unknown, now: Date, events: SyncEvent[]): Promise<TickResult> {
+    if (e instanceof QuartApiError) {
+      if (e.status === 401) {
+        this.paused = true
+        events.push({ type: 'signed_out' })
+        return 'paused'
+      }
+      if (e.status === 403 && e.code === 'company_read_only') {
+        this.paused = true
+        events.push({ type: 'company_read_only' })
+        return 'paused'
+      }
+      if (transient(e.status)) return this.backoff(op, now)
+      // Any other 4xx is final: retrying it would loop forever.
+      await this.drop(op, dropReasonFor(e.code), events)
+      return 'progress'
+    }
+    // Refused by the client's own schema: nothing was sent and it would never pass.
+    if (e instanceof QuartValidationError) {
+      await this.drop(op, 'validation', events)
+      return 'progress'
+    }
+    // Offline, timeout, an unexpected answer, a file that can't be read right now.
+    return this.backoff(op, now)
+  }
+
+  private async backoff(op: OutboxOp, now: Date): Promise<TickResult> {
+    await this.deps.outbox.reschedule(op.id, new Date(now.getTime() + backoffMs(op.attempts)))
+    return 'backoff'
+  }
+
+  private async drop(op: OutboxOp, reason: DropReason, events: SyncEvent[]): Promise<void> {
+    if (op.kind === 'screenshot') await this.removeShotFiles(op)
+    await this.deps.outbox.ack(op.id)
+    const count = op.kind === 'blocks' ? op.blocks.length : 1
+    if (count > 0) events.push({ type: 'dropped', reason, count })
+  }
+
+  /* ---------- entries ---------- */
+
+  private async sendEntry(
+    op: Extract<OutboxOp, { kind: 'entry' }>,
+    now: Date,
+    events: SyncEvent[],
+  ): Promise<TickResult> {
+    const { client, outbox } = this.deps
+    // The server refuses new entries starting more than 7 days back: don't send them.
+    if (Date.parse(op.body.startedAt) < now.getTime() - BACKFILL_MS) {
+      await this.drop(op, 'backfill_window', events)
+      return 'progress'
+    }
+
+    let stored: EntryDto | null
+    let reason: DropReason
+    try {
+      const saved = answered(await client.upsertEntry(op.entryId, op.body))
+      if (op.body.endedAt !== null || saved.endedAt === null) {
+        await outbox.ack(op.id)
+        return 'progress'
+      }
+      if (typeof saved.endedAt !== 'string') throw new QuartNetworkError('Unexpected answer from the server')
+      // A running upsert answered with a closed entry: it was closed elsewhere.
+      stored = saved
+      reason = 'entry_closed'
+    } catch (e) {
+      // A deletion may have closed or trimmed it (api.ts, ScreenshotDeleteResponse).
+      if (e instanceof QuartApiError && e.status === 409 && e.code === 'entry_closed') reason = 'entry_closed'
+      else if (e instanceof QuartApiError && e.status === 422) reason = 'validation'
+      else throw e
+      stored = await this.storedEntry(op.entryId)
+    }
+    const running = await this.serverRunning()
+    await outbox.ack(op.id)
+    events.push({ type: 'dropped', reason, count: 1 })
+    if (stored) events.push({ type: 'entry_reconciled', entry: stored })
+    events.push({ type: 'running_adopted', staleEntryId: op.entryId, entry: running })
+    return 'progress'
+  }
+
+  private async storedEntry(id: string): Promise<EntryDto | null> {
+    try {
+      return answered(await this.deps.client.getEntry(id))
+    } catch (e) {
+      if (e instanceof QuartApiError && e.status === 404) return null
+      throw e
+    }
+  }
+
+  private async serverRunning(): Promise<EntryDto | null> {
+    const res = answered(await this.deps.client.running())
+    if (res.entry === undefined) throw new QuartNetworkError('Unexpected answer from the server')
+    return res.entry
+  }
+
+  /* ---------- activity blocks ---------- */
+
+  /**
+   * The op is settled once the answer arrives; each rejected block is handled per api.ts:
+   * - `block_outside_entry`: fetch the running entry. Blocks it meets are re-sent under its id,
+   *   first in the queue and in order, and so are the later queued blocks of the same old entry
+   *   that it meets. The others are dropped, and so is every later queued block of the old
+   *   entry that starts at or after its stored end.
+   * - `not_found`: if an op creating the entry is still queued, the block moves right behind
+   *   it; otherwise it is dropped.
+   * - `validation` (starts in the future: the device clock is ahead): retried with backoff until
+   *   FUTURE_BLOCK_RETRY_MS after its start, then dropped.
+   * If a recovery request fails, the whole op is retried later: re-sending blocks is safe.
+   */
+  private async sendBlocks(
+    op: Extract<OutboxOp, { kind: 'blocks' }>,
+    now: Date,
+    events: SyncEvent[],
+  ): Promise<TickResult> {
+    const nowMs = now.getTime()
+    const res = answered(await this.deps.client.uploadBlocks(op.blocks))
+    if (!Array.isArray(res.rejected)) throw new QuartNetworkError('Unexpected answer from the server')
+    const codeAt = new Map<number, string>()
+    for (const r of res.rejected) if (op.blocks[r.index]) codeAt.set(r.index, r.code)
+
+    const dropped = new Map<DropReason, number>()
+    const count = (reason: DropReason, n = 1) => dropped.set(reason, (dropped.get(reason) ?? 0) + n)
+
+    const outsideIds = new Map<string, string>() // lower-case id → id as sent
+    for (const [i, code] of codeAt) {
+      if (code === 'block_outside_entry') {
+        const id = op.blocks[i]!.entryId
+        if (!outsideIds.has(lower(id))) outsideIds.set(lower(id), id)
+      }
+    }
+    const running = outsideIds.size > 0 ? await this.serverRunning() : null
+    const repoint = (b: BlockUpload): BlockUpload | null =>
+      running && lower(running.id) !== lower(b.entryId) && meets(b, running, nowMs)
+        ? { ...b, entryId: running.id }
+        : null
+
+    const resend: BlockUpload[] = [] // stays at the head, in the op's order
+    let retryLater = false
+    const waiting = new Map<string, BlockUpload[]>() // not_found, by lower-case entry id
+    const lostEntries = new Set<string>() // old entries whose rejected blocks were dropped
+    op.blocks.forEach((b, i) => {
+      const code = codeAt.get(i)
+      if (code === undefined) return // stored
+      if (code === 'block_outside_entry') {
+        const moved = repoint(b)
+        if (moved) resend.push(moved)
+        else {
+          count('block_outside_entry')
+          lostEntries.add(lower(b.entryId))
+        }
+      } else if (code === 'validation') {
+        if (nowMs - Date.parse(b.blockStart) < FUTURE_BLOCK_RETRY_MS) {
+          resend.push(b)
+          retryLater = true
+        } else count('validation')
+      } else if (code === 'not_found') {
+        const list = waiting.get(lower(b.entryId)) ?? []
+        list.push(b)
+        waiting.set(lower(b.entryId), list)
+      } else count('validation')
+    })
+
+    // Where the server closed each old entry, so later queued blocks past it can go now.
+    const storedEnd = new Map<string, number>()
+    for (const id of lostEntries) {
+      const stored = await this.storedEntry(outsideIds.get(id)!)
+      if (stored?.endedAt) storedEnd.set(id, Date.parse(stored.endedAt))
+    }
+    const fixLater = (b: BlockUpload): BlockUpload | null => {
+      const id = lower(b.entryId)
+      if (!outsideIds.has(id)) return b
+      const moved = repoint(b)
+      if (moved) return moved
+      const end = storedEnd.get(id)
+      if (end !== undefined && Date.parse(b.blockStart) >= end) {
+        count('block_outside_entry')
+        return null
+      }
+      return b
+    }
+
+    await this.deps.outbox.edit((ops) => {
+      const out: NewOutboxOp[] = []
+      const placed = new Set<string>()
+      for (const o of ops) {
+        if (o.id === op.id) {
+          if (resend.length > 0) {
+            out.push(
+              retryLater
+                ? {
+                    id: op.id,
+                    kind: 'blocks',
+                    blocks: resend,
+                    attempts: op.attempts + 1,
+                    nextAttemptAt: new Date(nowMs + backoffMs(op.attempts)).toISOString(),
+                  }
+                : { id: op.id, kind: 'blocks', blocks: resend },
+            )
+          }
+          continue
+        }
+        if (o.kind === 'blocks' && outsideIds.size > 0) {
+          const blocks = o.blocks.map(fixLater).filter((b): b is BlockUpload => b !== null)
+          if (blocks.length > 0) out.push({ ...o, blocks })
+        } else out.push(o)
+        const id = o.kind === 'entry' ? lower(o.entryId) : null
+        if (id !== null && waiting.has(id) && !placed.has(id)) {
+          out.push({ kind: 'blocks', blocks: waiting.get(id)! })
+          placed.add(id)
+        }
+      }
+      for (const [id, blocks] of waiting) if (!placed.has(id)) count('not_found', blocks.length)
+      return out
+    })
+
+    for (const [reason, n] of dropped) events.push({ type: 'dropped', reason, count: n })
+    for (const staleEntryId of outsideIds.values()) events.push({ type: 'running_adopted', staleEntryId, entry: running })
+    return retryLater ? 'backoff' : 'progress'
+  }
+
+  /* ---------- screenshots ---------- */
+
+  /**
+   * Upload link → PUT full → PUT thumbnail → register → delete the local files → ack. An id the
+   * server already stores (409 `screenshot_registered`), or local files already gone (deleted
+   * before a crash lost the ack), go straight to register, which is idempotent.
+   */
+  private async sendScreenshot(
+    op: Extract<OutboxOp, { kind: 'screenshot' }>,
+    events: SyncEvent[],
+  ): Promise<TickResult> {
+    const { client, outbox } = this.deps
+    const { screenshotId, blockStart, takenAt, blurred } = op
+    const files = await this.readShot(op)
+    if (files) {
+      let links: Awaited<ReturnType<SyncClient['requestScreenshotUpload']>> | null
+      try {
+        links = answered(
+          await client.requestScreenshotUpload({
+            screenshotId,
+            blockStart,
+            takenAt,
+            bytes: files.full.byteLength,
+            thumbBytes: files.thumb.byteLength,
+          }),
+        )
+      } catch (e) {
+        if (!(e instanceof QuartApiError && e.status === 409 && e.code === 'screenshot_registered')) throw e
+        links = null
+      }
+      if (links) {
+        try {
+          await client.putObject(links.upload.url, links.upload.headers, files.full)
+          await client.putObject(links.thumbUpload.url, links.thumbUpload.headers, files.thumb)
+        } catch (e) {
+          // The storage's own refusal: never our session or company status, and final.
+          if (!(e instanceof QuartApiError) || transient(e.status)) throw e
+          await this.drop(op, 'validation', events)
+          return 'progress'
+        }
+      }
+    }
+    answered(await client.registerScreenshot({ screenshotId, blockStart, takenAt, blurred }))
+    await this.removeShotFiles(op)
+    await outbox.ack(op.id)
+    return 'progress'
+  }
+
+  /** Both files, or null when one is gone. Any other read error is retried later. */
+  private async readShot(
+    op: Extract<OutboxOp, { kind: 'screenshot' }>,
+  ): Promise<{ full: Uint8Array; thumb: Uint8Array } | null> {
+    try {
+      return { full: await this.deps.readFile(op.fullPath), thumb: await this.deps.readFile(op.thumbPath) }
+    } catch (e) {
+      if (errorCode(e) === 'ENOENT') return null
+      throw e
+    }
+  }
+
+  /** Best effort: a file that can't be removed now is only a leftover, the server has its copy. */
+  private async removeShotFiles(op: Extract<OutboxOp, { kind: 'screenshot' }>): Promise<void> {
+    await Promise.all([op.fullPath, op.thumbPath].map((p) => this.deps.removeFile(p).catch(() => undefined)))
+  }
+
+  private emit(events: SyncEvent[]): void {
+    let failure: { error: unknown } | null = null
+    for (const e of events) {
+      try {
+        this.deps.onEvent(e)
+      } catch (error) {
+        failure ??= { error }
+      }
+    }
+    if (failure) throw failure.error
+  }
+}
+
+/** Worth retrying later: the server or the path to it is having trouble. */
+const transient = (status: number) => status >= 500 || status === 408 || status === 429 || status < 400
+
+function dropReasonFor(code: string): DropReason {
+  return code === 'overlap' || code === 'screenshot_limit' || code === 'screenshots_disabled' ? code : 'validation'
+}
+
+/** A 2xx that isn't JSON (a captive portal, a proxy page) is no answer: retry, never assume success. */
+function answered<T>(value: T): NonNullable<T> {
+  if (value === null || typeof value !== 'object') throw new QuartNetworkError('Unexpected answer from the server')
+  return value as NonNullable<T>
+}
+
+const lower = (id: string) => id.toLowerCase()
+
+/** The server's rule: the block starts before the entry's end (now, while it runs) and ends after its start. */
+function meets(b: BlockUpload, entry: EntryDto, nowMs: number): boolean {
+  const start = Date.parse(b.blockStart)
+  const end = entry.endedAt === null ? nowMs : Date.parse(entry.endedAt)
+  return start < end && start + BLOCK_MS > Date.parse(entry.startedAt)
+}
+
+function errorCode(e: unknown): string | undefined {
+  return e && typeof e === 'object' && 'code' in e ? String((e as { code: unknown }).code) : undefined
+}
