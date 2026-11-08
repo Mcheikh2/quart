@@ -138,7 +138,18 @@ describe('schedules', () => {
       company.id,
       (await insertUser(db, { timezone: 'Africa/Tunis' })).id,
     );
-    expect(await timezoneForMembership(db, plain.id)).toBe('Europe/Paris');
-    expect(await timezoneForMembership(db, remote.id)).toBe('Africa/Tunis');
+    expect(await timezoneForMembership(db, company.id, plain.id)).toBe('Europe/Paris');
+    expect(await timezoneForMembership(db, company.id, remote.id)).toBe('Africa/Tunis');
+  });
+
+  it('time zone: a membership of another company is not_found', async () => {
+    const company = await insertCompany(db, { timezone: 'Europe/Paris' });
+    const elsewhere = await insertCompany(db, { timezone: 'Asia/Tokyo' });
+    const stranger = await insertMembership(db, elsewhere.id, (await insertUser(db)).id);
+    await expect(timezoneForMembership(db, company.id, stranger.id)).rejects.toMatchObject({
+      code: 'not_found',
+      status: 404,
+    });
+    expect(await timezoneForMembership(db, elsewhere.id, stranger.id)).toBe('Asia/Tokyo');
   });
 });

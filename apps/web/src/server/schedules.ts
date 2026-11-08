@@ -85,14 +85,21 @@ export async function schedulesForMemberships(
   return result;
 }
 
-/** The member's own time zone, else the company's (spec 4.4). */
-export async function timezoneForMembership(db: Db, membershipId: string): Promise<string> {
+/**
+ * The member's own time zone, else the company's (spec 4.4). A membership of another company
+ * is `not_found`.
+ */
+export async function timezoneForMembership(
+  db: Db,
+  companyId: string,
+  membershipId: string,
+): Promise<string> {
   const [row] = await db
     .select({ user: users.timezone, company: companies.timezone })
     .from(memberships)
     .innerJoin(users, eq(users.id, memberships.userId))
     .innerJoin(companies, eq(companies.id, memberships.companyId))
-    .where(eq(memberships.id, membershipId))
+    .where(and(eq(memberships.id, membershipId), eq(memberships.companyId, companyId)))
     .limit(1);
   if (!row) throw new AppError('not_found', 404);
   return row.user ?? row.company;

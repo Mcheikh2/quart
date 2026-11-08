@@ -1,5 +1,12 @@
 import { eq } from 'drizzle-orm';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+// The real per-member lock, watched: deactivation must take the one tracking writes take.
+vi.mock('@/server/time-entries', async (importOriginal) => {
+  const real = await importOriginal<typeof import('@/server/time-entries')>();
+  return { ...real, lockMember: vi.fn(real.lockMember) };
+});
+
 import { createSession } from '@/server/auth/sessions';
 import { viewerFromToken } from '@/server/auth/viewer';
 import { closeDb, type Db } from '@/server/db/client';
@@ -13,6 +20,7 @@ import {
 } from '@/server/db/schema';
 import { changeRole, deactivateMember, listMembers } from '@/server/members';
 import { createTeam, setTeamManagers, setTeamMembers } from '@/server/teams';
+import { lockMember } from '@/server/time-entries';
 import { createTestDb } from './helpers/db';
 import {
   addTeamManager,
@@ -203,6 +211,32 @@ describe('teams, roles, deactivation', () => {
     expect(
       await db.select().from(teamManagers).where(eq(teamManagers.membershipId, s.manager.m.id)),
     ).toHaveLength(0);
+  });
+
+  it('deactivation closes a forgotten timer like the tracking API: 24 h after its start, under the member lock', async () => {
+    const s = await seed();
+    const [project] = await db
+      .insert(projects)
+      .values({ companyId: s.company.id, name: 'P' })
+      .returning();
+    const startedAt = new Date(NOW.getTime() - 72 * 3_600_000);
+    await db.insert(timeEntries).values({
+      companyId: s.company.id,
+      membershipId: s.emp.m.id,
+      projectId: project!.id,
+      source: 'desktop',
+      workDay: '2026-11-04',
+      startedAt,
+    });
+    vi.mocked(lockMember).mockClear();
+    await deactivateMember(db, viewerFor(s.admin.m), s.emp.m.id, NOW);
+    const [entry] = await db
+      .select()
+      .from(timeEntries)
+      .where(eq(timeEntries.membershipId, s.emp.m.id));
+    expect(entry!.endedAt).toEqual(new Date(startedAt.getTime() + 24 * 3_600_000));
+    // the same advisory lock as every tracking write of that member
+    expect(lockMember).toHaveBeenCalledWith(expect.anything(), s.emp.m.id);
   });
 
   it('cannot deactivate self or the last owner; admin cannot deactivate an owner', async () => {

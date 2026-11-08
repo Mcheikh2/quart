@@ -313,6 +313,35 @@ describe('tracking', () => {
       await upsertEntry(db, { ...viewer, companyStatus: 'trial' }, randomUUID(), entry(), NOW);
     });
 
+    it('a read-only or suspended company can still stop a running timer, and only that', async () => {
+      for (const companyStatus of ['read_only', 'suspended'] as const) {
+        const { viewer, entry, company } = await world();
+        const id = randomUUID();
+        await upsertEntry(db, viewer, id, entry(), NOW); // running since 08:00
+        const frozen = { ...viewer, companyStatus };
+        const refused = (p: Promise<unknown>) => expectCode(p, 'company_read_only', 403);
+        // no new timer, no new closed entry, no retry of the start, no project switch
+        await refused(upsertEntry(db, frozen, randomUUID(), entry({ startedAt: '2026-11-05T11:00:00Z' }), NOW));
+        await refused(
+          upsertEntry(db, frozen, randomUUID(), entry({ startedAt: '2026-11-04T08:00:00Z', endedAt: '2026-11-04T09:00:00Z' }), NOW),
+        );
+        await refused(upsertEntry(db, frozen, id, entry(), NOW));
+        const { project: other } = await addProject(company.id, 'Other');
+        await refused(upsertEntry(db, frozen, id, entry({ projectId: other.id, taskId: null }), NOW));
+        await refused(
+          upsertEntry(db, frozen, id, entry({ projectId: other.id, taskId: null, endedAt: NOW.toISOString() }), NOW),
+        );
+        expect((await getRunningEntry(db, viewer))!.id).toBe(id);
+
+        // stopping it works, and so does a retry of the stop
+        const stop = entry({ endedAt: NOW.toISOString() });
+        const stopped = await upsertEntry(db, frozen, id, stop, NOW);
+        expect(stopped).toMatchObject({ id, endedAt: NOW.toISOString() });
+        expect(await upsertEntry(db, frozen, id, stop, new Date(NOW.getTime() + MIN))).toEqual(stopped);
+        expect(await getRunningEntry(db, viewer)).toBeNull();
+      }
+    });
+
     it("an id that belongs to another membership is not_found", async () => {
       const { company, viewer, entry } = await world();
       const other = await colleague(company.id);

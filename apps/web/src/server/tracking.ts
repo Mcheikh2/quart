@@ -3,7 +3,7 @@
  * device login, the single timer, 10-minute activity blocks and heartbeats.
  * Every function takes the time as `now`; route handlers pass `new Date()`.
  */
-import { and, eq, gt, inArray, isNull, lt, ne, or, sql } from 'drizzle-orm';
+import { and, eq, gt, inArray, isNull, lt, ne, or } from 'drizzle-orm';
 import {
   BLOCK_SECONDS,
   attributeWorkDay,
@@ -42,10 +42,10 @@ import {
 import { AppError } from '@/server/errors';
 import { listProjectsForTracking } from '@/server/projects';
 import { scheduleForMembership, timezoneForMembership } from '@/server/schedules';
+import { MAX_ENTRY_MS, closingAt, lockMember } from '@/server/time-entries';
 
 /** Device clocks may run a little ahead of ours. */
 const CLOCK_SKEW_MS = 5 * 60_000;
-const MAX_ENTRY_MS = 24 * 3_600_000;
 /** How far back a device may create an entry (an offline queue catching up). */
 const MAX_BACKDATE_MS = 7 * 24 * 3_600_000;
 const BLOCK_MS = BLOCK_SECONDS * 1000;
@@ -62,15 +62,12 @@ function parse<T>(schema: z.ZodType<T>, value: unknown): T {
 }
 
 /** Read-only and suspended companies can view and export, but not track (spec 8.1). */
-function assertCanTrack(viewer: Viewer): void {
-  if (viewer.companyStatus === 'read_only' || viewer.companyStatus === 'suspended') {
-    throw new AppError('company_read_only', 403);
-  }
-}
+const frozen = (viewer: Viewer) =>
+  viewer.companyStatus === 'read_only' || viewer.companyStatus === 'suspended';
+const readOnly = () => new AppError('company_read_only', 403);
 
-/** Serialises one member's tracking writes: timer switches, overlap checks and block uploads. */
-async function lockMember(tx: Db, viewer: Viewer): Promise<void> {
-  await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'tracking:' + viewer.membershipId}))`);
+function assertCanTrack(viewer: Viewer): void {
+  if (frozen(viewer)) throw readOnly();
 }
 
 const ownEntries = (viewer: Viewer) =>
@@ -205,11 +202,6 @@ type WantedEntry = {
   source: TimeEntry['source'];
 };
 
-/** Where closing a running entry ends it: at `at`, but never more than 24 h after its start. */
-function closingAt(startedAt: Date, at: Date): Date {
-  return new Date(Math.min(at.getTime(), startedAt.getTime() + MAX_ENTRY_MS));
-}
-
 /**
  * Whether another entry of the member meets [start, end), or starts from `start` on when `end`
  * is null. Only closed entries count, unless `running` is set: a running entry then counts as
@@ -251,6 +243,8 @@ async function clashes(
  * - closed: a retry of the request that closed it, or a stale start, returns it unchanged;
  *   anything else is `entry_closed`.
  * Closed entries of the member never overlap (`overlap`).
+ * A read-only or suspended company may only stop a running timer (or retry that stop):
+ * anything else is `company_read_only`.
  */
 export async function upsertEntry(
   db: Db,
@@ -259,9 +253,9 @@ export async function upsertEntry(
   input: EntryUpsert,
   now: Date,
 ): Promise<EntryDto> {
-  assertCanTrack(viewer);
   const entryId = parse(idSchema, id).toLowerCase();
   const data = parse(entryUpsertSchema, input);
+  if (frozen(viewer) && data.endedAt === null) throw readOnly();
   // Manual time is requested and approved on the web (spec 4.3); a device never posts it.
   if (data.source === 'manual') throw validation();
   const wanted: WantedEntry = {
@@ -281,11 +275,19 @@ export async function upsertEntry(
   }
 
   return db.transaction(async (tx) => {
-    await lockMember(tx, viewer);
+    await lockMember(tx, viewer.membershipId);
     const [existing] = await tx
       .select()
       .from(timeEntries)
       .where(and(eq(timeEntries.id, entryId), ownEntries(viewer)));
+    // A stop changes nothing but the end: same start, source, project and task.
+    const isStop =
+      existing !== undefined &&
+      existing.startedAt.getTime() === wanted.startedAt.getTime() &&
+      existing.source === wanted.source &&
+      existing.projectId === wanted.projectId &&
+      existing.taskId === wanted.taskId;
+    if (frozen(viewer) && !isStop) throw readOnly();
     if (!existing) return createEntry(tx, viewer, entryId, wanted, now);
     if (existing.endedAt) return replayClosed(existing, wanted);
     return updateRunning(tx, viewer, existing, wanted);
@@ -378,7 +380,7 @@ async function createEntry(
   const workDay = attributeWorkDay(
     startedAt,
     await scheduleForMembership(tx, viewer.companyId, viewer.membershipId),
-    await timezoneForMembership(tx, viewer.membershipId),
+    await timezoneForMembership(tx, viewer.companyId, viewer.membershipId),
   );
   const [row] = await tx
     .insert(timeEntries)
@@ -478,7 +480,7 @@ export async function recordBlocks(
   const entryIds = [...new Set(batch.map((b) => b.entryId.toLowerCase()))];
 
   return db.transaction(async (tx) => {
-    await lockMember(tx, viewer);
+    await lockMember(tx, viewer.membershipId);
     const [settings] = await tx
       .select({
         trackWindowTitles: companies.trackWindowTitles,

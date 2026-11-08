@@ -15,6 +15,7 @@ import {
 } from '@/server/db/schema';
 import { AppError } from '@/server/errors';
 import { assertCan } from '@/server/permissions';
+import { closingAt, lockMember } from '@/server/time-entries';
 
 /** Locks the company's active owners so concurrent demotions cannot both pass the last-owner check. */
 async function activeOwnerIds(tx: Db, companyId: string): Promise<string[]> {
@@ -88,6 +89,8 @@ export async function deactivateMember(
   await assertCan(db, viewer, 'people.manage', membershipId);
   if (membershipId === viewer.membershipId) throw new AppError('validation', 422);
   await db.transaction(async (tx) => {
+    // First, like every tracking write of this member, so an upload in flight can't race the close.
+    await lockMember(tx, membershipId);
     const target = await loadTarget(tx, viewer, membershipId);
     if (target.status === 'deactivated') return;
     if (target.role === 'owner') {
@@ -108,10 +111,13 @@ export async function deactivateMember(
         ),
       );
     for (const entry of running) {
-      // The table requires ended_at > started_at.
-      const endedAt =
-        now.getTime() > entry.startedAt.getTime() ? now : new Date(entry.startedAt.getTime() + 1000);
-      await tx.update(timeEntries).set({ endedAt }).where(eq(timeEntries.id, entry.id));
+      // The same 24 h clamp as the tracking API; the table requires ended_at > started_at.
+      const at = Math.max(now.getTime(), entry.startedAt.getTime() + 1000);
+      const endedAt = closingAt(entry.startedAt, new Date(at));
+      await tx
+        .update(timeEntries)
+        .set({ endedAt })
+        .where(and(eq(timeEntries.id, entry.id), eq(timeEntries.companyId, viewer.companyId)));
     }
     await tx
       .delete(teamManagers)
