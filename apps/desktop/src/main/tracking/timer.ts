@@ -4,9 +4,20 @@ import { dirname } from 'node:path'
 import type { EntryDto, EntryUpsert, Platform } from '@quart/shared'
 import { QuartApiError, QuartNetworkError } from '../api/errors'
 import type { QuartClient } from '../api/client'
-import type { Outbox } from '../sync/outbox'
+import { renameWithRetry, type NewOutboxOp, type Outbox, type OutboxFs } from '../sync/outbox'
 import type { SyncEvent } from '../sync/sync-engine'
 import type { Clock } from '../util/clock'
+
+/**
+ * The user's stop of an entry: which entry, at which instant, and its project and task (used
+ * to recognise the server's tail of that entry, see `isOwnTail`).
+ */
+export interface StopRef {
+  entryId: string
+  at: string
+  projectId: string
+  taskId: string | null
+}
 
 /**
  * What this device is tracking right now.
@@ -16,13 +27,14 @@ import type { Clock } from '../util/clock'
  * device is tracking". It is cleared by the next state change or when reconcile sees nothing
  * running on the server.
  *
- * `pendingStop` is the instant the user stopped `entryId`, kept until the server confirms the
- * stop (`entry_reconciled` with that entry closed) or something new starts. If the stop is
- * dropped and the server's tail of the entry runs on (`running_adopted`), the re-issued stop
- * uses this instant, even after a restart, so paid time is never extended.
+ * `pendingStop` is the user's stop of an entry, kept (also across restarts) until something
+ * new starts, or the server is seen running nothing with the stop sent. If the stop is dropped
+ * and the server's tail of the entry runs on (`running_adopted`, or reconcile), the re-issued
+ * stop uses this instant, so paid time is never extended. A successful stop sends no event, so
+ * the value may stay for a while after it; it only ever matches this device's own tail.
  */
 export type TimerState =
-  | { status: 'stopped'; otherDevice?: boolean; pendingStop?: { entryId: string; at: string } }
+  | { status: 'stopped'; otherDevice?: boolean; pendingStop?: StopRef }
   | { status: 'running'; entryId: string; projectId: string; taskId: string | null; startedAt: string }
 
 export interface TimerStore {
@@ -42,27 +54,65 @@ export interface TimerDeps {
 type Running = Extract<TimerState, { status: 'running' }>
 
 const STOPPED: TimerState = { status: 'stopped' }
-const MAX_REMEMBERED_STOPS = 20
+const MAX_REMEMBERED = 20
+const SLOT_MS = 600_000
+const SECOND_MS = 1000
+
+const lc = (id: string) => id.toLowerCase()
+
+/**
+ * The server entry `x` is this device's own tail of `ref`, not another machine's: it has the
+ * same id (a trim), or it starts exactly on a 10-minute UTC boundary with the same project and
+ * task (a split, see ScreenshotDeleteResponse in api.ts). `before` (a stop's instant) also
+ * requires a split tail to start before it, since a tail lies inside the stopped entry.
+ */
+export function isOwnTail(
+  x: EntryDto,
+  ref: { entryId: string; projectId: string; taskId: string | null },
+  before?: string,
+): boolean {
+  if (x.source !== 'desktop' || x.endedAt !== null) return false
+  if (lc(x.id) === lc(ref.entryId)) return true
+  const start = Date.parse(x.startedAt)
+  return (
+    start % SLOT_MS === 0 &&
+    x.projectId === ref.projectId &&
+    x.taskId === ref.taskId &&
+    (before === undefined || start < Date.parse(before))
+  )
+}
 
 /**
  * Owns "what is this device tracking". Every change goes to the durable outbox first (one
  * atomic write for a switch), then the state is persisted, then listeners are told. The sync
  * engine sends the outbox; the orchestrator wakes it and calls `reconcile()` at launch and when
  * the network returns, `heartbeat()` every 60 s, and feeds sync events to `onSyncEvent`.
- * Calls are serialised. Call `load()` once before use.
+ *
+ * Calls are serialised, but never while waiting for the network: instants (`now`, a stop's
+ * `at`) are taken when the call is made, and `reconcile` fetches outside the lock and applies
+ * its answer only if nothing changed meanwhile. Call `load()` once before use.
  */
 export class TimerService {
   private current: TimerState = STOPPED
   private readonly listeners = new Set<(s: TimerState) => void>()
   private chain: Promise<unknown> = Promise.resolve()
-  /** Entries the user stopped in this session -> the instant, for a re-issued stop. */
-  private readonly stops = new Map<string, string>()
+  /** Entries the user stopped in this session (lower-case id), for a re-issued stop. */
+  private readonly stops = new Map<string, StopRef>()
+  /** Running entries the server answered closed (lower-case id): a `running_adopted` follows. */
+  private readonly closedRemotely = new Map<string, Running>()
 
   constructor(private readonly deps: TimerDeps) {}
 
-  /** Reads the persisted state (without notifying). */
+  /**
+   * Reads the persisted state and reconciles it with the queued entry ops (a crash can fall
+   * between the outbox write and the state save): the last queued entry op decides, so a start
+   * in the queue means running and a stop means stopped. Rejects if the state can't be read.
+   */
   async load(): Promise<TimerState> {
-    this.current = await this.deps.store.load()
+    const saved = await this.deps.store.load()
+    const implied = this.fromQueue(saved)
+    this.current = implied ?? saved
+    if (implied) await this.deps.store.save(implied).catch(() => undefined)
     return this.current
   }
 
@@ -77,61 +127,83 @@ export class TimerService {
 
   /** Starts tracking; while running this is `switchTo` (the current entry closes at the same instant). */
   start(projectId: string, taskId: string | null): Promise<TimerState> {
-    return this.serial(() => this.begin(projectId, taskId))
+    const pressed = this.deps.clock.now()
+    return this.serial(() => this.begin(projectId, taskId, pressed))
   }
 
-  /** Stops at `at` (default now). Already stopped: nothing is enqueued. The server clamps at 24 h. */
+  /** Stops at `at` (default: the moment of the call). Already stopped: nothing is enqueued. The server clamps at 24 h. */
   stop(at?: Date): Promise<TimerState> {
+    const pressed = at ?? this.deps.clock.now()
     return this.serial(async () => {
       const cur = this.current
       if (cur.status !== 'running') return cur
-      const endedAt = (at ?? this.deps.clock.now()).toISOString()
-      await this.deps.outbox.enqueue(stopOp(cur, endedAt))
-      this.remember(cur.entryId, endedAt)
-      return this.set({ status: 'stopped', pendingStop: { entryId: cur.entryId, at: endedAt } })
+      const ref: StopRef = {
+        entryId: cur.entryId,
+        at: pressed.toISOString(),
+        projectId: cur.projectId,
+        taskId: cur.taskId,
+      }
+      await this.deps.outbox.enqueue(stopOp(cur, ref.at))
+      this.remember(ref)
+      return this.set({ status: 'stopped', pendingStop: ref })
     })
   }
 
   /** Closes the running entry and opens a new one (new id) at the same instant. */
   switchTo(projectId: string, taskId: string | null): Promise<TimerState> {
-    return this.serial(() => this.begin(projectId, taskId))
+    const pressed = this.deps.clock.now()
+    return this.serial(() => this.begin(projectId, taskId, pressed))
   }
 
   /**
    * Compares local state with the server. Any network or unexpected API error keeps the local
-   * state. A server entry running elsewhere stops the local timer with `otherDevice`; a local
-   * entry closed elsewhere stops it plainly. Entries with changes still queued are left to the
-   * sync engine, which reconciles them (`onSyncEvent`).
+   * state. A server entry running elsewhere stops the local timer with `otherDevice`; this
+   * device's own tail of an entry (a trim or split, `isOwnTail`) is adopted, or stopped again
+   * if the user had stopped; a local entry closed elsewhere stops it plainly. Entries with
+   * changes still queued are left to the sync engine, which reconciles them (`onSyncEvent`).
+   * The requests run outside the lock; the answer is dropped if the state changed meanwhile.
    */
-  reconcile(): Promise<TimerState> {
+  async reconcile(): Promise<TimerState> {
+    const snap = this.current
+    const queued = this.queuedIds()
+    let server: EntryDto | null
+    try {
+      server = (await this.deps.client.running()).entry
+    } catch {
+      return this.current
+    }
+    let closed = false
+    if (snap.status === 'running' && server === null && !queued.has(lc(snap.entryId))) {
+      try {
+        closed = (await this.deps.client.getEntry(snap.entryId)).endedAt !== null
+      } catch (e) {
+        // Network error, 404 (not sent yet), 409 overlap (the sync engine resolves it): keep.
+        closed = e instanceof QuartApiError && e.status === 409 && e.code === 'entry_closed'
+      }
+    }
     return this.serial(async () => {
       const cur = this.current
-      let server: EntryDto | null
-      try {
-        server = (await this.deps.client.running()).entry
-      } catch {
-        return cur
-      }
+      if (cur !== snap) return cur
       if (cur.status === 'running') {
-        if (server?.id === cur.entryId) return cur
-        if (server !== null) {
-          if (this.queued(cur.entryId)) return cur
-          return this.set({ status: 'stopped', otherDevice: true })
-        }
-        try {
-          const entry = await this.deps.client.getEntry(cur.entryId)
-          return entry.endedAt !== null ? this.set(STOPPED) : cur
-        } catch (e) {
-          if (e instanceof QuartApiError && e.status === 409 && e.code === 'entry_closed') return this.set(STOPPED)
-          // Network error, 404 (not sent yet), 409 overlap (the sync engine resolves it): keep.
-          return cur
-        }
+        if (server === null) return closed ? this.set(STOPPED) : cur
+        if (lc(server.id) === lc(cur.entryId) || queued.has(lc(cur.entryId))) return cur
+        if (isOwnTail(server, cur)) return this.set(running(server))
+        return this.set({ status: 'stopped', otherDevice: true })
       }
-      if (server !== null) {
-        if (this.queued(server.id)) return cur
-        return cur.otherDevice ? cur : this.set({ status: 'stopped', otherDevice: true })
+      const pending = cur.pendingStop
+      const pendingQueued = pending !== undefined && queued.has(lc(pending.entryId))
+      if (server === null) {
+        // Nothing runs on the server: otherDevice is over, and so is a stop that was sent.
+        const keep = pendingQueued ? pending : undefined
+        if (!cur.otherDevice && keep === pending) return cur
+        return this.set(keep ? { status: 'stopped', pendingStop: keep } : STOPPED)
       }
-      return cur.otherDevice ? this.set(STOPPED) : cur
+      if (pendingQueued || queued.has(lc(server.id))) return cur
+      if (pending && isOwnTail(server, pending, pending.at)) {
+        return this.set({ status: 'stopped', pendingStop: await this.reissue(server, pending) })
+      }
+      if (cur.otherDevice) return cur
+      return this.set({ status: 'stopped', otherDevice: true, ...(pending ? { pendingStop: pending } : {}) })
     })
   }
 
@@ -145,84 +217,125 @@ export class TimerService {
     }
   }
 
-  /** Applies the sync engine's reconciliation events. */
+  /**
+   * Applies the sync engine's reconciliation events. A refused entry change arrives as
+   * `entry_reconciled` then `running_adopted`; neither one alone is final.
+   */
   onSyncEvent(e: SyncEvent): Promise<void> {
     return this.serial(async () => {
+      const cur = this.current
       if (e.type === 'entry_reconciled') {
-        const cur = this.current
-        if (e.entry.endedAt === null) return
-        if (cur.status === 'running' && e.entry.id === cur.entryId) await this.set(STOPPED)
-        else if (cur.status === 'stopped' && cur.pendingStop?.entryId === e.entry.id) {
-          await this.set(cur.otherDevice ? { status: 'stopped', otherDevice: true } : STOPPED)
-        }
+        if (e.entry.endedAt === null || cur.status !== 'running' || lc(e.entry.id) !== lc(cur.entryId)) return
+        // Closed elsewhere. The adopt step that follows needs to know it was the running entry.
+        this.closedRemotely.set(lc(cur.entryId), cur)
+        cap(this.closedRemotely)
+        await this.set(STOPPED)
         return
       }
       if (e.type !== 'running_adopted') return
-      const cur = this.current
+      const stale = lc(e.staleEntryId)
       const entry = e.entry
-      if (cur.status === 'running' && e.staleEntryId === cur.entryId) {
-        if (entry && entry.source === 'desktop' && entry.endedAt === null) {
-          await this.set({
-            status: 'running',
-            entryId: entry.id,
-            projectId: entry.projectId,
-            taskId: entry.taskId,
-            startedAt: entry.startedAt,
-          })
-        } else {
-          await this.set({ status: 'stopped', otherDevice: true })
-        }
+
+      const runRef = cur.status === 'running' && lc(cur.entryId) === stale ? cur : this.closedRemotely.get(stale)
+      if (runRef) {
+        this.closedRemotely.delete(stale)
+        if (entry && isOwnTail(entry, runRef)) await this.set(running(entry))
+        else await this.set({ status: 'stopped', otherDevice: true })
         return
       }
-      // The user stopped, but the stop of a split/trimmed entry was dropped: the server's tail
+
+      // The user stopped, but the stop of a trimmed/split entry was dropped: the server's tail
       // of it runs on. Close it, at the instant the user stopped.
-      const stoppedByUser = this.stops.has(e.staleEntryId) || (cur.status === 'stopped' && !cur.otherDevice)
-      const isOurs = cur.status !== 'running' || cur.entryId !== entry?.id
-      if (entry && entry.source === 'desktop' && entry.endedAt === null && stoppedByUser && isOurs) {
-        const asked = this.stops.get(e.staleEntryId) ??
-          (cur.status === 'stopped' && cur.pendingStop?.entryId === e.staleEntryId ? cur.pendingStop.at : undefined) ??
-          this.deps.clock.now().toISOString()
-        const floor = new Date(Date.parse(entry.startedAt) + 1000).toISOString()
-        const endedAt = asked > floor ? asked : floor
-        await this.deps.outbox.enqueue({
-          kind: 'entry',
-          entryId: entry.id,
-          body: { projectId: entry.projectId, taskId: entry.taskId, startedAt: entry.startedAt, endedAt, source: 'desktop' },
-        })
-        // The re-issued stop is for the adopted id: its confirmation clears the pending stop.
-        if (cur.status === 'stopped') await this.set({ status: 'stopped', pendingStop: { entryId: entry.id, at: endedAt } })
+      const pend = cur.status === 'stopped' ? cur.pendingStop : undefined
+      const ref = this.stops.get(stale) ?? (pend && lc(pend.entryId) === stale ? pend : undefined)
+      if (!ref) return
+      const ownRunning = cur.status === 'running' && entry !== null && lc(cur.entryId) === lc(entry.id)
+      if (entry && !ownRunning && isOwnTail(entry, ref, ref.at)) {
+        const moved = await this.reissue(entry, ref)
+        if (cur.status === 'stopped') await this.set({ status: 'stopped', pendingStop: moved })
+      } else if (cur.status === 'stopped') {
+        await this.set(entry === null ? STOPPED : { status: 'stopped', otherDevice: true })
       }
     })
   }
 
-  private async begin(projectId: string, taskId: string | null): Promise<TimerState> {
-    const { outbox, clock, newId } = this.deps
+  private async begin(projectId: string, taskId: string | null, pressed: Date): Promise<TimerState> {
+    const { outbox, newId } = this.deps
     const cur = this.current
-    const at = clock.now().toISOString()
+    // The old entry must keep a positive length: the switch can't be before its start + 1 s.
+    let atMs = pressed.getTime()
+    if (cur.status === 'running') atMs = Math.max(atMs, Date.parse(cur.startedAt) + SECOND_MS)
+    const at = new Date(atMs).toISOString()
     const next: Running = { status: 'running', entryId: newId(), projectId, taskId, startedAt: at }
-    const ops = [{ kind: 'entry' as const, entryId: next.entryId, body: body(next, null) }]
+    const ops: NewOutboxOp[] = [{ kind: 'entry', entryId: next.entryId, body: body(next, null) }]
     if (cur.status === 'running') ops.unshift(stopOp(cur, at))
     // One atomic write: a crash can't leave the close without the open.
     await outbox.edit((all) => [...all, ...ops])
-    if (cur.status === 'running') this.remember(cur.entryId, at)
+    if (cur.status === 'running') {
+      this.remember({ entryId: cur.entryId, at, projectId: cur.projectId, taskId: cur.taskId })
+    }
     return this.set(next)
   }
 
-  private remember(entryId: string, endedAt: string): void {
-    this.stops.set(entryId, endedAt)
-    if (this.stops.size > MAX_REMEMBERED_STOPS) this.stops.delete(this.stops.keys().next().value as string)
+  /** Enqueues the stop of the server's tail of `ref`, at the user's instant (at least 1 s after the tail's start). */
+  private async reissue(tail: EntryDto, ref: StopRef): Promise<StopRef> {
+    const floor = Date.parse(tail.startedAt) + SECOND_MS
+    const at = new Date(Math.max(Date.parse(ref.at), floor)).toISOString()
+    await this.deps.outbox.enqueue({
+      kind: 'entry',
+      entryId: tail.id,
+      body: { projectId: tail.projectId, taskId: tail.taskId, startedAt: tail.startedAt, endedAt: at, source: 'desktop' },
+    })
+    const moved: StopRef = { entryId: tail.id, at, projectId: tail.projectId, taskId: tail.taskId }
+    this.remember(moved)
+    return moved
   }
 
-  /** An entry change for this id is still waiting in the outbox. */
-  private queued(entryId: string): boolean {
-    return this.deps.outbox.list().some((o) => o.kind === 'entry' && o.entryId === entryId)
+  private remember(ref: StopRef): void {
+    this.stops.set(lc(ref.entryId), ref)
+    cap(this.stops)
   }
 
-  /** Persist, then notify. */
+  /** Lower-case ids of entries with a change still waiting in the outbox. */
+  private queuedIds(): Set<string> {
+    const ids = new Set<string>()
+    for (const o of this.deps.outbox.list()) if (o.kind === 'entry') ids.add(lc(o.entryId))
+    return ids
+  }
+
+  /** The state the last queued entry op implies, when it differs from the persisted one. */
+  private fromQueue(saved: TimerState): TimerState | null {
+    let last: { entryId: string; body: EntryUpsert } | undefined
+    for (const o of this.deps.outbox.list()) if (o.kind === 'entry') last = o
+    if (!last) return null
+    const b = last.body
+    if (b.endedAt === null) {
+      if (saved.status === 'running' && lc(saved.entryId) === lc(last.entryId)) return null
+      return { status: 'running', entryId: last.entryId, projectId: b.projectId, taskId: b.taskId, startedAt: b.startedAt }
+    }
+    if (saved.status === 'stopped' && saved.pendingStop && lc(saved.pendingStop.entryId) === lc(last.entryId)) return null
+    const pending: StopRef = { entryId: last.entryId, at: b.endedAt, projectId: b.projectId, taskId: b.taskId }
+    return { status: 'stopped', pendingStop: pending }
+  }
+
+  /**
+   * Assign, persist, notify. If the save fails the in-memory state still follows the outbox (the
+   * op is already committed), listeners hear it, and the error is rethrown; `load()` repairs the
+   * file from the outbox after a restart. A throwing listener is logged and skipped.
+   */
   private async set(s: TimerState): Promise<TimerState> {
     this.current = s
-    await this.deps.store.save(s)
-    for (const fn of [...this.listeners]) fn(s)
+    try {
+      await this.deps.store.save(s)
+    } finally {
+      for (const fn of [...this.listeners]) {
+        try {
+          fn(s)
+        } catch (err) {
+          console.error('Timer listener failed', err)
+        }
+      }
+    }
     return s
   }
 
@@ -233,20 +346,39 @@ export class TimerService {
   }
 }
 
+function cap(m: Map<string, unknown>): void {
+  if (m.size > MAX_REMEMBERED) m.delete(m.keys().next().value as string)
+}
+
+function running(e: EntryDto): Running {
+  return { status: 'running', entryId: e.id, projectId: e.projectId, taskId: e.taskId, startedAt: e.startedAt }
+}
+
 function body(r: Running, endedAt: string | null): EntryUpsert {
   return { projectId: r.projectId, taskId: r.taskId, startedAt: r.startedAt, endedAt, source: 'desktop' }
 }
 
-function stopOp(r: Running, endedAt: string) {
-  return { kind: 'entry' as const, entryId: r.entryId, body: body(r, endedAt) }
+function stopOp(r: Running, endedAt: string): NewOutboxOp {
+  return { kind: 'entry', entryId: r.entryId, body: body(r, endedAt) }
 }
 
-/** A JSON file holding the timer state, written atomically (tmp file, then rename). */
-export function createFileTimerStore(path: string, fs: Pick<typeof nodeFs, 'mkdir' | 'readFile' | 'rename' | 'rm' | 'writeFile'> = nodeFs): TimerStore {
+/**
+ * A JSON file holding the timer state, written atomically (tmp file, then rename with the
+ * outbox's retry for Windows file locks). A missing or malformed file is `stopped`; any other
+ * read error rejects, so a locked file is never mistaken for "stopped".
+ */
+export function createFileTimerStore(path: string, fs: OutboxFs = nodeFs): TimerStore {
   return {
     async load() {
+      let text: string
       try {
-        const v = JSON.parse(await fs.readFile(path, 'utf8')) as unknown
+        text = await fs.readFile(path, 'utf8')
+      } catch (e) {
+        if (e && typeof e === 'object' && (e as { code?: unknown }).code === 'ENOENT') return STOPPED
+        throw e
+      }
+      try {
+        const v = JSON.parse(text) as unknown
         return isState(v) ? v : STOPPED
       } catch {
         return STOPPED
@@ -257,7 +389,7 @@ export function createFileTimerStore(path: string, fs: Pick<typeof nodeFs, 'mkdi
       await fs.mkdir(dirname(path), { recursive: true })
       try {
         await fs.writeFile(tmp, JSON.stringify(s), { encoding: 'utf8', flush: true })
-        await fs.rename(tmp, path)
+        await renameWithRetry(fs, tmp, path)
       } catch (e) {
         await fs.rm(tmp, { force: true }).catch(() => undefined)
         throw e
@@ -266,6 +398,8 @@ export function createFileTimerStore(path: string, fs: Pick<typeof nodeFs, 'mkdi
   }
 }
 
+const isStr = (v: unknown): v is string => typeof v === 'string'
+
 function isState(v: unknown): v is TimerState {
   if (typeof v !== 'object' || v === null) return false
   const o = v as Record<string, unknown>
@@ -273,14 +407,20 @@ function isState(v: unknown): v is TimerState {
     const p = o.pendingStop as Record<string, unknown> | undefined
     return (
       (o.otherDevice === undefined || typeof o.otherDevice === 'boolean') &&
-      (p === undefined || (typeof p === 'object' && p !== null && typeof p.entryId === 'string' && typeof p.at === 'string'))
+      (p === undefined ||
+        (typeof p === 'object' &&
+          p !== null &&
+          isStr(p.entryId) &&
+          isStr(p.at) &&
+          isStr(p.projectId) &&
+          (p.taskId === null || isStr(p.taskId))))
     )
   }
   return (
     o.status === 'running' &&
-    typeof o.entryId === 'string' &&
-    typeof o.projectId === 'string' &&
-    (o.taskId === null || typeof o.taskId === 'string') &&
-    typeof o.startedAt === 'string'
+    isStr(o.entryId) &&
+    isStr(o.projectId) &&
+    (o.taskId === null || isStr(o.taskId)) &&
+    isStr(o.startedAt)
   )
 }

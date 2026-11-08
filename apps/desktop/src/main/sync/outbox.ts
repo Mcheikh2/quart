@@ -225,7 +225,7 @@ function errorCode(e: unknown): string | undefined {
 /** Windows refuses a rename for a moment while an antivirus or indexer holds the file. */
 const TRANSIENT_RENAME = new Set(['EPERM', 'EACCES', 'EBUSY'])
 
-async function renameWithRetry(fs: OutboxFs, from: string, to: string): Promise<void> {
+export async function renameWithRetry(fs: OutboxFs, from: string, to: string): Promise<void> {
   for (let attempt = 0; ; attempt++) {
     try {
       await fs.rename(from, to)

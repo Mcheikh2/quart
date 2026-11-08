@@ -54,6 +54,7 @@ const make = async (state: TimerState = { status: 'stopped' }) => {
 const entryOps = () => outbox.list().filter((o) => o.kind === 'entry')
 const bodies = () => entryOps().map((o) => (o.kind === 'entry' ? { id: o.entryId, ...o.body } : null))
 const RUNNING: TimerState = { status: 'running', entryId: E1, projectId: P1, taskId: null, startedAt: T0 }
+const PEND = (entryId: string, at: string) => ({ entryId, at, projectId: P1, taskId: null })
 
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'quart-timer-'))
@@ -83,7 +84,7 @@ describe('TimerService', () => {
     now = new Date('2026-11-08T10:00:00.000Z')
     expect(await t.stop()).toEqual({
       status: 'stopped',
-      pendingStop: { entryId: E1, at: '2026-11-08T10:00:00.000Z' },
+      pendingStop: { entryId: E1, at: '2026-11-08T10:00:00.000Z', projectId: P1, taskId: 'task' },
     })
     expect(bodies()[1]).toEqual({
       id: E1, projectId: P1, taskId: 'task', startedAt: T0, endedAt: '2026-11-08T10:00:00.000Z', source: 'desktop',
@@ -186,13 +187,35 @@ describe('TimerService', () => {
 describe('TimerService.onSyncEvent', () => {
   const adopted = (entry: EntryDto | null): SyncEvent => ({ type: 'running_adopted', staleEntryId: E1, entry })
 
-  it('adopts a desktop entry replacing the stale local running id', async () => {
+  it('adopts the split tail (boundary start, same project and task) replacing the stale running id', async () => {
     const t = await make(RUNNING)
-    await t.onSyncEvent(adopted(dto(E2, { projectId: P2, taskId: 'k', startedAt: '2026-11-08T08:00:00.000Z' })))
+    await t.onSyncEvent(adopted(dto(E2, { startedAt: '2026-11-08T09:20:00.000Z' })))
     expect(t.state()).toEqual({
-      status: 'running', entryId: E2, projectId: P2, taskId: 'k', startedAt: '2026-11-08T08:00:00.000Z',
+      status: 'running', entryId: E2, projectId: P1, taskId: null, startedAt: '2026-11-08T09:20:00.000Z',
     })
     expect(saved.at(-1)).toEqual(t.state())
+  })
+
+  it('adopts a trim (same id, new startedAt), comparing ids case-insensitively', async () => {
+    const t = await make(RUNNING)
+    await t.onSyncEvent({
+      type: 'running_adopted',
+      staleEntryId: E1.toUpperCase(),
+      entry: dto(E1, { startedAt: '2026-11-08T09:07:00.000Z' }),
+    })
+    expect(t.state()).toMatchObject({ status: 'running', entryId: E1, startedAt: '2026-11-08T09:07:00.000Z' })
+  })
+
+  it("never adopts another machine's entry", async () => {
+    for (const other of [
+      dto(E2, { startedAt: '2026-11-08T09:17:00.000Z' }), // not on the grid
+      dto(E2, { startedAt: '2026-11-08T09:20:00.000Z', projectId: P2 }), // other project
+      dto(E2, { startedAt: '2026-11-08T09:20:00.000Z', taskId: 'x' }), // other task
+    ]) {
+      const t = await make(RUNNING)
+      await t.onSyncEvent(adopted(other))
+      expect(t.state()).toEqual({ status: 'stopped', otherDevice: true })
+    }
   })
 
   it('flags otherDevice when the adopted entry is not desktop or null', async () => {
@@ -228,29 +251,124 @@ describe('TimerService.onSyncEvent', () => {
   })
 
   it('floors a re-issued stop at startedAt + 1 s', async () => {
-    const t = await make({ status: 'stopped', pendingStop: { entryId: E1, at: '2026-11-08T09:00:00.000Z' } })
-    await t.onSyncEvent(adopted(dto(E2, { startedAt: '2026-11-08T09:10:00.000Z' })))
+    const t = await make({ status: 'stopped', pendingStop: PEND(E1, '2026-11-08T09:05:00.000Z') })
+    await t.onSyncEvent(adopted(dto(E1, { startedAt: '2026-11-08T09:10:00.000Z' })))
     expect(bodies().at(-1)).toMatchObject({ endedAt: '2026-11-08T09:10:01.000Z' })
   })
 
-  it('clears the pending stop once the stop is confirmed or something new starts', async () => {
+  it('keeps pendingStop until something new starts, then drops it', async () => {
     const t = await make()
     await t.start(P1, null)
     await t.stop(new Date('2026-11-08T09:30:00.000Z'))
     await t.onSyncEvent({ type: 'entry_reconciled', entry: dto(E1, { endedAt: '2026-11-08T09:30:00.000Z' }) })
-    expect(t.state()).toEqual({ status: 'stopped' })
-    expect(saved.at(-1)).toEqual({ status: 'stopped' })
-    const u = await make({ status: 'stopped', pendingStop: { entryId: E1, at: T0 } })
-    await u.start(P2, null)
-    expect(u.state().status).toBe('running')
-    expect(JSON.stringify(u.state())).not.toContain('pendingStop')
+    expect(t.state()).toMatchObject({ status: 'stopped', pendingStop: { entryId: E1 } })
+    await t.start(P2, null)
+    expect(JSON.stringify(t.state())).not.toContain('pendingStop')
   })
 
-  it('re-issues the stop after a restart too (stopped, not other-device)', async () => {
+  it('does not re-stop without a pending stop for the stale id', async () => {
     const t = await make({ status: 'stopped' })
-    now = new Date('2026-11-08T09:45:00.000Z')
     await t.onSyncEvent(adopted(dto(E2)))
-    expect(bodies().at(-1)).toMatchObject({ id: E2, endedAt: '2026-11-08T09:45:00.000Z' })
+    expect(entryOps()).toHaveLength(0)
+  })
+
+  it("never stops another machine's entry after the user's stop", async () => {
+    // A stopped and slept; machine B started E9 meanwhile.
+    for (const other of [
+      dto(E3, { startedAt: '2026-11-08T11:03:00.000Z' }), // off the grid
+      dto(E3, { startedAt: '2026-11-08T11:10:00.000Z' }), // on the grid, but after the stop
+      dto(E3, { startedAt: '2026-11-08T09:10:00.000Z', projectId: P2 }), // other project
+    ]) {
+      const t = await make({ status: 'stopped', pendingStop: PEND(E1, '2026-11-08T10:00:00.000Z') })
+      await t.onSyncEvent(adopted(other))
+      expect(entryOps()).toHaveLength(0)
+      expect(t.state()).toEqual({ status: 'stopped', otherDevice: true })
+    }
+  })
+
+  describe('the real event pair (entry_reconciled, then running_adopted)', () => {
+    const closed = dto(E1, { endedAt: '2026-11-08T09:20:00.000Z' })
+    const tail = dto(E3, { startedAt: '2026-11-08T09:20:00.000Z' })
+    const pair = async (t: TimerService, tailEntry: EntryDto | null) => {
+      await t.onSyncEvent({ type: 'entry_reconciled', entry: closed })
+      await t.onSyncEvent(adopted(tailEntry))
+    }
+
+    it('stopped, after a restart: the tail is stopped at the persisted instant', async () => {
+      const t = await make()
+      await t.start(P1, null)
+      await t.stop(new Date('2026-11-08T09:30:00.000Z'))
+      const t2 = await make(saved.at(-1))
+      now = new Date('2026-11-08T12:00:00.000Z')
+      await pair(t2, tail)
+      expect(bodies().at(-1)).toMatchObject({ id: E3, endedAt: '2026-11-08T09:30:00.000Z' })
+      expect(t2.state()).toMatchObject({ status: 'stopped', pendingStop: { entryId: E3 } })
+    })
+
+    it('stopped, after a launch reconcile that left the queued stop alone', async () => {
+      const t = await make()
+      await t.start(P1, null)
+      await t.stop(new Date('2026-11-08T09:30:00.000Z'))
+      const t2 = await make(saved.at(-1)) // the stop op is still queued
+      client.running.mockResolvedValue({ entry: dto(E1) })
+      const before = entryOps().length
+      expect(await t2.reconcile()).toMatchObject({ status: 'stopped', pendingStop: { entryId: E1 } })
+      expect(entryOps()).toHaveLength(before)
+      await outbox.ack(outbox.head()!.id) // start sent
+      await outbox.ack(outbox.head()!.id) // the stop was refused: pair arrives
+      now = new Date('2026-11-08T12:00:00.000Z')
+      await pair(t2, tail)
+      expect(bodies().at(-1)).toMatchObject({ id: E3, endedAt: '2026-11-08T09:30:00.000Z' })
+      expect(t2.state()).not.toHaveProperty('otherDevice')
+    })
+
+    it('stopped: a launch reconcile stops the own tail at the persisted instant', async () => {
+      const t = await make({ status: 'stopped', pendingStop: PEND(E1, '2026-11-08T09:30:00.000Z') })
+      client.running.mockResolvedValue({ entry: tail })
+      const s = await t.reconcile()
+      expect(bodies().at(-1)).toMatchObject({ id: E3, endedAt: '2026-11-08T09:30:00.000Z' })
+      expect(s).toMatchObject({ status: 'stopped', pendingStop: { entryId: E3 } })
+      expect(s).not.toHaveProperty('otherDevice')
+    })
+
+    it("stopped: a launch reconcile flags another machine's entry and keeps pendingStop", async () => {
+      const pending = PEND(E1, '2026-11-08T09:30:00.000Z')
+      const t = await make({ status: 'stopped', pendingStop: pending })
+      client.running.mockResolvedValue({ entry: dto(E3, { startedAt: '2026-11-08T09:41:00.000Z' }) })
+      expect(await t.reconcile()).toEqual({ status: 'stopped', otherDevice: true, pendingStop: pending })
+      expect(entryOps()).toHaveLength(0)
+    })
+
+    it('running: the split tail is adopted, nothing is stopped', async () => {
+      const t = await make(RUNNING)
+      await pair(t, tail)
+      expect(t.state()).toMatchObject({ status: 'running', entryId: E3, startedAt: tail.startedAt })
+      expect(entryOps()).toHaveLength(0)
+    })
+
+    it('running: another machine\'s entry flags otherDevice, nothing is stopped', async () => {
+      const t = await make(RUNNING)
+      await pair(t, dto(E3, { startedAt: '2026-11-08T09:41:00.000Z', source: 'extension' }))
+      expect(t.state()).toEqual({ status: 'stopped', otherDevice: true })
+      expect(entryOps()).toHaveLength(0)
+    })
+
+    it('running, launch reconcile: the own split tail is adopted', async () => {
+      const t = await make(RUNNING)
+      client.running.mockResolvedValue({ entry: tail })
+      expect(await t.reconcile()).toMatchObject({ status: 'running', entryId: E3 })
+    })
+
+    it('running: the pair after a switch re-stops the old tail at the switch instant', async () => {
+      const t = await make()
+      await t.start(P1, null)
+      now = new Date('2026-11-08T09:30:00.000Z')
+      await t.switchTo(P2, null)
+      await t.onSyncEvent({ type: 'entry_reconciled', entry: closed })
+      await t.onSyncEvent(adopted(tail))
+      expect(bodies().at(-1)).toMatchObject({ id: E3, endedAt: '2026-11-08T09:30:00.000Z' })
+      expect(t.state()).toMatchObject({ status: 'running', entryId: E2 })
+    })
   })
 
   it('does not re-stop when stopped because of another device', async () => {
@@ -270,7 +388,135 @@ describe('TimerService.onSyncEvent', () => {
   })
 })
 
+const opBody = (endedAt: string | null) => ({
+  projectId: P1, taskId: null, startedAt: T0, endedAt, source: 'desktop' as const,
+})
+
+describe('TimerService without holding the lock on the network', () => {
+  it('a Stop pressed during an in-flight reconcile uses the press instant', async () => {
+    const t = await make()
+    await t.start(P1, null)
+    let release!: (r: RunningEntryResponse) => void
+    client.running.mockReturnValue(new Promise((res) => (release = res)))
+    client.getEntry.mockResolvedValue(dto(E1))
+    now = new Date('2026-11-08T09:15:00.000Z')
+    const r = t.reconcile()
+    const stopped = await t.stop() // would hang if reconcile held the lock
+    expect(stopped.status).toBe('stopped')
+    now = new Date('2026-11-08T09:40:00.000Z')
+    release({ entry: null })
+    expect((await r).status).toBe('stopped') // the stale answer is dropped
+    expect(bodies().at(-1)).toMatchObject({ id: E1, endedAt: '2026-11-08T09:15:00.000Z' })
+  })
+
+  it('an op acked during the fetch does not flag otherDevice', async () => {
+    const t = await make()
+    await t.start(P1, null)
+    await t.stop(new Date('2026-11-08T09:30:00.000Z'))
+    const before = t.state()
+    client.running.mockImplementation(async () => {
+      while (outbox.head()) await outbox.ack(outbox.head()!.id) // the engine sends both meanwhile
+      return { entry: dto(E1) }
+    })
+    expect(await t.reconcile()).toBe(before)
+    expect(t.state()).not.toHaveProperty('otherDevice')
+  })
+
+  it('start takes its instant when called, not when the lock frees', async () => {
+    const t = await make()
+    let release!: (r: RunningEntryResponse) => void
+    client.running.mockReturnValue(new Promise((res) => (release = res)))
+    const r = t.reconcile()
+    const s = t.start(P1, null)
+    now = new Date('2026-11-08T09:50:00.000Z')
+    release({ entry: null })
+    await r
+    expect(await s).toMatchObject({ startedAt: T0 })
+  })
+})
+
+describe('TimerService persistence', () => {
+  it('a start committed to the outbox but not saved is running after load()', async () => {
+    await outbox.enqueue({ kind: 'entry', entryId: E1, body: opBody(null) })
+    const t = await make({ status: 'stopped' })
+    expect(t.state()).toEqual({ status: 'running', entryId: E1, projectId: P1, taskId: null, startedAt: T0 })
+    expect(saved.at(-1)).toEqual(t.state())
+  })
+
+  it('a stop committed but not saved is stopped after load()', async () => {
+    await outbox.enqueue({ kind: 'entry', entryId: E1, body: opBody(null) })
+    await outbox.enqueue({ kind: 'entry', entryId: E1, body: opBody('2026-11-08T09:30:00.000Z') })
+    const t = await make(RUNNING)
+    expect(t.state()).toEqual({
+      status: 'stopped',
+      pendingStop: { entryId: E1, at: '2026-11-08T09:30:00.000Z', projectId: P1, taskId: null },
+    })
+  })
+
+  it('a failing save keeps state() in step with the outbox, tells listeners and rejects', async () => {
+    const t = new TimerService({
+      outbox,
+      client: client as never,
+      clock: { now: () => now },
+      store: { load: async () => ({ status: 'stopped' }), save: async () => Promise.reject(new Error('disk full')) },
+      newId: () => E1,
+      platform: 'windows',
+    })
+    await t.load()
+    const seen: TimerState[] = []
+    t.onChange((s) => seen.push(s))
+    await expect(t.start(P1, null)).rejects.toThrow('disk full')
+    expect(entryOps()).toHaveLength(1)
+    expect(t.state().status).toBe('running')
+    expect(seen).toEqual([t.state()])
+  })
+
+  it('a throwing listener neither rejects the call nor skips later listeners', async () => {
+    const err = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const t = await make()
+    const later = vi.fn()
+    t.onChange(() => {
+      throw new Error('boom')
+    })
+    t.onChange(later)
+    await expect(t.start(P1, null)).resolves.toMatchObject({ status: 'running' })
+    expect(later).toHaveBeenCalledTimes(1)
+    expect(err).toHaveBeenCalled()
+    err.mockRestore()
+  })
+})
+
+describe('TimerService switch floor', () => {
+  it('a switch in the same instant as the start is floored at startedAt + 1 s', async () => {
+    const t = await make()
+    await t.start(P1, null)
+    const s = await t.switchTo(P2, null)
+    expect(s).toMatchObject({ startedAt: '2026-11-08T09:00:01.000Z' })
+    expect(bodies()[1]).toMatchObject({ id: E1, endedAt: '2026-11-08T09:00:01.000Z' })
+  })
+})
+
 describe('createFileTimerStore', () => {
+  it('rejects on read errors other than a missing file (a locked file is not "stopped")', async () => {
+    const store = createFileTimerStore(dir) // a directory: EISDIR
+    await expect(store.load()).rejects.toThrow()
+  })
+
+  it('retries a transient rename failure', async () => {
+    const file = join(dir, 'retry.json')
+    let n = 0
+    const fs = {
+      ...(await import('node:fs/promises')),
+      rename: async (a: string, b: string) => {
+        if (n++ < 2) throw Object.assign(new Error('busy'), { code: 'EBUSY' })
+        return (await import('node:fs/promises')).rename(a, b)
+      },
+    }
+    await createFileTimerStore(file, fs as never).save(RUNNING)
+    expect(n).toBe(3)
+    expect(JSON.parse(await readFile(file, 'utf8'))).toEqual(RUNNING)
+  })
+
   it('round-trips atomically and falls back to stopped', async () => {
     const file = join(dir, 'sub', 'timer.json')
     const store = createFileTimerStore(file)
