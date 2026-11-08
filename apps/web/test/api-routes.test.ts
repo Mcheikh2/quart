@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BlockUpload, EntryDto, EntryUpsert, MeResponse } from '@quart/shared';
 import { POST as deviceLoginPOST } from '@/app/api/v1/auth/device-login/route';
 import { POST as blocksPOST } from '@/app/api/v1/blocks/route';
-import { PUT as entryPUT } from '@/app/api/v1/entries/[id]/route';
+import { GET as entryGET, PUT as entryPUT } from '@/app/api/v1/entries/[id]/route';
 import { GET as runningGET } from '@/app/api/v1/entries/running/route';
 import { POST as heartbeatPOST } from '@/app/api/v1/heartbeat/route';
 import { GET as meGET } from '@/app/api/v1/me/route';
@@ -83,6 +83,7 @@ describe('api routes', () => {
     () => meGET(req('GET', '/me', { token })),
     () => runningGET(req('GET', '/entries/running', { token })),
     () => entryPUT(req('PUT', `/entries/${randomUUID()}`, { token, body: {} }), ctx(randomUUID())),
+    () => entryGET(req('GET', `/entries/${randomUUID()}`, { token }), ctx(randomUUID())),
     () => heartbeatPOST(req('POST', '/heartbeat', { token, body: { platform: 'macos' } })),
     () => blocksPOST(req('POST', '/blocks', { token, body: { blocks: [] } })),
   ];
@@ -218,7 +219,7 @@ describe('api routes', () => {
     };
     const blocksRes = await blocksPOST(req('POST', '/blocks', { token, body: { blocks: [block] } }));
     expect(blocksRes.status).toBe(200);
-    expect(await blocksRes.json()).toEqual({ accepted: 1 });
+    expect(await blocksRes.json()).toEqual({ accepted: 1, rejected: [] });
     expect(await db.select().from(activityBlocks)).toHaveLength(1);
 
     const hb = await heartbeatPOST(req('POST', '/heartbeat', { token, body: { platform: 'macos' } }));
@@ -238,6 +239,55 @@ describe('api routes', () => {
     expect(await stale.json()).toEqual(stopped);
     const edit = { ...start, endedAt: new Date(startMs + TEN_MIN).toISOString() };
     await expectError(await entryPUT(req('PUT', `/entries/${id}`, { token, body: edit }), ctx(id)), 409, 'entry_closed');
+
+    // GET reads the entry back as stored
+    const got = await entryGET(req('GET', `/entries/${id}`, { token }), ctx(id));
+    expect(got.status).toBe(200);
+    expect(await got.json()).toEqual(stopped);
+    const unknown = randomUUID();
+    await expectError(await entryGET(req('GET', `/entries/${unknown}`, { token }), ctx(unknown)), 404, 'not_found');
+    await expectError(await entryGET(req('GET', '/entries/nope', { token }), ctx('nope')), 422, 'validation');
+  });
+
+  it('blocks over HTTP: each block accepted or rejected by index, 200', async () => {
+    const { project } = await account();
+    const { token } = await login();
+    const startMs = Math.floor((Date.now() - 60 * 60_000) / TEN_MIN) * TEN_MIN;
+    const id = randomUUID();
+    const entry: EntryUpsert = {
+      projectId: project.id,
+      taskId: null,
+      startedAt: new Date(startMs).toISOString(),
+      endedAt: new Date(startMs + 2 * TEN_MIN).toISOString(),
+      source: 'desktop',
+    };
+    expect((await entryPUT(req('PUT', `/entries/${id}`, { token, body: entry }), ctx(id))).status).toBe(200);
+    const block = (i: number, entryId = id): BlockUpload => ({
+      entryId,
+      blockStart: new Date(startMs + i * TEN_MIN).toISOString(),
+      trackedSeconds: 600,
+      activeSeconds: 300,
+      keyboardSeconds: 100,
+      mouseSeconds: 250,
+      idleSeconds: 0,
+      apps: [],
+    });
+    const res = await blocksPOST(
+      req('POST', '/blocks', {
+        token,
+        body: { blocks: [block(0), block(2), block(1), block(3, randomUUID()), block(30)] },
+      }),
+    );
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      accepted: 2,
+      rejected: [
+        { index: 1, code: 'block_outside_entry' },
+        { index: 3, code: 'not_found' },
+        { index: 4, code: 'validation' },
+      ],
+    });
+    expect(await db.select().from(activityBlocks)).toHaveLength(2);
   });
 
   it('service errors keep their code and status', async () => {
@@ -313,8 +363,8 @@ describe('api routes', () => {
     const post = (blocks: BlockUpload[]) => blocksPOST(req('POST', '/blocks', { token, body: { blocks } }));
     await expectError(await post(Array.from({ length: 51 }, (_, i) => block(i))), 422, 'validation');
     await expectError(await post([block(0, 101)]), 422, 'validation');
-    expect(await (await post(Array.from({ length: 50 }, (_, i) => block(i)))).json()).toEqual({ accepted: 50 });
-    expect(await (await post([block(0, 100)])).json()).toEqual({ accepted: 1 });
+    expect(await (await post(Array.from({ length: 50 }, (_, i) => block(i)))).json()).toEqual({ accepted: 50, rejected: [] });
+    expect(await (await post([block(0, 100)])).json()).toEqual({ accepted: 1, rejected: [] });
   });
 
   it('unexpected errors → 500 {error:internal} without details', async () => {

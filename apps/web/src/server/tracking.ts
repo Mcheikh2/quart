@@ -13,7 +13,9 @@ import {
   heartbeatSchema,
   idSchema,
   type AppUsageUpload,
+  type BlockRejection,
   type BlockUpload,
+  type BlocksUploadResponse,
   type DeviceLoginRequest,
   type DeviceLoginResponse,
   type EntryDto,
@@ -403,6 +405,21 @@ export async function getRunningEntry(db: Db, viewer: Viewer): Promise<EntryDto 
   return row ? toDto(row) : null;
 }
 
+/**
+ * One of the viewer's entries as stored, for instance to learn where another device closed it
+ * (the recovery path of a `block_outside_entry` rejection). Someone else's is `not_found`.
+ */
+export async function getEntry(db: Db, viewer: Viewer, id: string): Promise<EntryDto> {
+  const entryId = parse(idSchema, id).toLowerCase();
+  const [row] = await db
+    .select()
+    .from(timeEntries)
+    .where(and(eq(timeEntries.id, entryId), ownEntries(viewer)))
+    .limit(1);
+  if (!row) throw notFound();
+  return toDto(row);
+}
+
 /* ---------- activity blocks ---------- */
 
 const HAS_SCHEME = /^[a-z][a-z\d+.-]*:\/\//i;
@@ -442,19 +459,22 @@ function privateApps(
 }
 
 /**
- * Stores up to 50 blocks, all or none. A block replaces any earlier upload of the same
- * 10-minute slot, including its apps, so re-sending after a lost response is safe.
+ * Stores every valid block of an upload of up to 50 and names each rejected one by its index
+ * (`BlocksUploadResponse`): a block in the future is `validation`, one whose entry isn't the
+ * viewer's `not_found`, one that doesn't meet its entry as stored `block_outside_entry` (another
+ * device closed the entry while this one was offline). Only a request that fails the schema is
+ * refused whole. A block replaces any earlier upload of the same 10-minute slot, including its
+ * apps, so re-sending after a lost response is safe.
  */
 export async function recordBlocks(
   db: Db,
   viewer: Viewer,
   blocks: BlockUpload[],
   now: Date,
-): Promise<{ accepted: number }> {
+): Promise<BlocksUploadResponse> {
   assertCanTrack(viewer);
   const batch = parse(blockBatchSchema, blocks);
-  if (batch.length === 0) return { accepted: 0 };
-  if (batch.some((b) => Date.parse(b.blockStart) > now.getTime())) throw validation();
+  if (batch.length === 0) return { accepted: 0, rejected: [] };
   const entryIds = [...new Set(batch.map((b) => b.entryId.toLowerCase()))];
 
   return db.transaction(async (tx) => {
@@ -479,13 +499,19 @@ export async function recordBlocks(
       .where(and(inArray(timeEntries.id, entryIds), ownEntries(viewer)));
     const byId = new Map(entries.map((e) => [e.id, e]));
 
-    const planned = batch.map((b) => {
-      const entry = byId.get(b.entryId.toLowerCase());
-      if (!entry) throw notFound();
+    const rejected: BlockRejection[] = [];
+    const planned: Array<{ block: BlockUpload; entry: (typeof entries)[number]; blockStart: Date }> =
+      [];
+    batch.forEach((b, index) => {
       const start = Date.parse(b.blockStart);
+      if (start > now.getTime()) return void rejected.push({ index, code: 'validation' });
+      const entry = byId.get(b.entryId.toLowerCase());
+      if (!entry) return void rejected.push({ index, code: 'not_found' });
       const entryEnd = (entry.endedAt ?? now).getTime();
-      if (!(start < entryEnd && start + BLOCK_MS > entry.startedAt.getTime())) throw validation();
-      return { block: b, entry, blockStart: new Date(start) };
+      if (!(start < entryEnd && start + BLOCK_MS > entry.startedAt.getTime())) {
+        return void rejected.push({ index, code: 'block_outside_entry' });
+      }
+      planned.push({ block: b, entry, blockStart: new Date(start) });
     });
 
     for (const { block, entry, blockStart } of planned) {
@@ -531,7 +557,7 @@ export async function recordBlocks(
         );
       }
     }
-    return { accepted: planned.length };
+    return { accepted: planned.length, rejected };
   });
 }
 

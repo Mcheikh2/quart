@@ -61,7 +61,7 @@ pnpm --filter @quart/web simulate:device -- \
 
 - `--minutes` is how long ago the timer started (up to 7 days).
 - `--keep-running` leaves the timer running, so the person shows as working on Today.
-- It exits with a non-zero code and prints the error code if the API refuses anything.
+- It exits with a non-zero code and prints the error code if the API refuses anything, including each activity block it rejects (by index and code; see `BlocksUploadResponse` in `packages/shared/src/api.ts`).
 
 ## What Plan 1 covers
 

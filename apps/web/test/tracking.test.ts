@@ -20,6 +20,7 @@ import {
 import { listProjectsForTracking } from '@/server/projects';
 import {
   deviceLogin,
+  getEntry,
   getMe,
   getRunningEntry,
   heartbeat,
@@ -772,8 +773,8 @@ describe('tracking', () => {
 
     it('blocks are idempotent', async () => {
       const { viewer, block, entryId, membership } = await withEntry();
-      expect(await recordBlocks(db, viewer, [block()], NOW)).toEqual({ accepted: 1 });
-      expect(await recordBlocks(db, viewer, [block()], NOW)).toEqual({ accepted: 1 });
+      expect(await recordBlocks(db, viewer, [block()], NOW)).toEqual({ accepted: 1, rejected: [] });
+      expect(await recordBlocks(db, viewer, [block()], NOW)).toEqual({ accepted: 1, rejected: [] });
       const rows = await db.select().from(activityBlocks);
       expect(rows).toHaveLength(1);
       expect(rows[0]).toMatchObject({
@@ -844,20 +845,56 @@ describe('tracking', () => {
       expect(await db.select().from(activityBlocks)).toHaveLength(0);
     });
 
-    it('a bad block rejects the whole batch', async () => {
+    it('a block naming an unknown entry is rejected by index; the others are stored', async () => {
       const { viewer, block } = await withEntry();
-      await expectCode(
-        recordBlocks(
-          db,
-          viewer,
-          [block(), block({ blockStart: '2026-11-05T08:20:00Z', entryId: randomUUID() })],
-          NOW,
-        ),
-        'not_found',
-        404,
+      const res = await recordBlocks(
+        db,
+        viewer,
+        [block(), block({ blockStart: '2026-11-05T08:20:00Z', entryId: randomUUID() })],
+        NOW,
       );
-      expect(await db.select().from(activityBlocks)).toHaveLength(0);
-      expect(await db.select().from(appUsage)).toHaveLength(0);
+      expect(res).toEqual({ accepted: 1, rejected: [{ index: 1, code: 'not_found' }] });
+      const rows = await db.select().from(activityBlocks);
+      expect(rows.map((r) => r.blockStart)).toEqual([new Date('2026-11-05T08:10:00Z')]);
+      expect(await db.select().from(appUsage)).toHaveLength(2);
+    });
+
+    it("an offline laptop's late batch: blocks inside its entry stored, the rest rejected by index", async () => {
+      const { viewer, entry } = await world();
+      // The laptop starts a timer at 08:00, then loses its connection.
+      const laptop = randomUUID();
+      await upsertEntry(db, viewer, laptop, entry({ startedAt: '2026-11-05T08:00:00Z' }), new Date('2026-11-05T08:00:20Z'));
+      // At 09:00 the extension starts one: the laptop's entry is closed at 09:00.
+      const browser = randomUUID();
+      await upsertEntry(
+        db,
+        viewer,
+        browser,
+        entry({ startedAt: '2026-11-05T09:00:00Z', source: 'extension' }),
+        new Date('2026-11-05T09:00:20Z'),
+      );
+      // Back online at 10:00, the laptop sends the blocks it queued, 08:00 to 09:50.
+      const queued: BlockUpload[] = Array.from({ length: 12 }, (_, i) => ({
+        entryId: laptop,
+        blockStart: new Date(Date.parse('2026-11-05T08:00:00Z') + i * 10 * MIN).toISOString(),
+        trackedSeconds: 600,
+        activeSeconds: 420,
+        keyboardSeconds: 200,
+        mouseSeconds: 380,
+        idleSeconds: 0,
+        apps: [{ kind: 'app', name: 'Figma', seconds: 600 }],
+      }));
+      const res = await recordBlocks(db, viewer, queued, new Date('2026-11-05T10:00:00Z'));
+      expect(res).toEqual({
+        accepted: 6,
+        rejected: [6, 7, 8, 9, 10, 11].map((index) => ({ index, code: 'block_outside_entry' })),
+      });
+      const rows = await db.select().from(activityBlocks).orderBy(activityBlocks.blockStart);
+      expect(rows.map((r) => [r.timeEntryId, r.blockStart.toISOString()])).toEqual(
+        queued.slice(0, 6).map((b) => [laptop, new Date(b.blockStart).toISOString()]),
+      );
+      // The recovery path: read the entry back for the end the server stored, drop the rest.
+      expect((await getEntry(db, viewer, laptop)).endedAt).toBe('2026-11-05T09:00:00.000Z');
     });
 
     it('batch limits: 50 blocks, 100 apps, no duplicates', async () => {
@@ -871,8 +908,8 @@ describe('tracking', () => {
       const apps = Array.from({ length: 101 }, (_, i) => ({ kind: 'app' as const, name: `a${i}`, seconds: 1 }));
       await expectCode(recordBlocks(db, viewer, [block({ apps })], NOW), 'validation', 422);
       await expectCode(recordBlocks(db, viewer, [block(), block()], NOW), 'validation', 422);
-      expect(await recordBlocks(db, viewer, many.slice(0, 50), NOW)).toEqual({ accepted: 50 });
-      expect(await recordBlocks(db, viewer, [], NOW)).toEqual({ accepted: 0 });
+      expect(await recordBlocks(db, viewer, many.slice(0, 50), NOW)).toEqual({ accepted: 50, rejected: [] });
+      expect(await recordBlocks(db, viewer, [], NOW)).toEqual({ accepted: 0, rejected: [] });
     });
 
     it('window titles dropped unless enabled', async () => {
@@ -913,32 +950,37 @@ describe('tracking', () => {
       const other = await colleague(company.id);
       const othersEntry = randomUUID();
       await upsertEntry(db, other, othersEntry, entry({ endedAt: '2026-11-05T10:00:00Z' }), NOW);
-      await expectCode(recordBlocks(db, viewer, [block({ entryId: othersEntry })], NOW), 'not_found', 404);
-      await expectCode(recordBlocks(db, other, [block()], NOW), 'not_found', 404);
-      await expectCode(recordBlocks(db, viewer, [block({ entryId: randomUUID() })], NOW), 'not_found', 404);
+      const notFound = { accepted: 0, rejected: [{ index: 0, code: 'not_found' }] };
+      expect(await recordBlocks(db, viewer, [block({ entryId: othersEntry })], NOW)).toEqual(notFound);
+      expect(await recordBlocks(db, other, [block()], NOW)).toEqual(notFound);
+      expect(await recordBlocks(db, viewer, [block({ entryId: randomUUID() })], NOW)).toEqual(notFound);
 
       const elsewhere = await insertCompany(db);
       const stranger = await colleague(elsewhere.id);
-      await expectCode(recordBlocks(db, stranger, [block()], NOW), 'not_found', 404);
+      expect(await recordBlocks(db, stranger, [block()], NOW)).toEqual(notFound);
       expect(await db.select().from(activityBlocks)).toHaveLength(0);
     });
 
     it('a block must overlap its entry and not start in the future', async () => {
       const { viewer, block, entry } = await withEntry(); // 08:00–10:00
       const at = (blockStart: string) => recordBlocks(db, viewer, [block({ blockStart })], NOW);
-      await expectCode(at('2026-11-05T07:50:00Z'), 'validation', 422); // ends as the entry starts
-      await expectCode(at('2026-11-05T10:00:00Z'), 'validation', 422); // starts as the entry ends
-      await at('2026-11-05T09:50:00Z');
-      await at('2026-11-05T08:00:00Z');
+      const outside = { accepted: 0, rejected: [{ index: 0, code: 'block_outside_entry' }] };
+      expect(await at('2026-11-05T07:50:00Z')).toEqual(outside); // ends as the entry starts
+      expect(await at('2026-11-05T10:00:00Z')).toEqual(outside); // starts as the entry ends
+      expect(await at('2026-11-05T09:50:00Z')).toEqual({ accepted: 1, rejected: [] });
+      expect(await at('2026-11-05T08:00:00Z')).toEqual({ accepted: 1, rejected: [] });
 
       // running entry from 11:00, now is 12:00
       const running = randomUUID();
       await upsertEntry(db, viewer, running, entry({ startedAt: '2026-11-05T11:00:00Z' }), NOW);
       const on = (blockStart: string) =>
         recordBlocks(db, viewer, [block({ entryId: running, blockStart })], NOW);
-      await on('2026-11-05T11:50:00Z');
-      await expectCode(on('2026-11-05T12:00:00Z'), 'validation', 422);
-      await expectCode(on('2026-11-05T12:10:00Z'), 'validation', 422);
+      expect(await on('2026-11-05T11:50:00Z')).toEqual({ accepted: 1, rejected: [] });
+      expect(await on('2026-11-05T12:00:00Z')).toEqual(outside);
+      expect(await on('2026-11-05T12:10:00Z')).toEqual({
+        accepted: 0,
+        rejected: [{ index: 0, code: 'validation' }],
+      });
     });
 
     it('a block cannot start in the future, even inside its entry', async () => {
@@ -947,9 +989,15 @@ describe('tracking', () => {
         startedAt: '2026-11-05T10:30:00Z',
         endedAt: '2026-11-05T12:03:00Z',
       });
-      const at12 = [block({ blockStart: '2026-11-05T12:00:00Z' })];
-      await expectCode(recordBlocks(db, viewer, at12, new Date('2026-11-05T11:58:00Z')), 'validation', 422);
-      expect(await recordBlocks(db, viewer, at12, new Date('2026-11-05T12:00:00Z'))).toEqual({ accepted: 1 });
+      const at12 = [block({ blockStart: '2026-11-05T11:50:00Z' }), block({ blockStart: '2026-11-05T12:00:00Z' })];
+      expect(await recordBlocks(db, viewer, at12, new Date('2026-11-05T11:58:00Z'))).toEqual({
+        accepted: 1,
+        rejected: [{ index: 1, code: 'validation' }],
+      });
+      expect(await recordBlocks(db, viewer, at12, new Date('2026-11-05T12:00:00Z'))).toEqual({
+        accepted: 2,
+        rejected: [],
+      });
     });
 
     it('read-only company cannot upload blocks', async () => {

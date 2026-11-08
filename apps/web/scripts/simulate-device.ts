@@ -7,7 +7,8 @@
  *
  * Logs in as a device, starts a timer on the first project/task from `me` that began `--minutes`
  * ago (at most 7 days), uploads 10-minute activity blocks for the span, sends a heartbeat, then
- * stops the timer (or leaves it running with --keep-running). Exits 1 on any HTTP error.
+ * stops the timer (or leaves it running with --keep-running). Prints any rejected block. Exits 1 on
+ * any HTTP error or rejected block.
  */
 import { randomUUID } from 'node:crypto';
 import {
@@ -88,9 +89,18 @@ async function main(): Promise<void> {
 
   const blocks = planBlocks({ entryId, start: startedAt, end: now });
   let accepted = 0;
+  const rejected: string[] = [];
+  let offset = 0;
   for (const batch of chunk(blocks)) {
     const body = blocksUploadSchema.parse({ blocks: batch });
-    accepted += (await call<BlocksUploadResponse>('POST', '/blocks', body)).accepted;
+    const res = await call<BlocksUploadResponse>('POST', '/blocks', body);
+    accepted += res.accepted;
+    // A real client drops `block_outside_entry` blocks after re-reading the entry's stored end
+    // (GET /entries/:id); the simulator only reports them.
+    for (const r of res.rejected) {
+      rejected.push(`  block ${offset + r.index} (${batch[r.index]?.blockStart}): ${r.code}`);
+    }
+    offset += batch.length;
   }
 
   await call('POST', '/heartbeat', heartbeatSchema.parse({ platform: 'windows' }));
@@ -105,8 +115,10 @@ async function main(): Promise<void> {
       `project "${project.name}"${task ? `, task "${task.name}"` : ''}`,
       `entry ${entryId}: ${startedAt.toISOString()} -> ${keepRunning ? 'running' : now.toISOString()} (${minutes} min)`,
       `blocks accepted: ${accepted}/${blocks.length}, heartbeat sent`,
+      ...(rejected.length ? ['blocks rejected:', ...rejected] : []),
     ].join('\n'),
   );
+  if (rejected.length) process.exitCode = 1;
 }
 
 main().catch((err: unknown) => {
