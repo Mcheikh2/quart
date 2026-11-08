@@ -85,6 +85,8 @@ const HOUR_MS = 3_600_000;
 const MINUTE_MS = 60_000;
 /** Hour labels this close to the now-line give way to its time tag. */
 export const NOW_CLEARANCE_MINUTES = 45;
+/** …or this share of the axis, when more: the tag keeps its width as the hours get narrower. */
+const NOW_CLEARANCE_SHARE = 0.06;
 /** Labels are spaced so that about this many fit across the axis. */
 const MAX_LABELS = 8;
 
@@ -129,18 +131,20 @@ export interface HourTick {
 
 /**
  * Hour labels on the viewer's clock: every second hour (more apart on a long axis), on hours
- * that divide by the step so they read 08:00, 10:00…, and none within 45 minutes of now.
+ * that divide by the step so they read 08:00, 10:00…, and none within 45 minutes of now (6 % of
+ * the axis on a long one).
  */
 export function hourTicks(axis: Axis, timezone: string, now: string | null): HourTick[] {
   const hours = axisHours(axis);
   const step = Math.max(2, Math.ceil(hours / MAX_LABELS));
   const { start, span } = bounds(axis);
   const nowMs = now === null ? null : Date.parse(now);
+  const clearance = Math.max(NOW_CLEARANCE_MINUTES * MINUTE_MS, span * NOW_CLEARANCE_SHARE);
   const ticks: HourTick[] = [];
   for (let k = 0; k <= hours; k++) {
     const ms = start + k * HOUR_MS;
     if (DateTime.fromMillis(ms, { zone: timezone }).hour % step !== 0) continue;
-    if (nowMs !== null && Math.abs(ms - nowMs) <= NOW_CLEARANCE_MINUTES * MINUTE_MS) continue;
+    if (nowMs !== null && Math.abs(ms - nowMs) <= clearance) continue;
     ticks.push({ pct: ((ms - start) / span) * 100, label: formatClock(new Date(ms), timezone) });
   }
   return ticks;

@@ -101,6 +101,14 @@ describe('hourTicks', () => {
     expect(hourTicks(AXIS, TZ, local('15:15')).map((t) => t.label)).not.toContain('16:00');
   });
 
+  it('on a long axis, keeps more room around the now tag', () => {
+    // 02:00 to 20:00, 18 hours: an hour is narrow, so 03:00 would sit under the 02:12 tag
+    const axis = { start: local('02:00'), end: local('20:00') };
+    const labels = hourTicks(axis, TZ, local('02:12')).map((t) => t.label);
+    expect(labels).not.toContain('03:00');
+    expect(labels).toContain('06:00');
+  });
+
   it('keeps every label when now is off the axis', () => {
     expect(hourTicks(AXIS, TZ, null)).toHaveLength(7);
   });
