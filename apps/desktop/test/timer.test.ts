@@ -486,6 +486,64 @@ describe('TimerService persistence', () => {
   })
 })
 
+describe('TimerService: queued ops, split entries and re-issued stops', () => {
+  const tailB = dto(E2, { startedAt: '2026-11-08T10:40:00.000Z' })
+  const adopted = (entry: EntryDto | null): SyncEvent => ({ type: 'running_adopted', staleEntryId: E1, entry })
+
+  it('load(): a queued start with no later op for its id wins over a re-issued tail stop behind it', async () => {
+    // switch A -> C, stop A refused, tail B re-stopped: queue [start C, stop B]
+    await outbox.enqueue({ kind: 'entry', entryId: E3, body: { ...opBody(null), projectId: P2 } })
+    await outbox.enqueue({ kind: 'entry', entryId: E2, body: opBody('2026-11-08T10:50:00.000Z') })
+    const t = await make({ status: 'running', entryId: E3, projectId: P2, taskId: null, startedAt: T0 })
+    expect(t.state()).toMatchObject({ status: 'running', entryId: E3 })
+    const u = await make({ status: 'stopped' })
+    expect(u.state()).toMatchObject({ status: 'running', entryId: E3, projectId: P2 })
+  })
+
+  it('load(): the saved running id\'s own last op still decides when no start is open', async () => {
+    await outbox.enqueue({ kind: 'entry', entryId: E1, body: opBody(null) })
+    await outbox.enqueue({ kind: 'entry', entryId: E1, body: opBody('2026-11-08T09:30:00.000Z') })
+    await outbox.enqueue({ kind: 'entry', entryId: E2, body: opBody('2026-11-08T09:45:00.000Z') })
+    const t = await make(RUNNING)
+    expect(t.state()).toMatchObject({ status: 'stopped', pendingStop: { entryId: E1 } })
+  })
+
+  it('re-stops the tail of a split made by deleting the slot that holds the queued stop', async () => {
+    // stop at 10:35 still queued; slot [10:30,10:40) deleted: A is cut, tail B starts at 10:40
+    const t = await make({ status: 'stopped', pendingStop: PEND(E1, '2026-11-08T10:35:00.000Z') })
+    await t.onSyncEvent(adopted(tailB))
+    expect(bodies().at(-1)).toMatchObject({ id: E2, endedAt: '2026-11-08T10:40:01.000Z' })
+    expect(t.state()).toMatchObject({ status: 'stopped', pendingStop: { entryId: E2 } })
+    expect(t.state()).not.toHaveProperty('otherDevice')
+  })
+
+  it('a stop exactly on a boundary still matches its tail', async () => {
+    const t = await make({ status: 'stopped', pendingStop: PEND(E1, '2026-11-08T10:30:00.000Z') })
+    await t.onSyncEvent(adopted(dto(E2, { startedAt: '2026-11-08T10:30:00.000Z' })))
+    expect(bodies().at(-1)).toMatchObject({ id: E2 })
+  })
+
+  it('a repeated 422 leads to exactly one re-issue, then stopRejected', async () => {
+    const t = await make({ status: 'stopped', pendingStop: PEND(E1, '2026-11-08T09:30:00.000Z') })
+    const same = dto(E1, { startedAt: '2026-11-08T09:00:00.000Z' }) // stored entry still running
+    await t.onSyncEvent(adopted(same))
+    expect(entryOps()).toHaveLength(1)
+    expect(t.state()).not.toHaveProperty('stopRejected')
+    await t.onSyncEvent(adopted(same))
+    await t.onSyncEvent(adopted(same))
+    expect(entryOps()).toHaveLength(1)
+    expect(t.state()).toMatchObject({ status: 'stopped', stopRejected: true, pendingStop: { entryId: E1 } })
+    // the guard survives a restart
+    const t2 = await make(saved.at(-1))
+    await t2.onSyncEvent(adopted(same))
+    expect(entryOps()).toHaveLength(1)
+    expect(t2.state()).toMatchObject({ stopRejected: true })
+    // a new start clears it
+    await t2.start(P1, null)
+    expect(JSON.stringify(t2.state())).not.toContain('stopRejected')
+  })
+})
+
 describe('TimerService switch floor', () => {
   it('a switch in the same instant as the start is floored at startedAt + 1 s', async () => {
     const t = await make()

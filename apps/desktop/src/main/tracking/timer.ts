@@ -17,6 +17,8 @@ export interface StopRef {
   at: string
   projectId: string
   taskId: string | null
+  /** This stop was re-issued by the timer (not pressed by the user): the loop guard remembers it. */
+  reissued?: boolean
 }
 
 /**
@@ -32,9 +34,13 @@ export interface StopRef {
  * and the server's tail of the entry runs on (`running_adopted`, or reconcile), the re-issued
  * stop uses this instant, so paid time is never extended. A successful stop sends no event, so
  * the value may stay for a while after it; it only ever matches this device's own tail.
+ *
+ * `stopRejected` is set when the server keeps refusing the same re-issued stop (same entry,
+ * same instant, e.g. 422 validation) and the timer stopped retrying; the UI should tell the
+ * person that the stop could not be saved. It clears with the next state change.
  */
 export type TimerState =
-  | { status: 'stopped'; otherDevice?: boolean; pendingStop?: StopRef }
+  | { status: 'stopped'; otherDevice?: boolean; pendingStop?: StopRef; stopRejected?: boolean }
   | { status: 'running'; entryId: string; projectId: string; taskId: string | null; startedAt: string }
 
 export interface TimerStore {
@@ -64,7 +70,8 @@ const lc = (id: string) => id.toLowerCase()
  * The server entry `x` is this device's own tail of `ref`, not another machine's: it has the
  * same id (a trim), or it starts exactly on a 10-minute UTC boundary with the same project and
  * task (a split, see ScreenshotDeleteResponse in api.ts). `before` (a stop's instant) also
- * requires a split tail to start before it, since a tail lies inside the stopped entry.
+ * bounds a split tail: it starts at most at the end of the stop's 10-minute slot (deleting the
+ * slot that holds a still-queued stop puts the tail at that slot's end, after the stop).
  */
 export function isOwnTail(
   x: EntryDto,
@@ -78,7 +85,7 @@ export function isOwnTail(
     start % SLOT_MS === 0 &&
     x.projectId === ref.projectId &&
     x.taskId === ref.taskId &&
-    (before === undefined || start < Date.parse(before))
+    (before === undefined || start <= Math.ceil(Date.parse(before) / SLOT_MS) * SLOT_MS)
   )
 }
 
@@ -200,7 +207,8 @@ export class TimerService {
       }
       if (pendingQueued || queued.has(lc(server.id))) return cur
       if (pending && isOwnTail(server, pending, pending.at)) {
-        return this.set({ status: 'stopped', pendingStop: await this.reissue(server, pending) })
+        const r = await this.reissue(server, pending)
+        return r.blocked && cur.stopRejected ? cur : this.set(this.stoppedAfter(r))
       }
       if (cur.otherDevice) return cur
       return this.set({ status: 'stopped', otherDevice: true, ...(pending ? { pendingStop: pending } : {}) })
@@ -251,8 +259,8 @@ export class TimerService {
       if (!ref) return
       const ownRunning = cur.status === 'running' && entry !== null && lc(cur.entryId) === lc(entry.id)
       if (entry && !ownRunning && isOwnTail(entry, ref, ref.at)) {
-        const moved = await this.reissue(entry, ref)
-        if (cur.status === 'stopped') await this.set({ status: 'stopped', pendingStop: moved })
+        const r = await this.reissue(entry, ref)
+        if (cur.status === 'stopped' && !(r.blocked && cur.stopRejected)) await this.set(this.stoppedAfter(r))
       } else if (cur.status === 'stopped') {
         await this.set(entry === null ? STOPPED : { status: 'stopped', otherDevice: true })
       }
@@ -278,17 +286,26 @@ export class TimerService {
   }
 
   /** Enqueues the stop of the server's tail of `ref`, at the user's instant (at least 1 s after the tail's start). */
-  private async reissue(tail: EntryDto, ref: StopRef): Promise<StopRef> {
+  private async reissue(tail: EntryDto, ref: StopRef): Promise<{ ref: StopRef; blocked: boolean }> {
     const floor = Date.parse(tail.startedAt) + SECOND_MS
     const at = new Date(Math.max(Date.parse(ref.at), floor)).toISOString()
+    // Loop guard: the same stop (id and instant) was just re-issued and came back. Don't send it again.
+    if (ref.reissued && lc(ref.entryId) === lc(tail.id) && ref.at === at) return { ref, blocked: true }
     await this.deps.outbox.enqueue({
       kind: 'entry',
       entryId: tail.id,
       body: { projectId: tail.projectId, taskId: tail.taskId, startedAt: tail.startedAt, endedAt: at, source: 'desktop' },
     })
-    const moved: StopRef = { entryId: tail.id, at, projectId: tail.projectId, taskId: tail.taskId }
+    const moved: StopRef = { entryId: tail.id, at, projectId: tail.projectId, taskId: tail.taskId, reissued: true }
     this.remember(moved)
-    return moved
+    return { ref: moved, blocked: false }
+  }
+
+  /** The stopped state after a re-issue; `stopRejected` when the loop guard fired. */
+  private stoppedAfter(r: { ref: StopRef; blocked: boolean }): TimerState {
+    return r.blocked
+      ? { status: 'stopped', pendingStop: r.ref, stopRejected: true }
+      : { status: 'stopped', pendingStop: r.ref }
   }
 
   private remember(ref: StopRef): void {
@@ -303,19 +320,36 @@ export class TimerService {
     return ids
   }
 
-  /** The state the last queued entry op implies, when it differs from the persisted one. */
+  /**
+   * The state the queued entry ops imply, when it differs from the persisted one. The last op
+   * per entry id counts: a queued start with no later op for its id is running (it may sit
+   * before a re-issued stop of a tail); otherwise the saved running id's own last op decides.
+   */
   private fromQueue(saved: TimerState): TimerState | null {
-    let last: { entryId: string; body: EntryUpsert } | undefined
-    for (const o of this.deps.outbox.list()) if (o.kind === 'entry') last = o
-    if (!last) return null
-    const b = last.body
-    if (b.endedAt === null) {
-      if (saved.status === 'running' && lc(saved.entryId) === lc(last.entryId)) return null
-      return { status: 'running', entryId: last.entryId, projectId: b.projectId, taskId: b.taskId, startedAt: b.startedAt }
+    const ops = this.deps.outbox.list().filter((o) => o.kind === 'entry')
+    if (ops.length === 0) return null
+    const lastById = new Map<string, (typeof ops)[number]>()
+    for (const o of ops) if (o.kind === 'entry') lastById.set(lc(o.entryId), o)
+    let open: (typeof ops)[number] | undefined
+    for (const o of ops) {
+      if (o.kind === 'entry' && lastById.get(lc(o.entryId)) === o && o.body.endedAt === null) open = o
     }
-    if (saved.status === 'stopped' && saved.pendingStop && lc(saved.pendingStop.entryId) === lc(last.entryId)) return null
-    const pending: StopRef = { entryId: last.entryId, at: b.endedAt, projectId: b.projectId, taskId: b.taskId }
-    return { status: 'stopped', pendingStop: pending }
+    if (open && open.kind === 'entry') {
+      if (saved.status === 'running' && lc(saved.entryId) === lc(open.entryId)) return null
+      const b = open.body
+      return { status: 'running', entryId: open.entryId, projectId: b.projectId, taskId: b.taskId, startedAt: b.startedAt }
+    }
+    const closedState = (o: (typeof ops)[number]): TimerState | null => {
+      if (o.kind !== 'entry' || o.body.endedAt === null) return null
+      const { projectId, taskId, endedAt } = o.body
+      return { status: 'stopped', pendingStop: { entryId: o.entryId, at: endedAt, projectId, taskId } }
+    }
+    if (saved.status === 'running') {
+      const own = lastById.get(lc(saved.entryId))
+      return own ? closedState(own) : null
+    }
+    if (saved.pendingStop && lastById.has(lc(saved.pendingStop.entryId))) return null
+    return closedState(ops[ops.length - 1]!)
   }
 
   /**
@@ -407,13 +441,15 @@ function isState(v: unknown): v is TimerState {
     const p = o.pendingStop as Record<string, unknown> | undefined
     return (
       (o.otherDevice === undefined || typeof o.otherDevice === 'boolean') &&
+      (o.stopRejected === undefined || typeof o.stopRejected === 'boolean') &&
       (p === undefined ||
         (typeof p === 'object' &&
           p !== null &&
           isStr(p.entryId) &&
           isStr(p.at) &&
           isStr(p.projectId) &&
-          (p.taskId === null || isStr(p.taskId))))
+          (p.taskId === null || isStr(p.taskId)) &&
+          (p.reissued === undefined || typeof p.reissued === 'boolean')))
     )
   }
   return (
