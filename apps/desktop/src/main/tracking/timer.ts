@@ -15,9 +15,14 @@ import type { Clock } from '../util/clock'
  * the person tracking somewhere else (another device or source), so the UI can say "another
  * device is tracking". It is cleared by the next state change or when reconcile sees nothing
  * running on the server.
+ *
+ * `pendingStop` is the instant the user stopped `entryId`, kept until the server confirms the
+ * stop (`entry_reconciled` with that entry closed) or something new starts. If the stop is
+ * dropped and the server's tail of the entry runs on (`running_adopted`), the re-issued stop
+ * uses this instant, even after a restart, so paid time is never extended.
  */
 export type TimerState =
-  | { status: 'stopped'; otherDevice?: boolean }
+  | { status: 'stopped'; otherDevice?: boolean; pendingStop?: { entryId: string; at: string } }
   | { status: 'running'; entryId: string; projectId: string; taskId: string | null; startedAt: string }
 
 export interface TimerStore {
@@ -83,7 +88,7 @@ export class TimerService {
       const endedAt = (at ?? this.deps.clock.now()).toISOString()
       await this.deps.outbox.enqueue(stopOp(cur, endedAt))
       this.remember(cur.entryId, endedAt)
-      return this.set(STOPPED)
+      return this.set({ status: 'stopped', pendingStop: { entryId: cur.entryId, at: endedAt } })
     })
   }
 
@@ -145,7 +150,11 @@ export class TimerService {
     return this.serial(async () => {
       if (e.type === 'entry_reconciled') {
         const cur = this.current
-        if (cur.status === 'running' && e.entry.id === cur.entryId && e.entry.endedAt !== null) this.set(STOPPED)
+        if (e.entry.endedAt === null) return
+        if (cur.status === 'running' && e.entry.id === cur.entryId) await this.set(STOPPED)
+        else if (cur.status === 'stopped' && cur.pendingStop?.entryId === e.entry.id) {
+          await this.set(cur.otherDevice ? { status: 'stopped', otherDevice: true } : STOPPED)
+        }
         return
       }
       if (e.type !== 'running_adopted') return
@@ -153,7 +162,7 @@ export class TimerService {
       const entry = e.entry
       if (cur.status === 'running' && e.staleEntryId === cur.entryId) {
         if (entry && entry.source === 'desktop' && entry.endedAt === null) {
-          this.set({
+          await this.set({
             status: 'running',
             entryId: entry.id,
             projectId: entry.projectId,
@@ -161,7 +170,7 @@ export class TimerService {
             startedAt: entry.startedAt,
           })
         } else {
-          this.set({ status: 'stopped', otherDevice: true })
+          await this.set({ status: 'stopped', otherDevice: true })
         }
         return
       }
@@ -170,7 +179,9 @@ export class TimerService {
       const stoppedByUser = this.stops.has(e.staleEntryId) || (cur.status === 'stopped' && !cur.otherDevice)
       const isOurs = cur.status !== 'running' || cur.entryId !== entry?.id
       if (entry && entry.source === 'desktop' && entry.endedAt === null && stoppedByUser && isOurs) {
-        const asked = this.stops.get(e.staleEntryId) ?? this.deps.clock.now().toISOString()
+        const asked = this.stops.get(e.staleEntryId) ??
+          (cur.status === 'stopped' && cur.pendingStop?.entryId === e.staleEntryId ? cur.pendingStop.at : undefined) ??
+          this.deps.clock.now().toISOString()
         const floor = new Date(Date.parse(entry.startedAt) + 1000).toISOString()
         const endedAt = asked > floor ? asked : floor
         await this.deps.outbox.enqueue({
@@ -178,6 +189,8 @@ export class TimerService {
           entryId: entry.id,
           body: { projectId: entry.projectId, taskId: entry.taskId, startedAt: entry.startedAt, endedAt, source: 'desktop' },
         })
+        // The re-issued stop is for the adopted id: its confirmation clears the pending stop.
+        if (cur.status === 'stopped') await this.set({ status: 'stopped', pendingStop: { entryId: entry.id, at: endedAt } })
       }
     })
   }
@@ -256,7 +269,13 @@ export function createFileTimerStore(path: string, fs: Pick<typeof nodeFs, 'mkdi
 function isState(v: unknown): v is TimerState {
   if (typeof v !== 'object' || v === null) return false
   const o = v as Record<string, unknown>
-  if (o.status === 'stopped') return o.otherDevice === undefined || typeof o.otherDevice === 'boolean'
+  if (o.status === 'stopped') {
+    const p = o.pendingStop as Record<string, unknown> | undefined
+    return (
+      (o.otherDevice === undefined || typeof o.otherDevice === 'boolean') &&
+      (p === undefined || (typeof p === 'object' && p !== null && typeof p.entryId === 'string' && typeof p.at === 'string'))
+    )
+  }
   return (
     o.status === 'running' &&
     typeof o.entryId === 'string' &&

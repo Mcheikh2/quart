@@ -81,7 +81,10 @@ describe('TimerService', () => {
     const t = await make()
     await t.start(P1, 'task')
     now = new Date('2026-11-08T10:00:00.000Z')
-    expect(await t.stop()).toEqual({ status: 'stopped' })
+    expect(await t.stop()).toEqual({
+      status: 'stopped',
+      pendingStop: { entryId: E1, at: '2026-11-08T10:00:00.000Z' },
+    })
     expect(bodies()[1]).toEqual({
       id: E1, projectId: P1, taskId: 'task', startedAt: T0, endedAt: '2026-11-08T10:00:00.000Z', source: 'desktop',
     })
@@ -211,7 +214,36 @@ describe('TimerService.onSyncEvent', () => {
     expect(bodies().at(-1)).toMatchObject({
       id: E2, startedAt: '2026-11-08T09:10:00.000Z', endedAt: '2026-11-08T09:30:00.000Z',
     })
+    expect(t.state()).toMatchObject({ status: 'stopped' })
+  })
+
+  it('after a restart, a re-issued stop uses the persisted stop instant', async () => {
+    const t = await make()
+    await t.start(P1, null)
+    await t.stop(new Date('2026-11-08T09:30:00.000Z'))
+    const t2 = await make(saved.at(-1)) // restart: in-memory stops are gone
+    now = new Date('2026-11-08T12:00:00.000Z')
+    await t2.onSyncEvent(adopted(dto(E2, { startedAt: '2026-11-08T09:10:00.000Z' })))
+    expect(bodies().at(-1)).toMatchObject({ id: E2, endedAt: '2026-11-08T09:30:00.000Z' })
+  })
+
+  it('floors a re-issued stop at startedAt + 1 s', async () => {
+    const t = await make({ status: 'stopped', pendingStop: { entryId: E1, at: '2026-11-08T09:00:00.000Z' } })
+    await t.onSyncEvent(adopted(dto(E2, { startedAt: '2026-11-08T09:10:00.000Z' })))
+    expect(bodies().at(-1)).toMatchObject({ endedAt: '2026-11-08T09:10:01.000Z' })
+  })
+
+  it('clears the pending stop once the stop is confirmed or something new starts', async () => {
+    const t = await make()
+    await t.start(P1, null)
+    await t.stop(new Date('2026-11-08T09:30:00.000Z'))
+    await t.onSyncEvent({ type: 'entry_reconciled', entry: dto(E1, { endedAt: '2026-11-08T09:30:00.000Z' }) })
     expect(t.state()).toEqual({ status: 'stopped' })
+    expect(saved.at(-1)).toEqual({ status: 'stopped' })
+    const u = await make({ status: 'stopped', pendingStop: { entryId: E1, at: T0 } })
+    await u.start(P2, null)
+    expect(u.state().status).toBe('running')
+    expect(JSON.stringify(u.state())).not.toContain('pendingStop')
   })
 
   it('re-issues the stop after a restart too (stopped, not other-device)', async () => {
