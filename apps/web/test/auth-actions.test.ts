@@ -37,6 +37,8 @@ const signUpForm = (over: Record<string, string> = {}) =>
 describe('auth flows', () => {
   let db: Db;
   let outbox: string;
+  // the per-file outbox of test/setup.ts, put back after each test
+  const fileOutbox = process.env.MAIL_OUTBOX_DIR;
   beforeEach(async () => {
     db = await createTestDb();
     outbox = mkdtempSync(join(tmpdir(), 'quart-outbox-'));
@@ -44,7 +46,7 @@ describe('auth flows', () => {
   });
   afterEach(async () => {
     await closeDb(db);
-    delete process.env.MAIL_OUTBOX_DIR;
+    process.env.MAIL_OUTBOX_DIR = fileOutbox;
     rmSync(outbox, { recursive: true, force: true });
   });
 
@@ -204,6 +206,10 @@ describe('auth flows', () => {
         expect(res).toEqual({ ok: false, error: t(locale, 'auth.error.inviteEmailTaken') });
         expect(res).not.toHaveProperty('field');
       }
+      // The address belongs to an account in another company: logging in won't join this one,
+      // so the message asks for another address instead.
+      expect(t('en', 'auth.error.inviteEmailTaken')).toMatch(/another company.*different address/);
+      expect(t('fr', 'auth.error.inviteEmailTaken')).toMatch(/autre entreprise.*autre adresse/);
     });
 
     it('maps used, unknown and field problems to translated messages', async () => {

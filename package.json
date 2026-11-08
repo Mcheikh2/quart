@@ -2,6 +2,9 @@
   "name": "quart",
   "private": true,
   "packageManager": "pnpm@9.14.2",
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "test": "pnpm -r test",
     "typecheck": "pnpm -r typecheck"

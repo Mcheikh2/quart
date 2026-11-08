@@ -104,7 +104,8 @@ export const fr: Messages = {
       password: '10 caractères minimum.',
       timezone: 'Choisissez un fuseau horaire dans la liste.',
       inviteExpired: "Cette invitation a expiré. Demandez une nouvelle invitation à la personne qui vous l'a envoyée.",
-      inviteEmailTaken: 'Un compte Quart existe déjà pour cet e-mail. Connectez-vous plutôt.',
+      inviteEmailTaken:
+        "Cette adresse e-mail est déjà utilisée par un compte Quart dans une autre entreprise. Demandez à la personne qui vous a envoyé l'invitation d'inviter une autre adresse.",
       inviteUsed: 'Cette invitation a déjà été utilisée. Connectez-vous plutôt.',
       inviteNotFound: "Ce lien d'invitation n'est pas valide.",
     },

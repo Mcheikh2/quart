@@ -102,7 +102,8 @@ export const en = {
       password: 'Use at least 10 characters.',
       timezone: 'Pick a time zone from the list.',
       inviteExpired: 'This invitation has expired. Ask whoever invited you for a new one.',
-      inviteEmailTaken: 'This email already has a Quart account. Log in instead.',
+      inviteEmailTaken:
+        'This email address is already used by a Quart account in another company. Ask whoever sent you the invitation to invite a different address.',
       inviteUsed: 'This invitation has already been used. Log in instead.',
       inviteNotFound: 'This invitation link is not valid.',
     },

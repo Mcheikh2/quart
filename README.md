@@ -10,17 +10,20 @@ Time-tracking SaaS for companies, in French and English. A pnpm monorepo.
 
 ## Run it locally
 
-Requires Node 20+ and pnpm 9.
+Requires Node 22+ and pnpm 9.
 
 ```sh
 pnpm install
 ```
 
-1. Create `apps/web/.env.local` with a database. The local default is a PGlite folder (no Postgres needed):
+1. Create `apps/web/.env.local` from `apps/web/.env.example`. The local default database is a PGlite folder (no Postgres needed):
 
    ```
    DATABASE_URL=pglite://./.data/dev
+   APP_URL=http://localhost:3000
    ```
+
+   `APP_URL` is the app's public address, without a trailing slash: invitation links are built from it (default `http://localhost:3000`). Set it to the real address anywhere else.
 
 2. Fill it with the demo company (this also applies the migrations). Stop `pnpm dev` first: a PGlite folder is opened by one process at a time.
 

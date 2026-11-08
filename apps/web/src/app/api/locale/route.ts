@@ -7,11 +7,16 @@ import { getWebViewer } from '@/server/web-session';
 
 const YEAR_S = 365 * 86_400;
 
-/** Where a form post came from, as a same-site path (never an absolute URL). */
+/**
+ * Where a form post came from, as a same-site path (never an absolute URL). Leading slashes are
+ * collapsed: `//evil.example/x` would otherwise be a protocol-relative URL to another host.
+ */
 function backPath(req: Request): string {
   try {
     const ref = new URL(req.headers.get('referer') ?? '');
-    if (ref.host === new URL(req.url).host) return `${ref.pathname}${ref.search}`;
+    if (ref.host === new URL(req.url).host) {
+      return `${ref.pathname.replace(/^\/+/, '/')}${ref.search}`;
+    }
   } catch {
     // no usable referer
   }

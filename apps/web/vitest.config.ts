@@ -8,5 +8,7 @@ export default defineConfig({
   test: {
     environment: 'node',
     include: ['test/**/*.test.ts'],
+    // a temp mail outbox per test file
+    setupFiles: ['test/setup.ts'],
   },
 });

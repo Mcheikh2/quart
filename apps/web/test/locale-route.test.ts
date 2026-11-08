@@ -47,3 +47,15 @@ describe('POST /api/locale origin handling', () => {
     expect(new URL(res.headers.get('location')!).pathname).toBe('/invite/abc-DEF_123');
   });
 });
+
+describe('POST /api/locale return path', () => {
+  it('never sends anyone off-site, even from a same-host path that starts with //', async () => {
+    for (const path of ['//evil.example/x', '///evil.example/x?y=1', '/\evil.example/x']) {
+      const res = await post({ origin: 'http://localhost:3017', referer: `http://localhost:3017${path}` });
+      expect(res.status, path).toBe(303);
+      const location = new URL(res.headers.get('location')!);
+      expect(location.host, path).toBe('localhost:3017');
+      expect(location.pathname, path).toBe('/evil.example/x');
+    }
+  });
+});

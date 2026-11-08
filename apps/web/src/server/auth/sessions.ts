@@ -43,10 +43,14 @@ export async function revokeSession(db: Db, token: string): Promise<void> {
   await db.delete(sessions).where(eq(sessions.tokenHash, hashToken(token)));
 }
 
-// Verified against when the email is unknown, so both paths cost one argon2 verify.
+// Verified against when the email is unknown, so both paths cost one argon2 verify. Computed
+// once; a failure is not kept, so the next unknown-email login tries again.
 let dummyHash: Promise<string> | undefined;
 function getDummyHash(): Promise<string> {
-  dummyHash ??= hashPassword('quart-dummy-password-for-timing');
+  dummyHash ??= hashPassword('quart-dummy-password-for-timing').catch((err: unknown) => {
+    dummyHash = undefined;
+    throw err;
+  });
   return dummyHash;
 }
 

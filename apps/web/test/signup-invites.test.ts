@@ -28,6 +28,8 @@ const signUpInput = {
 describe('sign-up and invites', () => {
   let db: Db;
   let outbox: string;
+  // the per-file outbox of test/setup.ts, put back after each test
+  const fileOutbox = process.env.MAIL_OUTBOX_DIR;
   beforeEach(async () => {
     db = await createTestDb();
     outbox = mkdtempSync(join(tmpdir(), 'quart-outbox-'));
@@ -35,7 +37,7 @@ describe('sign-up and invites', () => {
   });
   afterEach(async () => {
     await closeDb(db);
-    delete process.env.MAIL_OUTBOX_DIR;
+    process.env.MAIL_OUTBOX_DIR = fileOutbox;
     rmSync(outbox, { recursive: true, force: true });
   });
 
