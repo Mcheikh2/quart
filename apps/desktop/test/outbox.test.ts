@@ -136,8 +136,8 @@ describe('Outbox', () => {
     // The write dies half way: a partial tmp file is on disk and the rename never happens.
     const crashing: OutboxFs = {
       ...fsp,
-      writeFile: (async (p: string, data: string) => {
-        await fsp.writeFile(p, data.slice(0, 10))
+      writeFile: (async (p: string, data: string, opts: { encoding: BufferEncoding; flush: boolean }) => {
+        await fsp.writeFile(p, data.slice(0, 10), opts)
         throw new Error('power cut')
       }) as OutboxFs['writeFile'],
     }
@@ -152,6 +152,24 @@ describe('Outbox', () => {
     expect(next.corruptBackup).toBeNull()
     expect(next.list().map((o) => o.id)).toEqual(['a'])
     expect(await readdir(dir)).toEqual(['outbox.json'])
+  })
+
+  it('power-cut safety: the tmp file is flushed to disk before it replaces the outbox', async () => {
+    const steps: string[] = []
+    const watched: OutboxFs = {
+      ...fsp,
+      writeFile: (async (p: string, data: string, opts: unknown) => {
+        steps.push(`write ${p.endsWith('.tmp') ? 'tmp' : 'file'} ${JSON.stringify(opts)}`)
+        await fsp.writeFile(p, data, opts as { encoding: BufferEncoding; flush: boolean })
+      }) as OutboxFs['writeFile'],
+      rename: (async (a: string, b: string) => {
+        steps.push('rename')
+        await fsp.rename(a, b)
+      }) as OutboxFs['rename'],
+    }
+    const box = await Outbox.open(file, { fs: watched })
+    await box.enqueue(entryOp('a'))
+    expect(steps).toEqual(['write tmp {"encoding":"utf8","flush":true}', 'rename'])
   })
 
   it('a failed rename removes the tmp file and keeps the previous state', async () => {

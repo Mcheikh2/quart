@@ -62,7 +62,8 @@ interface OutboxState {
 /**
  * The durable local queue of everything the server hasn't confirmed yet: entry changes,
  * activity blocks and screenshots. FIFO. Each change is written to disk before its promise
- * resolves, atomically (a tmp file in the same folder, then a rename), so a crash or power cut
+ * resolves, atomically: a tmp file in the same folder, flushed to the disk (fsync), then
+ * renamed over the outbox. The previous file is never written in place, so a crash or power cut
  * leaves either the previous or the next queue, never half of one. Changes are applied one at
  * a time in call order; `head()`, `list()` and `size()` show the last written state.
  *
@@ -199,7 +200,9 @@ export class Outbox {
     const tmp = tmpPath(this.file)
     try {
       await this.fs.mkdir(dirname(this.file), { recursive: true })
-      await this.fs.writeFile(tmp, text, 'utf8')
+      // flush: the bytes reach the disk (fsync) before the rename makes them the outbox, so a
+      // power cut right after it can't leave a zero-filled or truncated outbox.json.
+      await this.fs.writeFile(tmp, text, { encoding: 'utf8', flush: true })
       await renameWithRetry(this.fs, tmp, this.file)
     } catch (e) {
       await this.fs.rm(tmp, { force: true }).catch(() => undefined)

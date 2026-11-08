@@ -24,6 +24,7 @@ export type DropReason =
 /**
  * What the engine tells the app.
  * - `signed_out`, `company_read_only`: sync is paused until `resume()`; the op stays queued.
+ *   While read-only, stops of entries the server holds still go out (see SyncEngine).
  * - `dropped`: queued items the server refused for good (or, for `backfill_window`, that it
  *   would refuse), counted per reason.
  * - `entry_reconciled`: an entry change was refused (409 `entry_closed`, 422 `validation`) or
@@ -52,9 +53,10 @@ export interface SyncEngineDeps {
 
 /**
  * - `idle`: nothing queued.
- * - `progress`: the head op was settled (sent, dropped or rewritten); call again for the next.
- * - `backoff`: the head op waits for its next attempt.
- * - `paused`: signed out or company read-only; nothing happens until `resume()`.
+ * - `progress`: an op was settled (sent, dropped or rewritten); call again for the next.
+ * - `backoff`: the op to send next waits for its next attempt.
+ * - `paused`: signed out, or company read-only with no stop left to send; the rest waits for
+ *   `resume()`.
  */
 export type TickResult = 'idle' | 'progress' | 'backoff' | 'paused'
 
@@ -64,8 +66,9 @@ const BACKOFF_CAP_MS = 300_000
 const BACKFILL_MS = 7 * 24 * 3_600_000
 const BLOCK_MS = BLOCK_SECONDS * 1000
 /**
- * A block refused as starting in the future (the device clock is ahead) is retried until this
- * long after its start, then dropped: a clock further ahead breaks its entries as well.
+ * A block refused as starting in the future (the device clock is ahead) is retried while its
+ * start is within this much of the device's clock, either side; otherwise it is dropped: a
+ * clock further off breaks its entries as well.
  */
 const FUTURE_BLOCK_RETRY_MS = 30 * 60_000
 
@@ -77,16 +80,22 @@ export const backoffMs = (attempts: number) => Math.min(BACKOFF_CAP_MS, BACKOFF_
  * the device-API contract (`packages/shared/src/api.ts`). Only the head op is ever sent, once
  * its `nextAttemptAt` has come, so nothing overtakes a change that is waiting to retry. Each
  * outcome is written to the outbox in one atomic change before any event is emitted.
+ *
+ * Pauses: signed out (401) sends nothing until `resume()`. Company read-only sends only stops
+ * (an entry op with `endedAt` for an entry the server holds), first queued first, because the
+ * server still allows them and holding one back would leave the server timer running; every
+ * other op waits for `resume()`.
  */
 export class SyncEngine {
-  private paused = false
+  private pausedFor: 'signed_out' | 'company_read_only' | null = null
+  private woken = false
   private inFlight: Promise<TickResult> | null = null
 
   constructor(private readonly deps: SyncEngineDeps) {}
 
   /**
-   * Settles at most the head op. Concurrent calls share the run in flight, so an op is never
-   * sent twice at once. Rejects only if the outbox can't be written or `onEvent` throws.
+   * Settles at most one op. Concurrent calls share the run in flight, so an op is never sent
+   * twice at once. Rejects only if the outbox can't be written or `onEvent` throws.
    */
   tick(): Promise<TickResult> {
     this.inFlight ??= this.run().finally(() => {
@@ -97,17 +106,27 @@ export class SyncEngine {
 
   /** Restarts a paused engine (after a new sign-in, or when the company can write again). */
   resume(): void {
-    this.paused = false
+    this.pausedFor = null
+  }
+
+  /**
+   * The network is back or the machine resumed: the next `tick()` sends its op at once, ignoring
+   * that op's `nextAttemptAt` (its attempt count, and so the next backoff, stays). A pause stays.
+   */
+  wake(): void {
+    this.woken = true
   }
 
   private async run(): Promise<TickResult> {
-    if (this.paused) return 'paused'
-    const op = this.deps.outbox.head()
-    if (!op) return 'idle'
+    if (this.pausedFor === 'signed_out') return 'paused'
+    const op = this.nextOp()
+    if (!op) return this.pausedFor ? 'paused' : 'idle'
     const now = this.deps.clock.now()
+    const woken = this.woken
+    this.woken = false
     const wait = Date.parse(op.nextAttemptAt) - now.getTime()
     // Every wait is set at most BACKOFF_CAP_MS ahead; a longer one means the clock went back.
-    if (wait > 0 && wait <= BACKOFF_CAP_MS) return 'backoff'
+    if (!woken && wait > 0 && wait <= BACKOFF_CAP_MS) return 'backoff'
 
     const events: SyncEvent[] = []
     let result: TickResult
@@ -119,6 +138,15 @@ export class SyncEngine {
     }
     this.emit(events)
     return result
+  }
+
+  /** The head op; while read-only, the first queued stop of an entry the server holds. */
+  private nextOp(): OutboxOp | undefined {
+    const { outbox } = this.deps
+    if (this.pausedFor !== 'company_read_only') return outbox.head()
+    return outbox
+      .list()
+      .find((o) => o.kind === 'entry' && o.body.endedAt !== null && outbox.isEntryAccepted(o.entryId))
   }
 
   private process(op: OutboxOp, now: Date, events: SyncEvent[]): Promise<TickResult> {
@@ -136,16 +164,24 @@ export class SyncEngine {
   private async fail(op: OutboxOp, e: unknown, now: Date, events: SyncEvent[]): Promise<TickResult> {
     if (e instanceof QuartApiError) {
       if (e.status === 401) {
-        this.paused = true
+        this.pausedFor = 'signed_out'
         events.push({ type: 'signed_out' })
         return 'paused'
       }
       if (e.status === 403 && e.code === 'company_read_only') {
-        this.paused = true
+        if (this.pausedFor === 'company_read_only') {
+          // A stop sent while read-only and still refused: retry it later, no second notice.
+          await this.backoff(op, now)
+          return 'paused'
+        }
+        this.pausedFor = 'company_read_only'
         events.push({ type: 'company_read_only' })
         return 'paused'
       }
       if (transient(e.status)) return this.backoff(op, now)
+      // No `{ error }` code: a CDN, WAF, proxy or edge page answered, not our API. Not a verdict
+      // on the op, and dropping it could empty the whole queue in seconds.
+      if (e.code === 'unknown') return this.backoff(op, now)
       // Any other 4xx is final: retrying it would loop forever.
       await this.drop(op, dropReasonFor(e.code), events)
       return 'progress'
@@ -201,7 +237,7 @@ export class SyncEngine {
     } catch (e) {
       // A deletion may have closed or trimmed it (api.ts, ScreenshotDeleteResponse).
       if (e instanceof QuartApiError && e.status === 409 && e.code === 'entry_closed') reason = 'entry_closed'
-      else if (e instanceof QuartApiError && e.status === 422) reason = 'validation'
+      else if (e instanceof QuartApiError && e.status === 422 && e.code === 'validation') reason = 'validation'
       else throw e
       stored = await this.storedEntry(op.entryId)
     }
@@ -217,7 +253,7 @@ export class SyncEngine {
     try {
       return answered(await this.deps.client.getEntry(id))
     } catch (e) {
-      if (e instanceof QuartApiError && e.status === 404) return null
+      if (e instanceof QuartApiError && e.status === 404 && e.code === 'not_found') return null
       throw e
     }
   }
@@ -238,8 +274,8 @@ export class SyncEngine {
    *   queued block of the old entry that starts at or after its stored end.
    * - `not_found`: if an op creating the entry is still queued, the block moves right behind
    *   it; otherwise it is dropped.
-   * - `validation` (starts in the future: the device clock is ahead): retried with backoff until
-   *   FUTURE_BLOCK_RETRY_MS after its start, then dropped.
+   * - `validation` (starts in the future: the device clock is ahead): retried with backoff while
+   *   its start is less than FUTURE_BLOCK_RETRY_MS from now, either side; otherwise dropped.
    * If a recovery request fails, the whole op is retried later: re-sending blocks is safe.
    */
   private async sendBlocks(
@@ -287,7 +323,10 @@ export class SyncEngine {
           lostEntries.add(lower(b.entryId))
         }
       } else if (code === 'validation') {
-        if (nowMs - Date.parse(b.blockStart) < FUTURE_BLOCK_RETRY_MS) {
+        // Bounded on both sides: a start far ahead of the device's own clock (flushed while the
+        // clock was wrong) would otherwise stall all sync for as long as the clock was off.
+        const age = nowMs - Date.parse(b.blockStart)
+        if (age > -FUTURE_BLOCK_RETRY_MS && age < FUTURE_BLOCK_RETRY_MS) {
           resend.push(b)
           retryLater = true
         } else count('validation')

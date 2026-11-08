@@ -165,6 +165,62 @@ describe('SyncEngine', () => {
     expect(events).toEqual([])
   })
 
+  it("a 4xx that didn't come from our API (no {error} code) backs off; the op is kept", async () => {
+    const { outbox, client, engine, events } = await setup()
+    await outbox.enqueue(entryOp(E1))
+    await outbox.enqueue(blocksOp([block(E1, at('09:40'))]))
+    // A CDN/WAF 403, an edge HTML 404, a proxy 407, a gateway 422 page: none of them is a verdict.
+    for (const status of [403, 404, 407, 422]) {
+      client.upsertEntry.mockRejectedValueOnce(new QuartApiError(status, 'unknown'))
+      expect(await engine.tick()).toBe('backoff')
+      t = Date.parse(outbox.head()!.nextAttemptAt)
+    }
+    // Same during a reconciliation: an edge 404 for getEntry isn't "the entry doesn't exist".
+    client.upsertEntry.mockRejectedValueOnce(new QuartApiError(409, 'entry_closed'))
+    client.getEntry.mockRejectedValueOnce(new QuartApiError(404, 'unknown'))
+    expect(await engine.tick()).toBe('backoff')
+    t = Date.parse(outbox.head()!.nextAttemptAt)
+    expect(outbox.size()).toBe(2)
+    expect(outbox.head()).toMatchObject({ kind: 'entry', attempts: 5 })
+    expect(events).toEqual([])
+    expect(await engine.tick()).toBe('progress') // once the path is clear, it goes out
+    expect(await engine.tick()).toBe('progress')
+    expect(outbox.size()).toBe(0)
+  })
+
+  it('wake() lets the next tick retry the head op at once', async () => {
+    const { outbox, client, engine } = await setup()
+    engine.wake() // nothing queued: harmless
+    expect(await engine.tick()).toBe('idle')
+    await outbox.enqueue(entryOp(E1))
+    client.upsertEntry.mockRejectedValue(new QuartNetworkError('offline'))
+    for (let i = 0; i < 6; i++) {
+      expect(await engine.tick()).toBe('backoff')
+      t = Date.parse(outbox.head()!.nextAttemptAt)
+    }
+    expect(await engine.tick()).toBe('backoff') // waits 64 s now
+    expect(client.upsertEntry).toHaveBeenCalledTimes(7)
+    expect(await engine.tick()).toBe('backoff')
+    expect(client.upsertEntry).toHaveBeenCalledTimes(7) // not due: nothing sent
+
+    // The network is back (or the machine resumed): the orchestrator wakes the engine.
+    client.upsertEntry.mockImplementation(async (id, body) => ({ ...body, id, workDay: DAY }))
+    engine.wake()
+    expect(await engine.tick()).toBe('progress')
+    expect(client.upsertEntry).toHaveBeenCalledTimes(8)
+    expect(outbox.size()).toBe(0)
+  })
+
+  it('wake() does not lift a pause', async () => {
+    const { outbox, client, engine } = await setup()
+    await outbox.enqueue(entryOp(E1))
+    client.upsertEntry.mockRejectedValueOnce(new QuartApiError(401, 'unauthorized'))
+    expect(await engine.tick()).toBe('paused')
+    engine.wake()
+    expect(await engine.tick()).toBe('paused')
+    expect(client.upsertEntry).toHaveBeenCalledTimes(1)
+  })
+
   it('a non-JSON 2xx (captive portal) is retried, never taken as success', async () => {
     const { outbox, client, engine, events } = await setup()
     await outbox.enqueue(blocksOp([block(E1, at('09:40'))]))
@@ -495,6 +551,17 @@ describe('SyncEngine', () => {
       expect(outbox.size()).toBe(0)
     })
 
+    it('a block starting far ahead of the device clock is dropped on the first rejection', async () => {
+      const { outbox, client, engine, events } = await setup()
+      // Flushed while the clock was a day ahead, then the clock was corrected.
+      await outbox.enqueue(blocksOp([block(E1, '2026-11-09T10:00:00.000Z'), block(E1, at('09:50'))]))
+      await outbox.enqueue(entryOp(E2, upsert({ startedAt: at('09:55') })))
+      client.uploadBlocks.mockResolvedValueOnce({ accepted: 1, rejected: [{ index: 0, code: 'validation' }] })
+      expect(await engine.tick()).toBe('progress')
+      expect(events).toEqual([{ type: 'dropped', reason: 'validation', count: 1 }])
+      expect(outbox.head()).toMatchObject({ kind: 'entry', entryId: E2 }) // nothing stalls behind it
+    })
+
     it('blocks rejected as in the future are kept and retried until the horizon', async () => {
       const { outbox, client, engine, events } = await setup()
       await outbox.enqueue(blocksOp([block(E1, at('09:40')), block(E1, at('09:50'))]))
@@ -699,5 +766,58 @@ describe('SyncEngine', () => {
     expect(await engine.tick()).toBe('progress')
     expect(outbox.size()).toBe(0)
     expect(await engine.tick()).toBe('idle')
+  })
+
+  it('read-only: stops of entries the server holds still go out, everything else waits', async () => {
+    const { outbox, client, engine, events } = await setup()
+    await outbox.enqueue(entryOp(E1, upsert({ startedAt: at('09:00') }), 'start-E1'))
+    expect(await engine.tick()).toBe('progress') // the server now holds E1
+
+    await outbox.enqueue(blocksOp([block(E1, at('09:50'))], 'blocks'))
+    await outbox.enqueue(entryOp(E3, upsert({ startedAt: at('09:30'), endedAt: at('09:40') }), 'never-held'))
+    await outbox.enqueue(entryOp(E1, upsert({ startedAt: at('09:00'), endedAt: at('10:00') }), 'stop-E1'))
+    client.uploadBlocks.mockRejectedValueOnce(new QuartApiError(403, 'company_read_only'))
+    expect(await engine.tick()).toBe('paused')
+    expect(events).toEqual([{ type: 'company_read_only' }])
+
+    // The server allows a stop while read-only; holding it back would let the server timer run.
+    expect(await engine.tick()).toBe('progress')
+    expect(client.upsertEntry).toHaveBeenLastCalledWith(E1, upsert({ startedAt: at('09:00'), endedAt: at('10:00') }))
+    expect(ids(outbox)).toEqual(['blocks', 'never-held'])
+    expect(await engine.tick()).toBe('paused')
+    expect(client.uploadBlocks).toHaveBeenCalledTimes(1)
+    expect(client.upsertEntry).toHaveBeenCalledTimes(2)
+
+    engine.resume()
+    expect(await engine.tick()).toBe('progress')
+    expect(ids(outbox)).toEqual(['never-held'])
+  })
+
+  it('read-only: a stop the server still refuses backs off instead of looping or re-notifying', async () => {
+    const { outbox, client, engine, events } = await setup()
+    await outbox.enqueue(entryOp(E1, upsert({ startedAt: at('09:00') })))
+    expect(await engine.tick()).toBe('progress')
+    await outbox.enqueue(blocksOp([block(E1, at('09:50'))]))
+    await outbox.enqueue(entryOp(E1, upsert({ startedAt: at('09:00'), endedAt: at('10:00') }), 'stop'))
+    client.uploadBlocks.mockRejectedValueOnce(new QuartApiError(403, 'company_read_only'))
+    expect(await engine.tick()).toBe('paused')
+    client.upsertEntry.mockRejectedValueOnce(new QuartApiError(403, 'company_read_only'))
+    expect(await engine.tick()).toBe('paused')
+    expect(events).toEqual([{ type: 'company_read_only' }]) // once
+    expect(outbox.list().find((o) => o.id === 'stop')).toMatchObject({ attempts: 1 })
+    expect(await engine.tick()).toBe('backoff') // the stop waits for its retry
+    expect(client.upsertEntry).toHaveBeenCalledTimes(2)
+  })
+
+  it('signed out: not even stops go out', async () => {
+    const { outbox, client, engine } = await setup()
+    await outbox.enqueue(entryOp(E1, upsert({ startedAt: at('09:00') })))
+    expect(await engine.tick()).toBe('progress')
+    await outbox.enqueue(blocksOp([block(E1, at('09:50'))]))
+    await outbox.enqueue(entryOp(E1, upsert({ startedAt: at('09:00'), endedAt: at('10:00') })))
+    client.uploadBlocks.mockRejectedValueOnce(new QuartApiError(401, 'unauthorized'))
+    expect(await engine.tick()).toBe('paused')
+    expect(await engine.tick()).toBe('paused')
+    expect(client.upsertEntry).toHaveBeenCalledTimes(1)
   })
 })
