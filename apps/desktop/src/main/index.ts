@@ -1,27 +1,17 @@
 import { app, BrowserWindow } from 'electron'
-import { join } from 'node:path'
+import { createSecureWindow, loadRenderer } from './windows/secure-window'
 
 const smoke = process.argv.includes('--smoke')
 
 function createWindow(): void {
-  const win = new BrowserWindow({
+  const win = createSecureWindow({
     width: 960,
     height: 640,
     show: false,
-    backgroundColor: '#e7ebe6',
-    webPreferences: {
-      preload: join(import.meta.dirname, '../preload/index.cjs'),
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: true
-    }
+    backgroundColor: '#e7ebe6'
   })
   win.once('ready-to-show', () => win.show())
-  if (process.env['ELECTRON_RENDERER_URL']) {
-    void win.loadURL(process.env['ELECTRON_RENDERER_URL'])
-  } else {
-    void win.loadFile(join(import.meta.dirname, '../renderer/index.html'))
-  }
+  loadRenderer(win)
 }
 
 if (smoke) {
