@@ -380,4 +380,29 @@ export const en = {
     manual: 'Manual time',
     screenshot: 'Screenshot',
   },
+  /** The desktop app (notices and errors from the tracker). */
+  desktop: {
+    notice: {
+      otherDevice: 'Another device is tracking your time, so this timer stopped.',
+      companyReadOnly:
+        "Your company's account is read-only, so tracking is paused. An owner can reactivate it from the web dashboard.",
+      signedOut: 'Your session has ended. Sign in again to keep tracking.',
+      dropped: {
+        one: '{count} change could not be saved on the server and was set aside.',
+        many: '{count} changes could not be saved on the server and were set aside.',
+      },
+      stopRejected: 'The server refused the stop time of your timer. Check your timesheet on the web dashboard.',
+      outboxCorrupt: 'The list of changes waiting to sync could not be read. It was set aside and a new one started.',
+      captureFailed: 'No screen could be captured, so this screenshot was skipped.',
+    },
+    error: {
+      deleteOffline: 'You need to be online to delete a screenshot',
+      deleteSyncPending: 'Some changes are still waiting to sync. Try again in a moment.',
+      deleteBlockOpen: 'You can delete this screenshot once its 10 minutes have ended.',
+      deleteLocked: 'Only screenshots from your current work day can be deleted.',
+      deleteNotFound: 'This screenshot no longer exists.',
+      signInOffline: "Can't reach the Quart server. Check your connection and try again.",
+      alreadySignedIn: 'A session is already open.',
+    },
+  },
 } as const;

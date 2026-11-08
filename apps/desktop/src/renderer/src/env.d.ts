@@ -1,8 +1,8 @@
 /// <reference types="vite/client" />
-import type { QuartApi } from '../../preload'
+import type { QuartBridge } from '../../shared/bridge'
 
 declare global {
   interface Window {
-    quart: QuartApi
+    quart: QuartBridge
   }
 }

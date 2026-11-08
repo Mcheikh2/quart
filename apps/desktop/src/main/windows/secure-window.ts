@@ -9,6 +9,19 @@ function rendererDirUrl(): string {
   return pathToFileURL(join(import.meta.dirname, '../renderer') + '/').href
 }
 
+function appPolicy(): NavigationPolicy {
+  return {
+    devServerUrl: process.env['ELECTRON_RENDERER_URL'],
+    rendererDirUrl: rendererDirUrl(),
+    externalAllowList: EXTERNAL_ALLOW_LIST
+  }
+}
+
+/** The URL is the app's own renderer (dev server or bundled files): the only sender IPC accepts. */
+export function isTrustedRendererUrl(url: string): boolean {
+  return isAppUrl(url, appPolicy())
+}
+
 /** Every renderer window is created through this: fixed security prefs plus navigation guards. */
 export function createSecureWindow(opts: BrowserWindowConstructorOptions = {}): BrowserWindow {
   const win = new BrowserWindow({
@@ -21,11 +34,7 @@ export function createSecureWindow(opts: BrowserWindowConstructorOptions = {}): 
       sandbox: true
     }
   })
-  const policy: NavigationPolicy = {
-    devServerUrl: process.env['ELECTRON_RENDERER_URL'],
-    rendererDirUrl: rendererDirUrl(),
-    externalAllowList: EXTERNAL_ALLOW_LIST
-  }
+  const policy = appPolicy()
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (isExternalAllowed(url, policy)) void shell.openExternal(url)
     return { action: 'deny' }

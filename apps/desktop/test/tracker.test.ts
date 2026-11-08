@@ -1,0 +1,942 @@
+import { EventEmitter } from 'node:events'
+import * as fsp from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  blockUploadSchema,
+  type BlockUpload,
+  type EntryDto,
+  type EntryUpsert,
+  type MeResponse,
+  type OwnSummary,
+  type ScreenshotDeleteResponse,
+  type ScreenshotDto,
+  type ScreenshotUploadRequest,
+  type TrackingSettings,
+} from '@quart/shared'
+import { QuartApiError, QuartNetworkError } from '../src/main/api/errors'
+import type { InputKind } from '../src/main/os/input-hook'
+import { Tracker, trackerBridge, type TrackerDeps } from '../src/main/tracker'
+
+const U1 = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+const U2 = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
+const P1 = '44444444-4444-4444-8444-444444444444'
+const P2 = '55555555-5555-4555-8555-555555555555'
+const K1 = '66666666-6666-4666-8666-666666666666'
+const S1 = '77777777-7777-4777-8777-777777777777'
+const E9 = '99999999-9999-4999-8999-999999999999'
+const DAY = '2026-11-09'
+const SEC = 1000
+const MIN = 60_000
+/** An instant of DAY, e.g. at('09:05:00'). */
+const at = (hms: string) => Date.parse(`${DAY}T${hms}.000Z`)
+const iso = (hms: string) => new Date(at(hms)).toISOString()
+
+const FR_OFFLINE = 'Connexion nécessaire pour supprimer une capture'
+
+const tracking = (over: Partial<TrackingSettings> = {}): TrackingSettings => ({
+  screenshotsPer10Min: 1,
+  blurScreenshots: false,
+  idleMinutes: 5,
+  trackWindowTitles: false,
+  trackFullUrls: false,
+  ...over,
+})
+const meOf = (
+  userId = U1,
+  over: { tracking?: Partial<TrackingSettings>; status?: MeResponse['company']['status']; locale?: 'fr' | 'en' } = {},
+): MeResponse => ({
+  user: { id: userId, name: userId === U1 ? 'Sara' : 'Noa', email: 'sara@demo.quart', locale: over.locale ?? 'fr' },
+  membership: { id: 'm1', role: 'employee' },
+  company: {
+    id: 'c1',
+    name: 'Demo',
+    timezone: 'Europe/Paris',
+    status: over.status ?? 'active',
+    tracking: tracking(over.tracking),
+  },
+  projects: [
+    { id: P1, name: 'Site', tasks: [{ id: K1, name: 'Design' }] },
+    { id: P2, name: 'App', tasks: [] },
+  ],
+})
+
+/** Fake timers: `scheduleEvery` callbacks fire as the fake clock advances, then the tracker settles. */
+class FakeTime {
+  now: number
+  settle: () => Promise<void> = async () => undefined
+  private timers: Array<{ ms: number; fn: () => unknown; next: number; on: boolean }> = []
+  constructor(start: number) {
+    this.now = start
+  }
+  clock = { now: () => new Date(this.now) }
+  scheduleEvery = (ms: number, fn: () => unknown): (() => void) => {
+    const t = { ms, fn, next: this.now + ms, on: true }
+    this.timers.push(t)
+    return () => {
+      t.on = false
+    }
+  }
+  active(): number {
+    return this.timers.filter((t) => t.on).length
+  }
+  async advance(ms: number): Promise<void> {
+    const end = this.now + ms
+    for (;;) {
+      const live = this.timers.filter((t) => t.on)
+      const next = Math.min(...live.map((t) => t.next))
+      if (!Number.isFinite(next) || next > end) break
+      this.now = next
+      for (const t of live) {
+        if (!t.on || t.next !== next) continue
+        t.next += t.ms
+        await t.fn()
+      }
+      await this.settle()
+    }
+    this.now = end
+    await this.settle()
+  }
+  /** The machine sleeps: no timer fires, and each interval resumes from the wake-up. */
+  sleep(ms: number): void {
+    this.now += ms
+    for (const t of this.timers) t.next = this.now + t.ms
+  }
+}
+
+function makeHook(time: FakeTime) {
+  let cb: ((k: InputKind, at: Date) => void) | null = null
+  return {
+    start: vi.fn((fn: (k: InputKind, at: Date) => void) => {
+      cb = fn
+    }),
+    stop: vi.fn(() => {
+      cb = null
+    }),
+    get active() {
+      return cb !== null
+    },
+    fire(kind: InputKind = 'keyboard') {
+      cb?.(kind, time.clock.now())
+    },
+  }
+}
+
+function makeClient(time: FakeTime) {
+  const entries = new Map<string, EntryDto>()
+  const blockCalls: Array<{ at: number; blocks: BlockUpload[] }> = []
+  const shotCalls: Array<{ at: number; req: ScreenshotUploadRequest }> = []
+  const serverUpsert = async (id: string, body: EntryUpsert): Promise<EntryDto> => {
+    // Like the server: without the device token the request is refused.
+    if (!tokens.value) throw new QuartApiError(401, 'unauthorized')
+    const dto = { ...body, id, workDay: DAY }
+    entries.set(id, dto)
+    return dto
+  }
+  const client = {
+    entries,
+    blockCalls,
+    shotCalls,
+    serverUpsert,
+    deviceLogin: vi.fn(async (req: { email: string }) => ({
+      token: `tok-${req.email}`,
+      me: meOf(req.email.startsWith('noa') ? U2 : U1),
+    })),
+    me: vi.fn(async () => meOf()),
+    ownSummary: vi.fn(
+      async (): Promise<OwnSummary> => ({
+        today: { workDay: DAY, workedSeconds: 3600, activity: 0.5 },
+        week: { workedSeconds: 7200 },
+      }),
+    ),
+    listScreenshots: vi.fn(async (_day: string): Promise<ScreenshotDto[]> => []),
+    deleteScreenshot: vi.fn(async (_id: string): Promise<ScreenshotDeleteResponse> => {
+      throw new QuartApiError(404, 'not_found')
+    }),
+    heartbeat: vi.fn(async () => undefined),
+    upsertEntry: vi.fn(serverUpsert),
+    getEntry: vi.fn(async (id: string): Promise<EntryDto> => {
+      const e = entries.get(id)
+      if (!e) throw new QuartApiError(404, 'not_found')
+      return e
+    }),
+    running: vi.fn(async () => ({ entry: [...entries.values()].find((e) => e.endedAt === null) ?? null })),
+    uploadBlocks: vi.fn(async (blocks: BlockUpload[]) => {
+      blockCalls.push({ at: time.now, blocks })
+      return { accepted: blocks.length, rejected: [] }
+    }),
+    requestScreenshotUpload: vi.fn(async (req: ScreenshotUploadRequest) => {
+      shotCalls.push({ at: time.now, req })
+      return {
+        upload: { url: 'https://store.test/full', headers: {} },
+        thumbUpload: { url: 'https://store.test/thumb', headers: {} },
+      }
+    }),
+    putObject: vi.fn(async () => undefined),
+    registerScreenshot: vi.fn(async (req: { screenshotId: string; blockStart: string; takenAt: string; blurred: boolean }) => ({
+      id: req.screenshotId,
+      blockStart: req.blockStart,
+      takenAt: req.takenAt,
+      blurred: req.blurred,
+      thumbUrl: 'https://store.test/thumb?signed',
+      deletable: false,
+    })),
+  }
+  return client
+}
+
+let dir: string
+let time: FakeTime
+let client: ReturnType<typeof makeClient>
+let hook: ReturnType<typeof makeHook>
+let power: EventEmitter
+let tokens: { value: string | null; load(): Promise<string | null>; save(t: string): Promise<void>; clear(): Promise<void> }
+let sampleCalls: Array<{ at: number; includeTitle: boolean }>
+let captureCalls: number[]
+let encodeCalls: Array<{ at: number; blur: boolean }>
+let ids: number
+let logs: unknown[][]
+let trackers: Tracker[]
+
+const sampler = {
+  sample: vi.fn(async (opts: { includeTitle: boolean }) => {
+    sampleCalls.push({ at: time.now, includeTitle: opts.includeTitle })
+    return { app: 'Code', title: opts.includeTitle ? 'notes.md' : null }
+  }),
+}
+const capturer = {
+  captureAll: vi.fn(async () => {
+    captureCalls.push(time.now)
+    return {
+      displays: [{ id: '1', bounds: { x: 0, y: 0, width: 1920, height: 1080 }, scaleFactor: 1 }],
+      images: new Map([['1', Buffer.from('png')]]),
+    }
+  }),
+}
+const encode = vi.fn(async (_images: Map<string, Buffer>, opts: { blur: boolean }) => {
+  encodeCalls.push({ at: time.now, blur: opts.blur })
+  return { full: Buffer.from('full-webp'), thumb: Buffer.from('thumb-webp'), width: 1920, height: 1080 }
+})
+
+const newId = () => `00000000-0000-4000-8000-${String(++ids).padStart(12, '0')}`
+/** Set to make writes of the outbox fail (a full disk, a locked file). */
+let failOutboxWrites = false
+const fs = {
+  ...fsp,
+  writeFile: (async (...a: Parameters<typeof fsp.writeFile>) => {
+    if (failOutboxWrites && String(a[0]).includes("outbox.json")) throw new Error("disk full")
+    return fsp.writeFile(...a)
+  }) as typeof fsp.writeFile,
+}
+const deps = (): TrackerDeps => ({
+  dataDir: dir,
+  fs,
+  clock: time.clock,
+  scheduleEvery: time.scheduleEvery,
+  rand: () => 0.5,
+  newId,
+  powerMonitor: power,
+  client: client as never,
+  tokens,
+  inputHook: hook,
+  sampler,
+  capturer,
+  encode,
+  platform: 'windows',
+  deviceName: 'PC-SARA',
+  systemLocale: 'en',
+  log: (...a: unknown[]) => void logs.push(a),
+})
+
+/** A started tracker; signed in as Sara unless `signedOut`. */
+async function boot(opts: { signedOut?: boolean } = {}): Promise<Tracker> {
+  const tr = new Tracker(deps())
+  trackers.push(tr)
+  time.settle = () => tr.settled()
+  await tr.start()
+  if (!opts.signedOut) expect(await tr.signIn('sara@demo.quart', 'pw')).toEqual({ ok: true })
+  await tr.settled()
+  return tr
+}
+
+/** An active person: one keystroke each second for `ms`. */
+async function work(ms: number): Promise<void> {
+  for (let i = 0; i < ms / SEC; i++) {
+    await time.advance(SEC)
+    hook.fire()
+  }
+  await time.settle()
+}
+/** Advance the fake clock to an instant of DAY (no input). */
+const until = (hms: string) => time.advance(at(hms) - time.now)
+/** Work until an instant of DAY. */
+const workUntil = (hms: string) => work(at(hms) - time.now)
+
+const upserts = () => client.upsertEntry.mock.calls.map(([id, b]) => ({ id, ...b }))
+/** The last uploaded version of each slot, by blockStart. */
+const lastBlocks = () => {
+  const m = new Map<string, BlockUpload>()
+  for (const c of client.blockCalls) for (const b of c.blocks) m.set(b.blockStart, b)
+  return m
+}
+const firstUploadAt = (blockStart: string) =>
+  client.blockCalls.find((c) => c.blocks.some((b) => b.blockStart === blockStart))?.at
+/** Log lines the current test expects (the rest fail it). */
+let allowedLogs: RegExp[] = []
+
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'quart-tracker-'))
+  time = new FakeTime(at('09:00:00'))
+  client = makeClient(time)
+  hook = makeHook(time)
+  power = new EventEmitter()
+  let value: string | null = null
+  tokens = {
+    get value() {
+      return value
+    },
+    set value(v) {
+      value = v
+    },
+    load: async () => value,
+    save: async (t: string) => {
+      value = t
+    },
+    clear: async () => {
+      value = null
+    },
+  }
+  sampleCalls = []
+  captureCalls = []
+  encodeCalls = []
+  ids = 0
+  logs = []
+  trackers = []
+  allowedLogs = []
+  failOutboxWrites = false
+  sampler.sample.mockClear()
+  capturer.captureAll.mockClear()
+  encode.mockClear()
+})
+afterEach(async () => {
+  for (const tr of trackers) {
+    await tr.settled()
+    tr.dispose()
+  }
+  await rm(dir, { recursive: true, force: true })
+  // Anything the tracker logged that the test didn't expect is a bug.
+  const unexpected = logs.map((l) => String(l[0])).filter((m) => !allowedLogs.some((r) => r.test(m)))
+  expect(unexpected).toEqual([])
+})
+
+describe('Tracker: tracking only while the timer runs', () => {
+  it('no input, sampling or capture while stopped', async () => {
+    const tr = await boot()
+    await until('09:12:00')
+    expect(hook.start).not.toHaveBeenCalled()
+    expect(sampleCalls).toEqual([])
+    expect(captureCalls).toEqual([])
+
+    await tr.startTimer(P1, null)
+    expect(hook.active).toBe(true)
+    await work(MIN)
+    await time.advance(MIN)
+    const lateInput = hook.start.mock.calls[0]![0]
+    await tr.stop()
+    await tr.settled()
+    expect(hook.active).toBe(false)
+    const samples = sampleCalls.length
+    expect(samples).toBeGreaterThan(0)
+    const stoppedBlock = lastBlocks().get(iso('09:10:00'))!
+    expect(stoppedBlock.trackedSeconds).toBe(120)
+
+    // A callback the OS hook delivers after the stop is ignored.
+    await time.advance(5 * SEC)
+    const activity = tr.view().today.activity
+    lateInput('keyboard', new Date(time.now - SEC))
+    expect(tr.view().today.activity).toBe(activity)
+    await until('09:40:00')
+    expect(hook.active).toBe(false)
+    expect(hook.start).toHaveBeenCalledTimes(1)
+    expect(sampleCalls.length).toBe(samples)
+    // 09:15 and 09:25 and 09:35 were planned shot times, but the timer was stopped.
+    expect(captureCalls).toEqual([])
+    expect(lastBlocks().get(iso('09:10:00'))).toEqual(stoppedBlock)
+  })
+
+  it('no input, sampling or capture while signed out', async () => {
+    const tr = await boot({ signedOut: true })
+    expect(tr.view().signedIn).toBe(false)
+    await until('09:20:00')
+    await expect(tr.startTimer(P1, null)).rejects.toThrow()
+    expect(hook.start).not.toHaveBeenCalled()
+    expect(sampleCalls).toEqual([])
+    expect(captureCalls).toEqual([])
+    expect(time.active()).toBe(0)
+
+    expect(await tr.signIn('sara@demo.quart', 'pw')).toEqual({ ok: true })
+    await tr.startTimer(P1, null)
+    await work(MIN)
+    await tr.signOut()
+    await tr.settled()
+    expect(tr.view().signedIn).toBe(false)
+    expect(hook.active).toBe(false)
+    // The stop went out before the token was forgotten (the fake server refuses calls without it).
+    expect(upserts().map((u) => u.endedAt)).toEqual([null, iso('09:21:00')])
+    expect(tr.view().pending).toBe(0)
+    expect(tokens.value).toBeNull()
+    const samples = sampleCalls.length
+    await until('09:50:00')
+    expect(sampleCalls.length).toBe(samples)
+    expect(captureCalls).toEqual([])
+    expect(time.active()).toBe(0)
+    await expect(tr.startTimer(P1, null)).rejects.toThrow()
+    expect(hook.start).toHaveBeenCalledTimes(1)
+  })
+
+  it('no input, sampling or capture while the idle prompt is open', async () => {
+    const tr = await boot()
+    await tr.startTimer(P1, null)
+    const lateInput = hook.start.mock.calls[0]![0]
+    await workUntil('09:01:00')
+    await until('09:06:00')
+    expect(tr.view().idlePrompt).toEqual({ idleSince: iso('09:01:00') })
+    expect(hook.active).toBe(false)
+    const samples = sampleCalls.length
+    const captures = captureCalls.length // the 09:05 shot came before the prompt
+    lateInput('keyboard', time.clock.now())
+    await until('09:21:00') // 09:15 was a planned shot time
+    expect(tr.view().idlePrompt).toEqual({ idleSince: iso('09:01:00') })
+    expect(hook.active).toBe(false)
+    expect(hook.start).toHaveBeenCalledTimes(1)
+    expect(sampleCalls.length).toBe(samples)
+    expect(captureCalls.length).toBe(captures)
+  })
+})
+
+describe('Tracker: blocks and screenshots', () => {
+  it('block flushed at each 10-minute boundary and on stop', async () => {
+    const tr = await boot()
+    await tr.startTimer(P1, K1)
+    const e1 = tr.view().timer.status === 'running' ? (tr.view().timer as { entryId: string }).entryId : ''
+    await workUntil('09:25:00')
+    await tr.stop()
+    await tr.settled()
+
+    expect(firstUploadAt(iso('09:00:00'))).toBeLessThanOrEqual(at('09:10:02'))
+    expect(firstUploadAt(iso('09:10:00'))).toBeLessThanOrEqual(at('09:20:02'))
+    expect(firstUploadAt(iso('09:20:00'))).toBe(at('09:25:00'))
+    const blocks = lastBlocks()
+    expect([...blocks.keys()]).toEqual([iso('09:00:00'), iso('09:10:00'), iso('09:20:00')])
+    expect([...blocks.values()].map((b) => b.trackedSeconds)).toEqual([600, 600, 300])
+    for (const b of blocks.values()) {
+      expect(blockUploadSchema.safeParse(b).success).toBe(true)
+      expect(b.entryId).toBe(e1)
+      expect(b.activeSeconds).toBeGreaterThan(250)
+      expect(b.apps[0]).toMatchObject({ kind: 'app', name: 'Code' })
+      expect(b.apps[0]).not.toHaveProperty('title')
+    }
+    expect(tr.view().pending).toBe(0)
+  })
+
+  it('shots captured only while tracking, at planned times', async () => {
+    const tr = await boot()
+    await until('09:02:00')
+    await tr.startTimer(P1, null)
+    await workUntil('09:12:00')
+    await tr.stop()
+    await until('09:17:00')
+    await tr.startTimer(P1, null)
+    await workUntil('09:27:00')
+    await tr.stop()
+    await tr.settled()
+
+    // rand() = 0.5 plans one shot 5 minutes into each block.
+    expect(captureCalls).toEqual([at('09:05:00'), at('09:25:00')])
+    expect(client.shotCalls.map((c) => [c.req.blockStart, c.req.takenAt])).toEqual([
+      [iso('09:00:00'), iso('09:05:00')],
+      [iso('09:20:00'), iso('09:25:00')],
+    ])
+    expect(client.registerScreenshot.mock.calls.map(([r]) => r.blurred)).toEqual([false, false])
+    // Uploaded files are removed from pending-shots.
+    expect(await readdir(join(dir, 'pending-shots'))).toEqual([])
+  })
+})
+
+describe('Tracker: sleep and idle', () => {
+  it('suspend/resume excludes the sleep gap and prompts idle', async () => {
+    const tr = await boot()
+    await tr.startTimer(P1, null)
+    await workUntil('09:03:00')
+    power.emit('suspend')
+    await tr.settled()
+    expect(hook.active).toBe(false)
+    time.sleep(17 * MIN)
+    power.emit('resume')
+    await tr.settled()
+    expect(tr.view().idlePrompt).toEqual({ idleSince: iso('09:03:00') })
+    expect(hook.active).toBe(false)
+    // The 09:00 block ended during the sleep, but the idle decision is pending.
+    expect(lastBlocks().get(iso('09:00:00'))?.trackedSeconds).not.toBe(600)
+
+    await until('09:21:00')
+    await tr.resolveIdle('keep')
+    expect(tr.view().idlePrompt).toBeNull()
+    expect(hook.active).toBe(true)
+    await workUntil('09:30:30')
+    await tr.stop()
+    await tr.settled()
+
+    const blocks = lastBlocks()
+    expect(blocks.get(iso('09:00:00'))).toMatchObject({ trackedSeconds: 180, idleSeconds: 0 })
+    expect(blocks.has(iso('09:10:00'))).toBe(false)
+    expect(blocks.get(iso('09:20:00'))).toMatchObject({ trackedSeconds: 600, idleSeconds: 60 })
+    // Keep: the entry runs on through the sleep; only the person's stop closes it.
+    expect(upserts().map((u) => u.endedAt)).toEqual([null, iso('09:30:30')])
+  })
+
+  it('a short sleep is never counted and does not prompt', async () => {
+    const tr = await boot()
+    await tr.startTimer(P1, null)
+    await workUntil('09:03:00')
+    power.emit('suspend')
+    time.sleep(2 * MIN)
+    power.emit('resume')
+    await tr.settled()
+    expect(tr.view().idlePrompt).toBeNull()
+    expect(hook.active).toBe(true)
+    await workUntil('09:10:30')
+    expect(lastBlocks().get(iso('09:00:00'))?.trackedSeconds).toBe(480)
+  })
+
+  it('a clock jump without power events is treated as a sleep', async () => {
+    const tr = await boot()
+    await tr.startTimer(P1, null)
+    await workUntil('09:03:00')
+    // Shorter than idleMinutes, so only the jump detection keeps it out of the tracked time.
+    time.sleep(2 * MIN)
+    await workUntil('09:10:30')
+    expect(tr.view().idlePrompt).toBeNull()
+    // Not counted from the last tick before (09:03:00) to the first late one (09:05:01).
+    expect(lastBlocks().get(iso('09:00:00'))?.trackedSeconds).toBe(479)
+
+    time.sleep(20 * MIN)
+    await time.advance(SEC)
+    expect(tr.view().idlePrompt).toEqual({ idleSince: iso('09:10:30') })
+    expect(hook.active).toBe(false)
+  })
+
+  it('discard_continue stops at idleSince and starts a new entry', async () => {
+    const tr = await boot()
+    await tr.startTimer(P1, K1)
+    const e1 = (tr.view().timer as { entryId: string }).entryId
+    await workUntil('09:03:00')
+    await until('09:08:00')
+    expect(tr.view().idlePrompt).toEqual({ idleSince: iso('09:03:00') })
+    await until('09:12:00')
+    // Not complete-flushed while the decision is pending (a later stop can't fix it).
+    expect(lastBlocks().get(iso('09:00:00'))?.trackedSeconds ?? 0).toBeLessThan(600)
+
+    await tr.resolveIdle('discard_continue')
+    await tr.settled()
+    const timer = tr.view().timer
+    expect(timer).toMatchObject({ status: 'running', projectId: P1, taskId: K1, startedAt: iso('09:12:00') })
+    const e2 = (timer as { entryId: string }).entryId
+    expect(e2).not.toBe(e1)
+    expect(upserts()).toEqual([
+      expect.objectContaining({ id: e1, startedAt: iso('09:00:00'), endedAt: null }),
+      expect.objectContaining({ id: e1, endedAt: iso('09:03:00') }),
+      expect.objectContaining({ id: e2, projectId: P1, taskId: K1, startedAt: iso('09:12:00'), endedAt: null }),
+    ])
+    expect(lastBlocks().get(iso('09:00:00'))).toMatchObject({ entryId: e1, trackedSeconds: 180 })
+    // The 09:05 shot fell inside the discarded span: never uploaded, its files deleted.
+    expect(captureCalls).toEqual([at('09:05:00')])
+    expect(client.shotCalls).toEqual([])
+    expect(await readdir(join(dir, 'pending-shots'))).toEqual([])
+
+    await workUntil('09:20:30')
+    expect(lastBlocks().get(iso('09:10:00'))).toMatchObject({ entryId: e2, trackedSeconds: 480 })
+  })
+
+  it('discard_stop stops at idleSince', async () => {
+    const tr = await boot()
+    await tr.startTimer(P1, null)
+    await workUntil('09:02:00')
+    await until('09:09:00')
+    await tr.resolveIdle('discard_stop')
+    await tr.settled()
+    expect(tr.view().timer.status).toBe('stopped')
+    expect(hook.active).toBe(false)
+    expect(upserts().map((u) => u.endedAt)).toEqual([null, iso('09:02:00')])
+    expect(lastBlocks().get(iso('09:00:00'))?.trackedSeconds).toBe(120)
+  })
+
+  it('a switch that fails while the prompt is open leaves tracking on the running entry', async () => {
+    allowedLogs = [/^Could not queue a screenshot/] // the full disk refuses the held 09:05 shot too
+    const tr = await boot()
+    await tr.startTimer(P1, null)
+    await workUntil('09:01:00')
+    await until('09:06:00')
+    expect(tr.view().idlePrompt).not.toBeNull()
+    failOutboxWrites = true
+    await expect(tr.switchTo(P2, null)).rejects.toThrow('disk full')
+    failOutboxWrites = false
+    // The prompt was answered "keep"; the timer still runs the old entry, so it is tracked again.
+    expect(tr.view().idlePrompt).toBeNull()
+    expect(tr.view().timer).toMatchObject({ status: 'running', projectId: P1 })
+    expect(hook.active).toBe(true)
+  })
+
+  it('keep counts idle seconds', async () => {
+    const tr = await boot()
+    await tr.startTimer(P1, null)
+    await workUntil('09:02:00')
+    await until('09:07:00')
+    expect(tr.view().idlePrompt).toEqual({ idleSince: iso('09:02:00') })
+    await until('09:08:00')
+    await tr.resolveIdle('keep')
+    await workUntil('09:10:30')
+
+    const b = lastBlocks().get(iso('09:00:00'))!
+    expect(b).toMatchObject({ trackedSeconds: 600, idleSeconds: 360 })
+    // Input each second 09:00:01–09:02:00 and 09:08:01–09:09:59.
+    expect(b.activeSeconds).toBe(239)
+    expect(upserts().map((u) => u.endedAt)).toEqual([null])
+    // The 09:05 shot was kept with the time.
+    expect(client.shotCalls.map((c) => c.req.takenAt)).toEqual([iso('09:05:00')])
+  })
+
+  it('a restart after a long gap while running prompts idle from the last sign of life', async () => {
+    const first = await boot()
+    await first.startTimer(P1, null)
+    await workUntil('09:04:30')
+    first.dispose() // killed: no stop, no shutdown
+    time.sleep(40 * MIN)
+
+    const tr = new Tracker(deps())
+    trackers.push(tr)
+    time.settle = () => tr.settled()
+    await tr.start()
+    await tr.settled()
+    expect(tr.view().signedIn).toBe(true)
+    expect(tr.view().timer.status).toBe('running')
+    expect(tr.view().idlePrompt).toEqual({ idleSince: iso('09:04:00') })
+    expect(hook.active).toBe(false)
+  })
+})
+
+describe('Tracker: settings', () => {
+  it('settings change applies from the next block', async () => {
+    time = new FakeTime(at('09:03:00'))
+    client = makeClient(time)
+    hook = makeHook(time)
+    const tr = await boot()
+    await tr.startTimer(P1, null)
+    client.me.mockResolvedValue(meOf(U1, { tracking: { screenshotsPer10Min: 2, trackWindowTitles: true } }))
+    await workUntil('09:13:30') // the 10-minute refresh ran at 09:13
+    expect(client.me).toHaveBeenCalledTimes(2)
+    await workUntil('09:29:00')
+
+    const titled = sampleCalls.filter((s) => s.includeTitle).map((s) => s.at)
+    expect(titled.length).toBeGreaterThan(0)
+    expect(Math.min(...titled)).toBeGreaterThanOrEqual(at('09:20:00'))
+    expect(sampleCalls.filter((s) => s.at >= at('09:20:05')).every((s) => s.includeTitle)).toBe(true)
+    // One shot in each block until 09:20, then two (rand 0.5: 4 min 30 and 5 min 30 in).
+    expect(captureCalls).toEqual([at('09:05:00'), at('09:15:00'), at('09:24:30'), at('09:25:30')])
+  })
+
+  it('privacy-reducing settings apply at once', async () => {
+    time = new FakeTime(at('09:03:00'))
+    client = makeClient(time)
+    hook = makeHook(time)
+    client.me.mockResolvedValue(meOf(U1, { tracking: { screenshotsPer10Min: 2, trackWindowTitles: true } }))
+    const tr = await boot()
+    await tr.startTimer(P1, null)
+    client.me.mockResolvedValue(meOf(U1, { tracking: { screenshotsPer10Min: 2, blurScreenshots: true } }))
+    await workUntil('09:16:00') // refresh at 09:13, mid-block
+    expect(sampleCalls.filter((s) => s.at > at('09:13:00')).every((s) => !s.includeTitle)).toBe(true)
+    expect(sampleCalls.filter((s) => s.at < at('09:13:00')).every((s) => s.includeTitle)).toBe(true)
+    // The 09:14:30 and 09:15:30 shots of the same block are blurred.
+    expect(encodeCalls.filter((c) => c.at > at('09:13:00')).map((c) => c.blur)).toEqual([true, true])
+  })
+})
+
+describe('Tracker: sync events', () => {
+  it('a refused entry and its adoption are applied together, never the stop in between', async () => {
+    const tr = await boot()
+    const tail: EntryDto = { id: E9, projectId: P1, taskId: null, startedAt: iso('09:00:00'), endedAt: null, source: 'desktop', workDay: DAY }
+    client.upsertEntry
+      .mockRejectedValueOnce(new QuartApiError(503, 'unavailable'))
+      .mockImplementation(async (id, body) => ({ ...body, id, workDay: DAY, endedAt: iso('09:00:03') }))
+    client.running.mockResolvedValue({ entry: tail })
+    await tr.startTimer(P1, null)
+    await workUntil('09:00:10') // the retry at 09:00:05 is answered "closed elsewhere"
+
+    // entry_reconciled stops the timer, running_adopted adopts the tail: one change for the tracker.
+    expect(tr.view().timer).toMatchObject({ status: 'running', entryId: E9 })
+    expect(hook.start).toHaveBeenCalledTimes(1)
+    expect(hook.stop).not.toHaveBeenCalled()
+    expect(hook.active).toBe(true)
+    expect(tr.view().notices.map((n) => [n.kind, n.text])).toEqual([
+      ['dropped', "1 modification n'a pas pu être enregistrée sur le serveur et a été mise de côté."],
+    ])
+  })
+
+  it('company_read_only event stops the timer and shows a notice', async () => {
+    const tr = await boot()
+    await tr.startTimer(P1, null)
+    const e1 = (tr.view().timer as { entryId: string }).entryId
+    client.uploadBlocks.mockRejectedValue(new QuartApiError(403, 'company_read_only'))
+    await workUntil('09:10:30')
+
+    const view = tr.view()
+    expect(view.timer.status).toBe('stopped')
+    expect(hook.active).toBe(false)
+    expect(view.notices).toEqual([
+      {
+        id: expect.any(String),
+        kind: 'company_read_only',
+        text: expect.stringContaining('lecture seule'),
+      },
+    ])
+    // The stop still goes out while read-only.
+    expect(upserts().at(-1)).toMatchObject({ id: e1, endedAt: expect.stringMatching(/^2026-11-09T09:10:0/) })
+
+    await tr.startTimer(P1, null)
+    await tr.settled()
+    expect(tr.view().timer.status).toBe('stopped')
+    expect(upserts().filter((u) => u.endedAt === null)).toHaveLength(1)
+  })
+
+  it('a 401 signs out, stops tracking and keeps the queue', async () => {
+    const tr = await boot()
+    await tr.startTimer(P1, null)
+    await workUntil('09:01:00')
+    client.upsertEntry.mockRejectedValue(new QuartApiError(401, 'unauthorized'))
+    client.uploadBlocks.mockRejectedValue(new QuartApiError(401, 'unauthorized'))
+    await tr.switchTo(P2, null)
+    await tr.settled()
+
+    const view = tr.view()
+    expect(view.signedIn).toBe(false)
+    expect(view.user).toBeNull()
+    expect(view.timer.status).toBe('stopped')
+    expect(view.notices.map((n) => n.kind)).toEqual(['signed_out'])
+    expect(view.pending).toBeGreaterThan(0)
+    expect(tokens.value).toBeNull()
+    expect(hook.active).toBe(false)
+    expect(time.active()).toBe(0)
+  })
+})
+
+describe('Tracker: screenshot deletion', () => {
+  const shot = (over: Partial<ScreenshotDto> = {}): ScreenshotDto => ({
+    id: S1,
+    blockStart: iso('09:10:00'),
+    takenAt: iso('09:15:00'),
+    blurred: false,
+    thumbUrl: 'https://store.test/t',
+    deletable: true,
+    ...over,
+  })
+
+  it('deleteScreenshot applies the new running entry id', async () => {
+    const tr = await boot()
+    client.listScreenshots.mockResolvedValue([shot()])
+    await tr.startTimer(P1, null)
+    const e1 = (tr.view().timer as { entryId: string }).entryId
+    await workUntil('09:29:30')
+    await until('09:31:00') // a quiet minute and a half: the 09:20 block still waits
+    expect(lastBlocks().has(iso('09:20:00'))).toBe(false)
+    expect(tr.view().lastShot?.id).toBe(S1)
+    client.deleteScreenshot.mockResolvedValue({
+      removedSeconds: 600,
+      entries: [
+        { id: e1, projectId: P1, taskId: null, startedAt: iso('09:00:00'), endedAt: iso('09:10:00'), source: 'desktop', workDay: DAY },
+        { id: E9, projectId: P1, taskId: null, startedAt: iso('09:20:00'), endedAt: null, source: 'desktop', workDay: DAY },
+      ],
+      deletedEntryIds: [],
+      runningEntryId: E9,
+    })
+    const upsertsBefore = client.upsertEntry.mock.calls.length
+    const blockCallsBefore = client.blockCalls.length
+    const runningCalls = client.running.mock.calls.length
+
+    expect(await tr.deleteScreenshot(S1)).toEqual({ ok: true })
+    expect(client.deleteScreenshot).toHaveBeenCalledWith(S1)
+    expect(tr.view().timer).toEqual({ status: 'running', entryId: E9, projectId: P1, taskId: null, startedAt: iso('09:20:00') })
+
+    await workUntil('09:32:00')
+    await tr.stop()
+    await tr.settled()
+    // The block that waited goes to the new entry the first time: nothing for the engine to repair.
+    const sent20 = client.blockCalls.flatMap((c) => c.blocks).filter((b) => b.blockStart === iso('09:20:00'))
+    expect(sent20).toEqual([expect.objectContaining({ entryId: E9, trackedSeconds: 600 })])
+    expect(client.running).toHaveBeenCalledTimes(runningCalls)
+    expect(upserts().at(-1)).toMatchObject({ id: E9, startedAt: iso('09:20:00'), endedAt: iso('09:32:00') })
+    // Nothing more was sent for the old entry or the deleted slot.
+    expect(upserts().slice(upsertsBefore).filter((u) => u.id === e1)).toEqual([])
+    const blocksAfter = client.blockCalls.slice(blockCallsBefore).flatMap((c) => c.blocks)
+    expect(blocksAfter.filter((b) => b.entryId === e1 || b.blockStart === iso('09:10:00'))).toEqual([])
+  })
+
+  it('deleteScreenshot drains the outbox first and needs a connection', async () => {
+    const tr = await boot()
+    await tr.startTimer(P1, null)
+    client.upsertEntry.mockRejectedValue(new QuartNetworkError('offline'))
+    await tr.switchTo(P2, null)
+    await tr.settled()
+    expect(tr.view().online).toBe(false)
+    expect(await tr.deleteScreenshot(S1)).toEqual({ ok: false, error: FR_OFFLINE })
+    expect(client.deleteScreenshot).not.toHaveBeenCalled()
+
+    // Online, but the queue can't drain (the server keeps failing): try again later.
+    client.upsertEntry.mockRejectedValue(new QuartApiError(503, 'unavailable'))
+    const r = await tr.deleteScreenshot(S1)
+    expect(r.ok).toBe(false)
+    expect(r).not.toEqual({ ok: false, error: FR_OFFLINE })
+    expect(client.deleteScreenshot).not.toHaveBeenCalled()
+
+    // Drained: the DELETE goes out; a network failure there is the offline error too.
+    client.upsertEntry.mockImplementation(client.serverUpsert)
+    client.deleteScreenshot.mockRejectedValue(new QuartNetworkError('offline'))
+    await tr.setLocale('en')
+    expect(await tr.deleteScreenshot(S1)).toEqual({ ok: false, error: 'You need to be online to delete a screenshot' })
+    expect(tr.view().pending).toBe(0)
+    expect(client.deleteScreenshot).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('Tracker: accounts', () => {
+  it('sign-out stops the timer first and keeps the queue; the same person resumes it', async () => {
+    const tr = await boot()
+    await tr.startTimer(P1, null)
+    await workUntil('09:02:00')
+    client.upsertEntry.mockRejectedValue(new QuartNetworkError('offline'))
+    client.uploadBlocks.mockRejectedValue(new QuartNetworkError('offline'))
+    await tr.signOut()
+    await tr.settled()
+    expect(tokens.value).toBeNull()
+    expect(tr.view()).toMatchObject({ signedIn: false, user: null, timer: { status: 'stopped' } })
+    const queued = JSON.parse(await readFile(join(dir, 'outbox.json'), 'utf8')) as { ops: Array<{ kind: string; body?: EntryUpsert }> }
+    expect(queued.ops.some((o) => o.kind === 'entry' && o.body?.endedAt === iso('09:02:00'))).toBe(true)
+
+    client.upsertEntry.mockImplementation(client.serverUpsert)
+    client.uploadBlocks.mockImplementation(async (blocks) => ({ accepted: blocks.length, rejected: [] }))
+    expect(await tr.signIn('sara@demo.quart', 'pw')).toEqual({ ok: true })
+    await tr.settled()
+    expect(tr.view().pending).toBe(0)
+    expect(client.upsertEntry.mock.calls.some(([, b]) => b.endedAt === iso('09:02:00'))).toBe(true)
+  })
+
+  it('signing in as another person moves the old outbox aside', async () => {
+    allowedLogs = [/previous queue was moved/]
+    const tr = await boot()
+    client.upsertEntry.mockRejectedValue(new QuartNetworkError('offline'))
+    await tr.startTimer(P1, null)
+    await workUntil('09:01:00')
+    await tr.signOut()
+    await tr.settled()
+
+    client.upsertEntry.mockImplementation(client.serverUpsert)
+    client.me.mockResolvedValue(meOf(U2))
+    const sentBefore = client.upsertEntry.mock.calls.length
+    expect(await tr.signIn('noa@demo.quart', 'pw')).toEqual({ ok: true })
+    await tr.settled()
+    const files = await readdir(dir)
+    const moved = files.filter((f) => f.startsWith(`outbox.prev-${U1}-`) && f.endsWith('.json'))
+    expect(moved).toHaveLength(1)
+    const old = JSON.parse(await readFile(join(dir, moved[0]!), 'utf8')) as { ops: unknown[] }
+    expect(old.ops.length).toBeGreaterThanOrEqual(2)
+    expect(tr.view()).toMatchObject({ signedIn: true, user: { name: 'Noa' }, pending: 0, timer: { status: 'stopped' } })
+    // Nothing of Sara's queue was sent under Noa's session.
+    expect(client.upsertEntry).toHaveBeenCalledTimes(sentBefore)
+  })
+
+  it('a failed sign-in returns a translated error', async () => {
+    const tr = await boot({ signedOut: true })
+    client.deviceLogin.mockRejectedValue(new QuartApiError(401, 'unauthorized'))
+    expect(await tr.signIn('sara@demo.quart', 'bad')).toEqual({ ok: false, error: 'Wrong email or password.' })
+    client.deviceLogin.mockRejectedValue(new QuartNetworkError('offline'))
+    const r = await tr.signIn('sara@demo.quart', 'pw')
+    expect(r.ok).toBe(false)
+    expect(tr.view().signedIn).toBe(false)
+    expect(tokens.value).toBeNull()
+  })
+})
+
+describe('Tracker: loops and view', () => {
+  it('sync every 5 s and right after enqueue; heartbeat every 60 s while running only', async () => {
+    const tr = await boot()
+    await until('09:03:00')
+    expect(client.heartbeat).not.toHaveBeenCalled()
+    await tr.startTimer(P1, null)
+    await tr.settled() // no time passes: sent right after the enqueue, not by the 5-second loop
+    expect(client.upsertEntry).toHaveBeenCalledTimes(1)
+    await workUntil('09:06:00')
+    expect(client.heartbeat).toHaveBeenCalledTimes(3)
+    await tr.stop()
+    await until('09:10:00')
+    expect(client.heartbeat).toHaveBeenCalledTimes(3)
+
+    // A failed send is retried by the 5-second loop.
+    client.upsertEntry.mockRejectedValueOnce(new QuartApiError(503, 'unavailable'))
+    await tr.startTimer(P1, null)
+    await tr.settled()
+    expect(tr.view().pending).toBe(1)
+    await time.advance(5 * SEC)
+    expect(tr.view().pending).toBe(0)
+  })
+
+  it('today and week come from the summary, activity from local input', async () => {
+    const tr = await boot()
+    expect(tr.view().today.workedSeconds).toBe(3600)
+    expect(tr.view().week.workedSeconds).toBe(7200)
+    expect(tr.view().today.activity).toBeNull()
+    await tr.startTimer(P1, null)
+    await workUntil('09:01:00') // input every second
+    await until('09:02:00') // then a minute without
+    expect(tr.view().today.activity).toBeCloseTo(0.5, 1)
+    const views: unknown[] = []
+    const off = tr.onView((v) => views.push(v))
+    await until('09:03:01')
+    off()
+    expect(views.length).toBeGreaterThan(0)
+  })
+
+  it('capture failure shows a translated notice', async () => {
+    const tr = await boot()
+    allowedLogs = [/^Screen capture failed/]
+    capturer.captureAll.mockResolvedValueOnce({ displays: [], images: new Map() })
+    await tr.startTimer(P1, null)
+    await workUntil('09:05:10')
+    expect(encode).not.toHaveBeenCalled()
+    expect(tr.view().notices).toEqual([{ id: expect.any(String), kind: 'capture_failed', text: expect.stringContaining('écran') }])
+  })
+
+  it('notices follow the locale and can be dismissed', async () => {
+    const tr = await boot()
+    allowedLogs = [/^Screen capture failed/]
+    capturer.captureAll.mockResolvedValueOnce({ displays: [], images: new Map() })
+    await tr.startTimer(P1, null)
+    await workUntil('09:05:10')
+    expect(tr.view().user?.locale).toBe('fr')
+    await tr.setLocale('en')
+    const [n] = tr.view().notices
+    expect(tr.view().user?.locale).toBe('en')
+    expect(n?.text).toMatch(/screen/i)
+    await tr.dismissNotice(n!.id)
+    expect(tr.view().notices).toEqual([])
+  })
+
+  it('the bridge handlers map every command onto the tracker', async () => {
+    const tr = await boot()
+    const bridge = trackerBridge(tr)
+    await bridge.start(P1, null)
+    expect(tr.view().timer.status).toBe('running')
+    await bridge.stop()
+    expect((await bridge.getView()).timer.status).toBe('stopped')
+  })
+})

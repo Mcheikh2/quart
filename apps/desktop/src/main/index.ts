@@ -1,7 +1,26 @@
-import { app, BrowserWindow } from 'electron'
-import { createSecureWindow, loadRenderer } from './windows/secure-window'
+import { randomUUID } from 'node:crypto'
+import { hostname } from 'node:os'
+import { join } from 'node:path'
+import { app, BrowserWindow, ipcMain, powerMonitor } from 'electron'
+import { pickLocale, type Platform } from '@quart/shared'
+import { VIEW_CHANNEL } from '../shared/bridge'
+import { QuartClient } from './api/client'
+import { safeStorageCipher } from './auth/safe-storage-cipher'
+import { TokenStore } from './auth/token-store'
+import { ElectronScreenCapturer } from './capture/capture'
+import { registerIpc } from './ipc'
+import { createGetWindowsSampler } from './os/active-window'
+import { createInputHook } from './os/input-hook'
+import { Tracker, trackerBridge } from './tracker'
+import { systemClock } from './util/clock'
+import { createSecureWindow, isTrustedRendererUrl, loadRenderer } from './windows/secure-window'
 
 const smoke = process.argv.includes('--smoke')
+/** The Quart server; `QUART_API_URL` overrides it (Task 15 documents the setting). */
+const DEFAULT_API_URL = 'http://localhost:3000'
+
+let tracker: Tracker | null = null
+let quitting = false
 
 function createWindow(): void {
   const win = createSecureWindow({
@@ -12,6 +31,55 @@ function createWindow(): void {
   })
   win.once('ready-to-show', () => win.show())
   loadRenderer(win)
+}
+
+function scheduleEvery(ms: number, fn: () => unknown): () => void {
+  const handle = setInterval(() => {
+    void Promise.resolve()
+      .then(fn)
+      .catch((e: unknown) => console.error('Scheduled task failed', e))
+  }, ms)
+  return () => clearInterval(handle)
+}
+
+/** Builds the real adapters around the tracker; all of its logic is tested with fakes. */
+async function startTracker(): Promise<Tracker> {
+  const dataDir = app.getPath('userData')
+  const tokens = new TokenStore(join(dataDir, 'token.bin'), safeStorageCipher)
+  const client = new QuartClient({
+    baseUrl: process.env['QUART_API_URL'] ?? DEFAULT_API_URL,
+    getToken: () => tokens.current()
+  })
+  const platform: Platform = process.platform === 'darwin' ? 'macos' : 'windows'
+  const t = new Tracker({
+    dataDir,
+    clock: systemClock,
+    scheduleEvery,
+    rand: Math.random,
+    newId: randomUUID,
+    powerMonitor: {
+      on: (event, fn) => powerMonitor.on(event as 'suspend', fn),
+      removeListener: (event, fn) => powerMonitor.removeListener(event as 'suspend', fn)
+    },
+    client,
+    tokens,
+    inputHook: createInputHook(),
+    sampler: createGetWindowsSampler(),
+    capturer: new ElectronScreenCapturer(),
+    // sharp loads on the first screenshot, not at launch.
+    encode: async (images, opts) => (await import('./capture/encode')).encodeShot(images, opts),
+    platform,
+    deviceName: hostname(),
+    systemLocale: pickLocale(app.getLocale())
+  })
+  await t.start()
+  registerIpc(ipcMain, trackerBridge(t), (event) => isTrustedRendererUrl(event.senderFrame?.url ?? ''))
+  t.onView((view) => {
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (!win.isDestroyed()) win.webContents.send(VIEW_CHANNEL, view)
+    }
+  })
+  return t
 }
 
 if (smoke) {
@@ -29,11 +97,26 @@ if (smoke) {
       win.focus()
     }
   })
-  void app.whenReady().then(() => {
+  void app.whenReady().then(async () => {
+    try {
+      tracker = await startTracker()
+    } catch (e) {
+      console.error('The tracker could not start', e)
+    }
     createWindow()
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow()
     })
+  })
+  // Quitting stops the timer and queues what was counted before the process ends.
+  app.on('before-quit', (event) => {
+    if (quitting || !tracker) return
+    event.preventDefault()
+    quitting = true
+    void tracker
+      .shutdown()
+      .catch((e: unknown) => console.error('Tracker shutdown failed', e))
+      .finally(() => app.quit())
   })
   app.on('window-all-closed', () => {
     if (process.platform !== 'darwin') app.quit()

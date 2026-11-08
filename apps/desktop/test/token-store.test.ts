@@ -51,6 +51,20 @@ describe('TokenStore', () => {
     await s.clear()
   })
 
+  it('current() is the token in memory, for the synchronous getToken of the client', async () => {
+    const file = join(dir, 'token.bin')
+    const s = new TokenStore(file, cipher(true))
+    expect(s.current()).toBeNull()
+    await s.save('abc')
+    expect(s.current()).toBe('abc')
+    const reopened = new TokenStore(file, cipher(true))
+    expect(reopened.current()).toBeNull()
+    await reopened.load()
+    expect(reopened.current()).toBe('abc')
+    await reopened.clear()
+    expect(reopened.current()).toBeNull()
+  })
+
   it('corrupt file loads as null and is deleted', async () => {
     const file = join(dir, 'token.bin')
     const bad: SecretCipher = {

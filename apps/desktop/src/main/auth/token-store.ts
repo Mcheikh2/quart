@@ -27,6 +27,11 @@ export class TokenStore {
     return this.cipher.available()
   }
 
+  /** The token held in memory (after `load` or `save`), for the API client's synchronous `getToken`. */
+  current(): string | null {
+    return this.memory
+  }
+
   async load(): Promise<string | null> {
     if (this.memory !== null) return this.memory
     if (!this.cipher.available()) return null

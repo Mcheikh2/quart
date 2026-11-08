@@ -1,16 +1,28 @@
-import { StrictMode } from 'react'
+import { StrictMode, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { PRODUCT_NAME } from '@quart/shared'
-import './styles/tokens.css'
+import type { AppView } from '../../shared/bridge'
+
+/** Placeholder until Task 13: shows the bridge's view as JSON, to prove `window.quart` works. */
+function DebugView() {
+  const [view, setView] = useState<AppView | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  useEffect(() => {
+    window.quart.getView().then(setView, (e: unknown) => setError(String(e)))
+    return window.quart.onView(setView)
+  }, [])
+  return (
+    <main>
+      <h1>Quart (bridge debug view)</h1>
+      <pre id="view">{error ?? (view ? JSON.stringify(view, null, 2) : 'loading…')}</pre>
+    </main>
+  )
+}
 
 const root = document.getElementById('root')
 if (!root) throw new Error('root element missing')
 
-document.body.style.cssText =
-  'margin:0;background:var(--enamel);color:var(--ink);font-family:Archivo,system-ui,sans-serif'
-
 createRoot(root).render(
   <StrictMode>
-    <main style={{ padding: 24 }}>{PRODUCT_NAME}</main>
+    <DebugView />
   </StrictMode>
 )

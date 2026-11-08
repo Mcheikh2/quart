@@ -382,4 +382,30 @@ export const fr: Messages = {
     manual: 'Temps manuel',
     screenshot: "Capture d'écran",
   },
+  desktop: {
+    notice: {
+      otherDevice: 'Un autre appareil suit votre temps : ce minuteur a été arrêté.',
+      companyReadOnly:
+        "Le compte de votre entreprise est en lecture seule : le suivi est en pause. Il peut être réactivé depuis le tableau de bord web.",
+      signedOut: 'Votre session a pris fin. Reconnectez-vous pour continuer le suivi.',
+      dropped: {
+        one: "{count} modification n'a pas pu être enregistrée sur le serveur et a été mise de côté.",
+        many: "{count} modifications n'ont pas pu être enregistrées sur le serveur et ont été mises de côté.",
+      },
+      stopRejected:
+        "Le serveur a refusé l'heure d'arrêt de votre minuteur. Vérifiez votre feuille de temps sur le tableau de bord web.",
+      outboxCorrupt:
+        'La liste des modifications en attente de synchronisation était illisible. Elle a été mise de côté et une nouvelle liste a démarré.',
+      captureFailed: "Aucun écran n'a pu être capturé : cette capture a été ignorée.",
+    },
+    error: {
+      deleteOffline: 'Connexion nécessaire pour supprimer une capture',
+      deleteSyncPending: 'Des modifications attendent encore leur synchronisation. Réessayez dans un instant.',
+      deleteBlockOpen: 'Cette capture pourra être supprimée une fois ses 10 minutes terminées.',
+      deleteLocked: 'Seules les captures de votre journée de travail en cours peuvent être supprimées.',
+      deleteNotFound: "Cette capture n'existe plus.",
+      signInOffline: 'Impossible de joindre le serveur Quart. Vérifiez votre connexion et réessayez.',
+      alreadySignedIn: 'Une session est déjà ouverte.',
+    },
+  },
 };
