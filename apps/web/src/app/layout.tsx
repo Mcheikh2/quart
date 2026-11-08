@@ -1,14 +1,8 @@
 import type { Metadata } from 'next';
-import { Archivo } from 'next/font/google';
 import { t } from '@quart/shared';
 import { getRequestLocale } from '@/server/locale';
+import { archivo } from './fonts';
 import './globals.css';
-
-const archivo = Archivo({
-  variable: '--font-archivo',
-  subsets: ['latin'],
-  axes: ['wdth'],
-});
 
 export async function generateMetadata(): Promise<Metadata> {
   const locale = await getRequestLocale();

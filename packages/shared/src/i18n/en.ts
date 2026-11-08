@@ -76,6 +76,20 @@ export const en = {
   meta: {
     description: 'Time tracking',
   },
+  notFound: {
+    code: 'Error 404',
+    title: 'Page not found',
+    body: "This page doesn't exist, or it has moved.",
+    toToday: 'Back to Today',
+    toLogin: 'Log in',
+  },
+  errorPage: {
+    title: 'Something went wrong',
+    body: "This page couldn't be shown. Try again; if it keeps happening, come back in a few minutes.",
+    retry: 'Try again',
+    home: 'Go to the home page',
+    reference: 'Reference: {id}',
+  },
   auth: {
     invalid: 'Wrong email or password.',
     deactivated: 'This account has been deactivated. Ask your administrator.',

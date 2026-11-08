@@ -1,0 +1,39 @@
+'use client';
+
+import { t } from '@quart/shared';
+import { useDocumentLocale } from './document-locale';
+import { archivo } from './fonts';
+import { StatusPage, errorDigest } from './StatusPage';
+import s from './status.module.css';
+import './globals.css';
+
+/**
+ * The root layout itself failed: this replaces the whole document, so it brings the styles and
+ * the font, and reads the language from the `<html lang>` it replaces (else the browser's).
+ */
+export default function GlobalError({ error, retry }: { error: unknown; retry: () => void }) {
+  const locale = useDocumentLocale();
+  const digest = errorDigest(error);
+  return (
+    <html lang={locale} className={archivo.variable}>
+      <body>
+        <title>{`${t(locale, 'errorPage.title')} · Quart`}</title>
+        <StatusPage
+          title={t(locale, 'errorPage.title')}
+          body={t(locale, 'errorPage.body')}
+          note={digest ? t(locale, 'errorPage.reference', { id: digest }) : undefined}
+          actions={
+            <>
+              <button type="button" className={s.btn} onClick={() => retry()}>
+                {t(locale, 'errorPage.retry')}
+              </button>
+              <a className={`${s.btn} ${s.ghost}`} href="/">
+                {t(locale, 'errorPage.home')}
+              </a>
+            </>
+          }
+        />
+      </body>
+    </html>
+  );
+}

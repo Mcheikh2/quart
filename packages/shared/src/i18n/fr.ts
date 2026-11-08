@@ -78,6 +78,20 @@ export const fr: Messages = {
   meta: {
     description: 'Suivi du temps',
   },
+  notFound: {
+    code: 'Erreur 404',
+    title: 'Page introuvable',
+    body: "Cette page n'existe pas, ou elle a été déplacée.",
+    toToday: "Retour à Aujourd'hui",
+    toLogin: 'Se connecter',
+  },
+  errorPage: {
+    title: "Une erreur s'est produite",
+    body: "La page n'a pas pu s'afficher. Réessayez ; si le problème continue, revenez dans quelques minutes.",
+    retry: 'Réessayer',
+    home: "Aller à l'accueil",
+    reference: 'Référence : {id}',
+  },
   auth: {
     invalid: 'E-mail ou mot de passe incorrect.',
     deactivated: "Ce compte a été désactivé. Contactez l'administration de votre entreprise.",
