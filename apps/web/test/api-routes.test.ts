@@ -6,12 +6,20 @@ import { POST as deviceLoginPOST } from '@/app/api/v1/auth/device-login/route';
 import { POST as blocksPOST } from '@/app/api/v1/blocks/route';
 import { GET as entryGET, PUT as entryPUT } from '@/app/api/v1/entries/[id]/route';
 import { GET as runningGET } from '@/app/api/v1/entries/running/route';
+import { GET as screenshotsGET, POST as screenshotsPOST } from '@/app/api/v1/screenshots/route';
+import { POST as uploadUrlPOST } from '@/app/api/v1/screenshots/upload-url/route';
+import { GET as summaryGET } from '@/app/api/v1/me/summary/route';
+import { PUT as objectPUT } from '@/app/api/v1/uploads/[token]/route';
+import { setObjectStoreForTests } from '@/server/storage/object-store';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { POST as heartbeatPOST } from '@/app/api/v1/heartbeat/route';
 import { GET as meGET } from '@/app/api/v1/me/route';
 import { hashPassword } from '@/server/auth/password';
 import { createSession } from '@/server/auth/sessions';
 import { closeDb, resetDbForTests, setDbForTests, type Db } from '@/server/db/client';
-import { activityBlocks, companies, memberships, presence, projects, sessions } from '@/server/db/schema';
+import { activityBlocks, companies, memberships, presence, projects, sessions, timeEntries } from '@/server/db/schema';
 import { MAX_BODY_BYTES, apiRoute, withDevice } from '@/server/http';
 import { AppError } from '@/server/errors';
 import { createTestDb } from './helpers/db';
@@ -86,6 +94,10 @@ describe('api routes', () => {
     () => entryGET(req('GET', `/entries/${randomUUID()}`, { token }), ctx(randomUUID())),
     () => heartbeatPOST(req('POST', '/heartbeat', { token, body: { platform: 'macos' } })),
     () => blocksPOST(req('POST', '/blocks', { token, body: { blocks: [] } })),
+    () => uploadUrlPOST(req('POST', '/screenshots/upload-url', { token, body: {} })),
+    () => screenshotsPOST(req('POST', '/screenshots', { token, body: {} })),
+    () => screenshotsGET(req('GET', '/screenshots?day=2026-11-05', { token })),
+    () => summaryGET(req('GET', '/me/summary', { token })),
   ];
 
   it('no token → 401 {error:unauthorized}', async () => {
@@ -365,6 +377,82 @@ describe('api routes', () => {
     await expectError(await post([block(0, 101)]), 422, 'validation');
     expect(await (await post(Array.from({ length: 50 }, (_, i) => block(i)))).json()).toEqual({ accepted: 50, rejected: [] });
     expect(await (await post([block(0, 100)])).json()).toEqual({ accepted: 1, rejected: [] });
+  });
+
+it('screenshots over HTTP: upload-url, PUT, register, list, summary', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'quart-routes-objects-'));
+    process.env.STORAGE_DRIVER = 'local';
+    process.env.STORAGE_LOCAL_DIR = dir;
+    process.env.STORAGE_SIGNING_SECRET = 'test-secret';
+    setObjectStoreForTests(null);
+    try {
+      const { company, membership, project } = await account();
+      const { token } = await login();
+      await db.update(companies).set({ screenshotsPer10Min: 2, status: 'active' }).where(eq(companies.id, company.id));
+      const now = Date.now();
+      const entryId = randomUUID();
+      const started = new Date(now - 40 * 60_000).toISOString();
+      const put = await entryPUT(
+        req('PUT', `/entries/${entryId}`, {
+          token,
+          body: { projectId: project.id, taskId: null, startedAt: started, endedAt: null, source: 'desktop' },
+        }),
+        ctx(entryId),
+      );
+      expect(put.status).toBe(200);
+      const blockMs = Math.floor((now - 20 * 60_000) / TEN_MIN) * TEN_MIN;
+      const body = {
+        screenshotId: randomUUID(),
+        blockStart: new Date(blockMs).toISOString(),
+        takenAt: new Date(blockMs + 90_000).toISOString(),
+        bytes: 5,
+        thumbBytes: 3,
+      };
+      // register before the objects exist
+      const early = await screenshotsPOST(
+        req('POST', '/screenshots', { token, body: { ...body, blurred: false, bytes: undefined, thumbBytes: undefined } }),
+      );
+      await expectError(early, 422, 'validation');
+
+      const up = await uploadUrlPOST(req('POST', '/screenshots/upload-url', { token, body }));
+      expect(up.status).toBe(200);
+      const links = (await up.json()) as { upload: { url: string; headers: Record<string, string> }; thumbUpload: { url: string; headers: Record<string, string> } };
+      for (const [link, size] of [[links.upload, 5], [links.thumbUpload, 3]] as const) {
+        const tokenPart = link.url.slice(link.url.lastIndexOf('/') + 1);
+        const res = await objectPUT(
+          new Request(link.url, { method: 'PUT', body: new Uint8Array(size).fill(1), headers: link.headers }),
+          { params: Promise.resolve({ token: tokenPart }) },
+        );
+        expect(res.status).toBeLessThan(300);
+      }
+      const reg = await screenshotsPOST(
+        req('POST', '/screenshots', {
+          token,
+          body: { screenshotId: body.screenshotId, blockStart: body.blockStart, takenAt: body.takenAt, blurred: true },
+        }),
+      );
+      expect(reg.status).toBe(200);
+      const dto = await reg.json();
+      expect(dto).toMatchObject({ id: body.screenshotId, blurred: true, takenAt: body.takenAt, deletable: true });
+      expect(dto.thumbUrl).toContain('/api/v1/files/');
+
+      const [entry] = await db.select().from(timeEntries).where(eq(timeEntries.id, entryId));
+      const list = await screenshotsGET(req('GET', `/screenshots?day=${entry!.workDay}`, { token }));
+      expect((await list.json()).map((s: { id: string }) => s.id)).toEqual([body.screenshotId]);
+      const bad = await screenshotsGET(req('GET', '/screenshots?day=garbage', { token }));
+      await expectError(bad, 422, 'validation');
+
+      const sum = await summaryGET(req('GET', '/me/summary', { token }));
+      expect(sum.status).toBe(200);
+      const summary = await sum.json();
+      expect(summary.today.workDay).toBe(entry!.workDay);
+      expect(summary.today.workedSeconds).toBeGreaterThanOrEqual(2400);
+      expect(summary.week.workedSeconds).toBeGreaterThanOrEqual(2400);
+      void membership;
+    } finally {
+      setObjectStoreForTests(null);
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('unexpected errors → 500 {error:internal} without details', async () => {

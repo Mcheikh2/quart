@@ -13,7 +13,9 @@ export type AppErrorCode =
   | 'invite_used'
   | 'email_taken'
   | 'last_owner'
-  | 'role_not_manager';
+  | 'role_not_manager'
+  | 'screenshots_disabled'
+  | 'screenshot_limit';
 
 export class AppError extends Error {
   constructor(

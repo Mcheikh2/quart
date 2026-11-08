@@ -164,6 +164,73 @@ export interface HeartbeatRequest {
   platform: Platform;
 }
 
+/** Largest full screenshot (WebP, at most 1920 px wide) the server accepts, in bytes. */
+export const MAX_SCREENSHOT_BYTES = 2_000_000;
+/** Largest thumbnail (WebP, 320 px wide), in bytes. */
+export const MAX_THUMB_BYTES = 200_000;
+
+/**
+ * Screenshots reach the server in three steps, so the image bytes never pass through the API:
+ * 1. `POST /api/v1/screenshots/upload-url` with a `ScreenshotUploadRequest` (the client-generated
+ *    `screenshotId`, the 10-minute `blockStart`, the `takenAt` instant and both byte sizes). The
+ *    answer holds two signed links, valid for 10 minutes. Errors: 403 `screenshots_disabled`
+ *    (the company setting is 0), 403 `company_read_only`, 409 `screenshot_limit` (the block
+ *    already holds the allowed count), 422 `validation` (`takenAt` outside the block or outside
+ *    every entry of the person, in the future, sizes above the limits), 404 `not_found` (the id
+ *    belongs to someone else).
+ * 2. `PUT` the WebP bytes to each link, sending the returned headers as they are.
+ * 3. `POST /api/v1/screenshots` with a `ScreenshotRegisterRequest`. The server derives the storage
+ *    keys itself, checks that both objects exist and fit the limits (422 `validation` otherwise),
+ *    and stores the row. Registering the same id with the same payload again is safe and returns
+ *    the same `ScreenshotDto`.
+ * `GET /api/v1/screenshots?day=YYYY-MM-DD` lists the person's own screenshots of a work day.
+ */
+export interface ScreenshotUploadRequest {
+  /** Client-generated UUID, also the id of the stored screenshot. */
+  screenshotId: string;
+  /** On a 10-minute UTC boundary. */
+  blockStart: string;
+  /** In [blockStart, blockStart + 10 min), inside one of the person's entries. */
+  takenAt: string;
+  bytes: number;
+  thumbBytes: number;
+}
+
+export interface SignedUpload {
+  url: string;
+  headers: Record<string, string>;
+}
+
+export interface ScreenshotUploadResponse {
+  upload: SignedUpload;
+  thumbUpload: SignedUpload;
+}
+
+export interface ScreenshotRegisterRequest {
+  screenshotId: string;
+  blockStart: string;
+  takenAt: string;
+  blurred: boolean;
+}
+
+export interface ScreenshotDto {
+  id: string;
+  blockStart: string;
+  takenAt: string;
+  blurred: boolean;
+  /** Signed link to the thumbnail, valid for 5 minutes. */
+  thumbUrl: string;
+  /** The person may delete it: their current work day, and its block has ended. */
+  deletable: boolean;
+}
+
+/** `GET /api/v1/me/summary`: the person's own totals. */
+export interface OwnSummary {
+  today: { workDay: string; workedSeconds: number; activity: number | null };
+  /** The ISO week (Monday first) of the current work day, in the person's time zone. */
+  week: { workedSeconds: number };
+}
+
 /* ---------- schemas ---------- */
 
 /** Any 8-4-4-4-12 hex id, as Postgres accepts it. */
@@ -230,4 +297,23 @@ export const blocksUploadSchema: z.ZodType<BlocksUploadRequest> = z.object({
 
 export const heartbeatSchema: z.ZodType<HeartbeatRequest> = z.object({
   platform: z.enum(PLATFORMS),
+});
+
+const onBlockGrid = instant.refine((s) => Date.parse(s) % BLOCK_MS === 0, {
+  message: 'blockStart must be on a 10-minute UTC boundary',
+});
+
+export const screenshotUploadSchema: z.ZodType<ScreenshotUploadRequest> = z.object({
+  screenshotId: idSchema,
+  blockStart: onBlockGrid,
+  takenAt: instant,
+  bytes: z.number().int().min(1).max(MAX_SCREENSHOT_BYTES),
+  thumbBytes: z.number().int().min(1).max(MAX_THUMB_BYTES),
+});
+
+export const screenshotRegisterSchema: z.ZodType<ScreenshotRegisterRequest> = z.object({
+  screenshotId: idSchema,
+  blockStart: onBlockGrid,
+  takenAt: instant,
+  blurred: z.boolean(),
 });
