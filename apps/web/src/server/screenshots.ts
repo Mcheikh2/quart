@@ -1,7 +1,8 @@
 /**
  * Screenshot services behind `/api/v1/screenshots` (see the 3-step flow in `@quart/shared`'s
- * api.ts) and the person's own day/week totals. Storage keys are always derived here from the
- * viewer and the validated block start, never taken from the client.
+ * api.ts), deleting one with its 10-minute slot of time, and the person's own day/week totals.
+ * Storage keys are always derived here from the viewer and the validated block start, never
+ * taken from the client.
  */
 import { and, asc, count, eq, gt, gte, isNull, lt, lte, or } from 'drizzle-orm';
 import { DateTime } from 'luxon';
@@ -10,23 +11,33 @@ import {
   MAX_SCREENSHOT_BYTES,
   MAX_THUMB_BYTES,
   attributeWorkDay,
+  idSchema,
   screenshotRegisterSchema,
   screenshotUploadSchema,
   type OwnSummary,
+  type ScreenshotDeleteResponse,
   type ScreenshotDto,
   type ScreenshotRegisterRequest,
   type ScreenshotUploadRequest,
   type ScreenshotUploadResponse,
 } from '@quart/shared';
 import type { z } from 'zod';
+import { audit } from '@/server/audit';
 import type { Viewer } from '@/server/auth/viewer';
 import { getBoard } from '@/server/board';
 import type { Db } from '@/server/db/client';
-import { companies, screenshots, timeEntries } from '@/server/db/schema';
+import {
+  activityBlocks,
+  appUsage,
+  companies,
+  screenshots,
+  timeEntries,
+  type TimeEntry,
+} from '@/server/db/schema';
 import { AppError } from '@/server/errors';
 import { scheduleForMembership, timezoneForMembership } from '@/server/schedules';
 import { assertValidKey, getObjectStore } from '@/server/storage/object-store';
-import { lockMember } from '@/server/time-entries';
+import { entryDto, lockMember } from '@/server/time-entries';
 
 type ScreenshotRow = typeof screenshots.$inferSelect;
 
@@ -215,8 +226,27 @@ async function toDto(row: ScreenshotRow, deletable: boolean): Promise<Screenshot
   };
 }
 
+/**
+ * Spec 4.1: a person may delete their screenshot once its block has ended, and only while it
+ * belongs to their current work day (`workDayOf`). Listing, registering and deleting all
+ * apply this rule.
+ */
 const blockEnded = (row: ScreenshotRow, now: Date) =>
   row.blockStart.getTime() + BLOCK_MS <= now.getTime();
+
+/**
+ * The work day a screenshot belongs to: that of the entry it was taken in, else (no entry holds
+ * that instant any more) the one its instant falls on.
+ */
+async function workDayOf(db: Db, viewer: Viewer, takenAt: Date, now: Date): Promise<string> {
+  const entry = await entryAt(db, viewer, takenAt, now);
+  if (entry) return entry.workDay;
+  return attributeWorkDay(
+    takenAt,
+    await scheduleForMembership(db, viewer.companyId, viewer.membershipId),
+    await timezoneForMembership(db, viewer.companyId, viewer.membershipId),
+  );
+}
 
 /**
  * Step 3: stores the row once both objects are in storage and within the limits. Safe to
@@ -281,12 +311,9 @@ export async function registerScreenshot(
     return inserted!;
   });
 
-  // The member's current work day, and the screenshot's block is over.
-  let deletable = false;
-  if (blockEnded(row, now)) {
-    const entry = await entryAt(db, viewer, row.takenAt, now);
-    deletable = !!entry && entry.workDay === (await currentWorkDay(db, viewer, now));
-  }
+  const deletable =
+    blockEnded(row, now) &&
+    (await workDayOf(db, viewer, row.takenAt, now)) === (await currentWorkDay(db, viewer, now));
   return toDto(row, deletable);
 }
 
@@ -324,6 +351,194 @@ export async function listOwnScreenshots(
     .orderBy(asc(screenshots.takenAt));
   const isToday = day === (await currentWorkDay(db, viewer, now));
   return Promise.all(rows.map(({ shot }) => toDto(shot, isToday && blockEnded(shot, now))));
+}
+
+const ownEntries = (viewer: Viewer) =>
+  and(eq(timeEntries.companyId, viewer.companyId), eq(timeEntries.membershipId, viewer.membershipId));
+
+/**
+ * Cuts the slot [blockStart, blockStart + 10 min) out of the viewer's entries of work day `day`
+ * that meet it (two when a project switch falls inside it). An entry inside the slot is deleted,
+ * with its blocks; one that starts or ends inside it is trimmed; one that spans it is cut in
+ * two: it ends at the slot's start, and a new entry (server id; same project, task, source,
+ * work day and end, so running when it was) starts at the slot's end and takes over its blocks
+ * from there on. The head is closed before the tail is inserted, so the member never has two
+ * running entries. Returns the time removed and the remaining entries, oldest first.
+ */
+async function cutSlot(
+  tx: Db,
+  viewer: Viewer,
+  blockStart: Date,
+  day: string,
+): Promise<{ removedMs: number; entries: TimeEntry[] }> {
+  const slotEnd = new Date(blockStart.getTime() + BLOCK_MS);
+  const met = await tx
+    .select()
+    .from(timeEntries)
+    .where(
+      and(
+        ownEntries(viewer),
+        eq(timeEntries.workDay, day),
+        lt(timeEntries.startedAt, slotEnd),
+        or(isNull(timeEntries.endedAt), gt(timeEntries.endedAt, blockStart)),
+      ),
+    )
+    .orderBy(asc(timeEntries.startedAt));
+
+  let removedMs = 0;
+  const entries: TimeEntry[] = [];
+  for (const entry of met) {
+    const start = entry.startedAt.getTime();
+    // The slot has ended, so a running entry goes on past it.
+    const end = entry.endedAt ? entry.endedAt.getTime() : Infinity;
+    removedMs += Math.min(end, slotEnd.getTime()) - Math.max(start, blockStart.getTime());
+    const keepsHead = start < blockStart.getTime();
+    const keepsTail = end > slotEnd.getTime();
+    const byId = and(eq(timeEntries.id, entry.id), ownEntries(viewer));
+
+    if (!keepsHead && !keepsTail) {
+      await tx.delete(timeEntries).where(byId);
+      continue;
+    }
+    if (!keepsHead || !keepsTail) {
+      const [row] = await tx
+        .update(timeEntries)
+        .set(keepsTail ? { startedAt: slotEnd } : { endedAt: blockStart })
+        .where(byId)
+        .returning();
+      entries.push(row!);
+      continue;
+    }
+    const [head] = await tx
+      .update(timeEntries)
+      .set({ endedAt: blockStart })
+      .where(byId)
+      .returning();
+    const [tail] = await tx
+      .insert(timeEntries)
+      .values({
+        companyId: entry.companyId,
+        membershipId: entry.membershipId,
+        projectId: entry.projectId,
+        taskId: entry.taskId,
+        startedAt: slotEnd,
+        endedAt: entry.endedAt,
+        source: entry.source,
+        workDay: entry.workDay,
+      })
+      .returning();
+    await tx
+      .update(activityBlocks)
+      .set({ timeEntryId: tail!.id })
+      .where(
+        and(
+          eq(activityBlocks.companyId, viewer.companyId),
+          eq(activityBlocks.membershipId, viewer.membershipId),
+          eq(activityBlocks.timeEntryId, entry.id),
+          gte(activityBlocks.blockStart, slotEnd),
+        ),
+      );
+    entries.push(head!, tail!);
+  }
+  return { removedMs, entries };
+}
+
+/** Best effort, after the commit: a failure is logged and the rows stay marked deleted. */
+async function deleteObjects(keys: string[]): Promise<void> {
+  await Promise.all(
+    keys.map(async (key) => {
+      try {
+        await getObjectStore().delete(key);
+      } catch (err) {
+        console.error('[screenshots] could not delete object', key, err);
+      }
+    }),
+  );
+}
+
+/**
+ * Deletes the viewer's own screenshot and removes its 10-minute slot from their time (spec 4.1;
+ * see `ScreenshotDeleteResponse`). One transaction under the member's lock: the slot is cut
+ * out of their entries of the screenshot's work day, the slot's block and apps are deleted,
+ * every screenshot of the block is marked deleted, and an audit row records it. The image
+ * objects are deleted after the commit. Allowed while the company is read-only: it only
+ * removes data, as the person's own privacy control.
+ */
+export async function deleteOwnScreenshot(
+  db: Db,
+  viewer: Viewer,
+  id: string,
+  now: Date,
+): Promise<ScreenshotDeleteResponse> {
+  const shotId = parse(idSchema, id).toLowerCase();
+  const { response, keys } = await db.transaction(async (tx) => {
+    await lockMember(tx, viewer.membershipId);
+    const shot = await existingById(tx, viewer, shotId);
+    if (!shot || shot.deletedAt) throw notFound();
+    if (!blockEnded(shot, now)) throw new AppError('screenshot_block_open', 409);
+    const day = await workDayOf(tx, viewer, shot.takenAt, now);
+    if (day !== (await currentWorkDay(tx, viewer, now))) {
+      throw new AppError('screenshot_locked', 409);
+    }
+
+    const { blockStart } = shot;
+    await tx
+      .delete(activityBlocks)
+      .where(
+        and(
+          eq(activityBlocks.companyId, viewer.companyId),
+          eq(activityBlocks.membershipId, viewer.membershipId),
+          eq(activityBlocks.blockStart, blockStart),
+        ),
+      );
+    await tx
+      .delete(appUsage)
+      .where(
+        and(
+          eq(appUsage.companyId, viewer.companyId),
+          eq(appUsage.membershipId, viewer.membershipId),
+          eq(appUsage.blockStart, blockStart),
+        ),
+      );
+    const { removedMs, entries } = await cutSlot(tx, viewer, blockStart, day);
+    const gone = await tx
+      .update(screenshots)
+      .set({ deletedAt: now })
+      .where(
+        and(
+          eq(screenshots.companyId, viewer.companyId),
+          eq(screenshots.membershipId, viewer.membershipId),
+          eq(screenshots.blockStart, blockStart),
+          isNull(screenshots.deletedAt),
+        ),
+      )
+      .returning({ key: screenshots.storageKey, thumbKey: screenshots.thumbKey });
+    const removedSeconds = Math.round(removedMs / 1000);
+    await audit(tx, {
+      companyId: viewer.companyId,
+      actorUserId: viewer.userId,
+      action: 'screenshot.deleted',
+      targetType: 'screenshot',
+      targetId: shot.id,
+      meta: { blockStart: blockStart.toISOString(), removedSeconds },
+    });
+    const [running] = await tx
+      .select({ id: timeEntries.id })
+      .from(timeEntries)
+      .where(and(ownEntries(viewer), isNull(timeEntries.endedAt)))
+      .limit(1);
+    return {
+      response: {
+        removedSeconds,
+        entries: entries.map(entryDto),
+        runningEntryId: running?.id ?? null,
+      },
+      keys: gone.flatMap((g) => [g.key, g.thumbKey]),
+    };
+  });
+
+  await deleteObjects(keys);
+  return response;
 }
 
 /**

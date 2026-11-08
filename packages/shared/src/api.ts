@@ -187,6 +187,8 @@ export const MAX_THUMB_BYTES = 200_000;
  *    and stores the row. Registering the same id with the same payload again is safe and returns
  *    the same `ScreenshotDto`.
  * `GET /api/v1/screenshots?day=YYYY-MM-DD` lists the person's own screenshots of a work day.
+ * `DELETE /api/v1/screenshots/:id` deletes one, with its 10-minute slot of time: see
+ * ScreenshotDeleteResponse.
  */
 export interface ScreenshotUploadRequest {
   /** Client-generated UUID, also the id of the stored screenshot. */
@@ -225,6 +227,36 @@ export interface ScreenshotDto {
   thumbUrl: string;
   /** The person may delete it: their current work day, and its block has ended. */
   deletable: boolean;
+}
+
+/**
+ * Answer of `DELETE /api/v1/screenshots/:id` (200). The person deletes their own screenshot,
+ * and its whole 10-minute slot [blockStart, blockStart + 10 min) is cut out of their entries of
+ * that work day, so it isn't counted as worked time. The slot's activity block and apps go too,
+ * and so does every other screenshot of the block. Allowed while the company is read-only.
+ *
+ * How the entries change: an entry inside the slot is deleted; one that starts or ends in it is
+ * trimmed (a running entry trimmed at its start keeps its id but gets a new `startedAt`); one
+ * that spans the slot is cut in two: its id ends at the slot's start, and a new entry with a
+ * server-generated id starts at the slot's end with the same project, task, source and end.
+ * When the cut entry was running, the new one is the running timer.
+ *
+ * What the client does with the answer: replace its copies of `entries`, forget the cut entries
+ * that are not in it, and keep timing under `runningEntryId`. Queued blocks that start at or
+ * after the slot's end go to the entry that now holds them; the slot's own block is not sent
+ * again (the server would refuse it as `block_outside_entry`).
+ *
+ * Errors: 404 `not_found` (not the person's, unknown, or already deleted), 409
+ * `screenshot_block_open` (its block hasn't ended), 409 `screenshot_locked` (not the person's
+ * current work day), 422 `validation` (the id is not an id).
+ */
+export interface ScreenshotDeleteResponse {
+  /** Worked time taken out; less than 600 when the slot wasn't fully worked. */
+  removedSeconds: number;
+  /** The entries that changed, as stored now, oldest first; deleted ones are left out. */
+  entries: EntryDto[];
+  /** The person's running entry after the change, or null when no timer runs. */
+  runningEntryId: string | null;
 }
 
 /** `GET /api/v1/me/summary`: the person's own totals. */

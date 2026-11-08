@@ -7,6 +7,7 @@ import { POST as blocksPOST } from '@/app/api/v1/blocks/route';
 import { GET as entryGET, PUT as entryPUT } from '@/app/api/v1/entries/[id]/route';
 import { GET as runningGET } from '@/app/api/v1/entries/running/route';
 import { GET as screenshotsGET, POST as screenshotsPOST } from '@/app/api/v1/screenshots/route';
+import { DELETE as screenshotDELETE } from '@/app/api/v1/screenshots/[id]/route';
 import { POST as uploadUrlPOST } from '@/app/api/v1/screenshots/upload-url/route';
 import { GET as summaryGET } from '@/app/api/v1/me/summary/route';
 import { PUT as objectPUT } from '@/app/api/v1/uploads/[token]/route';
@@ -97,6 +98,7 @@ describe('api routes', () => {
     () => uploadUrlPOST(req('POST', '/screenshots/upload-url', { token, body: {} })),
     () => screenshotsPOST(req('POST', '/screenshots', { token, body: {} })),
     () => screenshotsGET(req('GET', '/screenshots?day=2026-11-05', { token })),
+    () => screenshotDELETE(req('DELETE', `/screenshots/${randomUUID()}`, { token }), ctx(randomUUID())),
     () => summaryGET(req('GET', '/me/summary', { token })),
   ];
 
@@ -448,6 +450,20 @@ it('screenshots over HTTP: upload-url, PUT, register, list, summary', async () =
       expect(summary.today.workDay).toBe(entry!.workDay);
       expect(summary.today.workedSeconds).toBeGreaterThanOrEqual(2400);
       expect(summary.week.workedSeconds).toBeGreaterThanOrEqual(2400);
+
+      // deleting it removes its slot from the running entry, which goes on under a new id
+      const del = (id: string) => screenshotDELETE(req('DELETE', `/screenshots/${id}`, { token }), ctx(id));
+      const res = await del(body.screenshotId);
+      expect(res.status).toBe(200);
+      const removed = await res.json();
+      expect(removed.removedSeconds).toBe(600);
+      expect(removed.entries.map((e: EntryDto) => e.endedAt)).toEqual([body.blockStart, null]);
+      expect(removed.runningEntryId).toBe(removed.entries[1].id);
+      expect(removed.runningEntryId).not.toBe(entryId);
+      const after = await screenshotsGET(req('GET', `/screenshots?day=${entry!.workDay}`, { token }));
+      expect(await after.json()).toEqual([]);
+      await expectError(await del(body.screenshotId), 404, 'not_found');
+      await expectError(await del('nope'), 422, 'validation');
       void membership;
     } finally {
       setObjectStoreForTests(null);

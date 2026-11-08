@@ -42,7 +42,7 @@ import {
 import { AppError } from '@/server/errors';
 import { listProjectsForTracking } from '@/server/projects';
 import { scheduleForMembership, timezoneForMembership } from '@/server/schedules';
-import { MAX_ENTRY_MS, closingAt, lockMember } from '@/server/time-entries';
+import { MAX_ENTRY_MS, closingAt, entryDto, lockMember } from '@/server/time-entries';
 
 /** Device clocks may run a little ahead of ours. */
 const CLOCK_SKEW_MS = 5 * 60_000;
@@ -72,18 +72,6 @@ function assertCanTrack(viewer: Viewer): void {
 
 const ownEntries = (viewer: Viewer) =>
   and(eq(timeEntries.membershipId, viewer.membershipId), eq(timeEntries.companyId, viewer.companyId));
-
-function toDto(row: TimeEntry): EntryDto {
-  return {
-    id: row.id,
-    projectId: row.projectId,
-    taskId: row.taskId,
-    startedAt: row.startedAt.toISOString(),
-    endedAt: row.endedAt ? row.endedAt.toISOString() : null,
-    source: row.source,
-    workDay: row.workDay,
-  };
-}
 
 /* ---------- device login and me ---------- */
 
@@ -302,7 +290,7 @@ export async function upsertEntry(
 function replayClosed(existing: TimeEntry, wanted: WantedEntry): EntryDto {
   const sameStart =
     existing.startedAt.getTime() === wanted.startedAt.getTime() && existing.source === wanted.source;
-  if (sameStart && !wanted.endedAt) return toDto(existing);
+  if (sameStart && !wanted.endedAt) return entryDto(existing);
   if (
     sameStart &&
     wanted.endedAt &&
@@ -310,7 +298,7 @@ function replayClosed(existing: TimeEntry, wanted: WantedEntry): EntryDto {
     existing.taskId === wanted.taskId &&
     closingAt(existing.startedAt, wanted.endedAt).getTime() === existing.endedAt!.getTime()
   ) {
-    return toDto(existing);
+    return entryDto(existing);
   }
   throw new AppError('entry_closed', 409);
 }
@@ -329,7 +317,7 @@ async function updateRunning(
     throw validation();
   }
   const moved = existing.projectId !== wanted.projectId || existing.taskId !== wanted.taskId;
-  if (!moved && !wanted.endedAt) return toDto(existing);
+  if (!moved && !wanted.endedAt) return entryDto(existing);
   // Only a new project/task must be open, so archiving a project never strands a running timer on it.
   if (moved) await assertTrackable(tx, viewer, wanted.projectId, wanted.taskId);
   const endedAt = wanted.endedAt && closingAt(existing.startedAt, wanted.endedAt);
@@ -341,7 +329,7 @@ async function updateRunning(
     .set({ projectId: wanted.projectId, taskId: wanted.taskId, endedAt })
     .where(and(eq(timeEntries.id, existing.id), ownEntries(viewer)))
     .returning();
-  return toDto(row!);
+  return entryDto(row!);
 }
 
 async function createEntry(
@@ -395,7 +383,7 @@ async function createEntry(
     .returning();
   // The id is already taken by somebody else's entry; rolls back anything done above.
   if (!row) throw notFound();
-  return toDto(row);
+  return entryDto(row);
 }
 
 export async function getRunningEntry(db: Db, viewer: Viewer): Promise<EntryDto | null> {
@@ -404,7 +392,7 @@ export async function getRunningEntry(db: Db, viewer: Viewer): Promise<EntryDto 
     .from(timeEntries)
     .where(and(ownEntries(viewer), isNull(timeEntries.endedAt)))
     .limit(1);
-  return row ? toDto(row) : null;
+  return row ? entryDto(row) : null;
 }
 
 /**
@@ -419,7 +407,7 @@ export async function getEntry(db: Db, viewer: Viewer, id: string): Promise<Entr
     .where(and(eq(timeEntries.id, entryId), ownEntries(viewer)))
     .limit(1);
   if (!row) throw notFound();
-  return toDto(row);
+  return entryDto(row);
 }
 
 /* ---------- activity blocks ---------- */
