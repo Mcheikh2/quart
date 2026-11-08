@@ -179,8 +179,9 @@ export class SyncEngine {
     events: SyncEvent[],
   ): Promise<TickResult> {
     const { client, outbox } = this.deps
-    // The server refuses new entries starting more than 7 days back: don't send them.
-    if (Date.parse(op.body.startedAt) < now.getTime() - BACKFILL_MS) {
+    // The server refuses NEW entries starting more than 7 days back: don't send them. An entry
+    // it already holds is always sent (a stop after a long sleep): the server clamps it at 24 h.
+    if (!outbox.isEntryAccepted(op.entryId) && Date.parse(op.body.startedAt) < now.getTime() - BACKFILL_MS) {
       await this.drop(op, 'backfill_window', events)
       return 'progress'
     }
@@ -190,7 +191,7 @@ export class SyncEngine {
     try {
       const saved = answered(await client.upsertEntry(op.entryId, op.body))
       if (op.body.endedAt !== null || saved.endedAt === null) {
-        await outbox.ack(op.id)
+        await outbox.ack(op.id, { acceptedEntryIds: [op.entryId] })
         return 'progress'
       }
       if (typeof saved.endedAt !== 'string') throw new QuartNetworkError('Unexpected answer from the server')
@@ -205,7 +206,7 @@ export class SyncEngine {
       stored = await this.storedEntry(op.entryId)
     }
     const running = await this.serverRunning()
-    await outbox.ack(op.id)
+    await outbox.ack(op.id, { acceptedEntryIds: heldIds(stored, running) })
     events.push({ type: 'dropped', reason, count: 1 })
     if (stored) events.push({ type: 'entry_reconciled', entry: stored })
     events.push({ type: 'running_adopted', staleEntryId: op.entryId, entry: running })
@@ -231,10 +232,10 @@ export class SyncEngine {
 
   /**
    * The op is settled once the answer arrives; each rejected block is handled per api.ts:
-   * - `block_outside_entry`: fetch the running entry. Blocks it meets are re-sent under its id,
-   *   first in the queue and in order, and so are the later queued blocks of the same old entry
-   *   that it meets. The others are dropped, and so is every later queued block of the old
-   *   entry that starts at or after its stored end.
+   * - `block_outside_entry`: fetch the running entry. If it is a `desktop` one, blocks it meets
+   *   are re-sent under its id, first in the queue and in order, and so are the later queued
+   *   blocks of the same old entry that it meets. The others are dropped, and so is every later
+   *   queued block of the old entry that starts at or after its stored end.
    * - `not_found`: if an op creating the entry is still queued, the block moves right behind
    *   it; otherwise it is dropped.
    * - `validation` (starts in the future: the device clock is ahead): retried with backoff until
@@ -263,9 +264,12 @@ export class SyncEngine {
       }
     }
     const running = outsideIds.size > 0 ? await this.serverRunning() : null
+    // Only a desktop timer can be this device's own (split) entry; one the extension or the web
+    // started keeps its own blocks, which a re-pointed upload would overwrite (last one wins).
+    const target = running?.source === 'desktop' ? running : null
     const repoint = (b: BlockUpload): BlockUpload | null =>
-      running && lower(running.id) !== lower(b.entryId) && meets(b, running, nowMs)
-        ? { ...b, entryId: running.id }
+      target && lower(target.id) !== lower(b.entryId) && meets(b, target, nowMs)
+        ? { ...b, entryId: target.id }
         : null
 
     const resend: BlockUpload[] = [] // stays at the head, in the op's order
@@ -345,7 +349,7 @@ export class SyncEngine {
       }
       for (const [id, blocks] of waiting) if (!placed.has(id)) count('not_found', blocks.length)
       return out
-    })
+    }, { acceptedEntryIds: heldIds(running) })
 
     for (const [reason, n] of dropped) events.push({ type: 'dropped', reason, count: n })
     for (const staleEntryId of outsideIds.values()) events.push({ type: 'running_adopted', staleEntryId, entry: running })
@@ -444,6 +448,9 @@ function answered<T>(value: T): NonNullable<T> {
 }
 
 const lower = (id: string) => id.toLowerCase()
+
+/** Ids of the entries the server just returned as stored. */
+const heldIds = (...entries: Array<EntryDto | null>) => entries.flatMap((e) => (e ? [e.id] : []))
 
 /** The server's rule: the block starts before the entry's end (now, while it runs) and ends after its start. */
 function meets(b: BlockUpload, entry: EntryDto, nowMs: number): boolean {

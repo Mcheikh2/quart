@@ -216,6 +216,9 @@ describe('SyncEngine', () => {
       ])
       expect(outbox.size()).toBe(1)
       expect(outbox.head()).toMatchObject({ kind: 'entry', entryId: E3 })
+      // Both are held by the server: later ops for them are never backfill-dropped.
+      expect(outbox.isEntryAccepted(E1)).toBe(true)
+      expect(outbox.isEntryAccepted(E2)).toBe(true)
     })
 
     it('a closed answer to a running upsert reconciles like entry_closed', async () => {
@@ -291,14 +294,36 @@ describe('SyncEngine', () => {
       expect(outbox.size()).toBe(0)
     })
 
-    it('ops older than the backfill window are dropped with a notice', async () => {
+    it('a stop of an entry the server accepted is sent even 8 days after its start', async () => {
+      const startedAt = new Date(t - 60 * MIN).toISOString()
+      const first = await setup()
+      await first.outbox.enqueue(entryOp(E1, upsert({ startedAt })))
+      expect(await first.engine.tick()).toBe('progress')
+      // The machine slept for 8 days; the app restarts and the timer is stopped.
+      t += 8 * 24 * 60 * MIN
+      const { outbox, client, engine, events } = await setup({ outbox: await Outbox.open(file) })
+      expect(outbox.isEntryAccepted(E1)).toBe(true)
+      await outbox.enqueue(entryOp(E1, upsert({ startedAt, endedAt: new Date(t).toISOString() })))
+      expect(await engine.tick()).toBe('progress')
+      expect(client.upsertEntry).toHaveBeenCalledTimes(1) // the server clamps it at 24 h
+      expect(events).toEqual([])
+      expect(outbox.size()).toBe(0)
+    })
+
+    it('entries the server never accepted, older than the backfill window, are dropped with a notice', async () => {
       const { outbox, client, engine, events } = await setup()
       const week = 7 * 24 * 60 * MIN
-      await outbox.enqueue(entryOp(E1, upsert({ startedAt: new Date(t - week - 1).toISOString() })))
+      expect(outbox.isEntryAccepted(E1)).toBe(false)
+      await outbox.enqueue(entryOp(E1, upsert({ startedAt: new Date(t - 8 * 24 * 60 * MIN).toISOString() })))
+      await outbox.enqueue(entryOp(E3, upsert({ startedAt: new Date(t - week - 1).toISOString() })))
       await outbox.enqueue(entryOp(E2, upsert({ startedAt: new Date(t - week).toISOString() })))
       expect(await engine.tick()).toBe('progress')
+      expect(await engine.tick()).toBe('progress')
       expect(client.upsertEntry).not.toHaveBeenCalled()
-      expect(events).toEqual([{ type: 'dropped', reason: 'backfill_window', count: 1 }])
+      expect(events).toEqual([
+        { type: 'dropped', reason: 'backfill_window', count: 1 },
+        { type: 'dropped', reason: 'backfill_window', count: 1 },
+      ])
       // Exactly 7 days back is still inside the window and goes out.
       expect(await engine.tick()).toBe('progress')
       expect(client.upsertEntry).toHaveBeenCalledTimes(1)
@@ -394,8 +419,35 @@ describe('SyncEngine', () => {
       expect(blocksOf(second).map((b) => b.entryId)).toEqual([E2])
       expect(third!.id).toBe('C')
 
+      expect(outbox.isEntryAccepted(E2)).toBe(true) // the server holds the running entry
+
       expect(await engine.tick()).toBe('progress')
       expect(client.uploadBlocks.mock.calls[1]![0].map((b) => b.entryId)).toEqual([E2, E2])
+    })
+
+    it("block_outside_entry: a running entry that isn't the desktop's never takes the blocks", async () => {
+      t = Date.parse(at('10:05'))
+      const { outbox, client, engine, events } = await setup()
+      await outbox.enqueue(blocksOp([block(E1, at('09:40')), block(E1, at('09:50'))], 'A'))
+      await outbox.enqueue(blocksOp([block(E1, at('10:00'))], 'B'))
+      // The browser extension started a timer at 09:38, which closed E1 there.
+      const other = dto(E2, { startedAt: '2026-11-08T09:38:00.000Z', source: 'extension' })
+      client.uploadBlocks.mockResolvedValueOnce({
+        accepted: 0,
+        rejected: [
+          { index: 0, code: 'block_outside_entry' },
+          { index: 1, code: 'block_outside_entry' },
+        ],
+      })
+      client.running.mockResolvedValueOnce({ entry: other })
+      client.getEntry.mockResolvedValueOnce(dto(E1, { endedAt: '2026-11-08T09:38:00.000Z' }))
+      expect(await engine.tick()).toBe('progress')
+      expect(events).toEqual([
+        { type: 'dropped', reason: 'block_outside_entry', count: 3 },
+        { type: 'running_adopted', staleEntryId: E1, entry: other },
+      ])
+      expect(outbox.size()).toBe(0)
+      expect(client.uploadBlocks).toHaveBeenCalledTimes(1)
     })
 
     it('block_outside_entry with no running entry that meets them drops them and later blocks past the stored end', async () => {

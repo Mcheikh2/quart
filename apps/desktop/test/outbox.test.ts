@@ -80,6 +80,42 @@ describe('Outbox', () => {
     expect(again.size()).toBe(1)
   })
 
+  it('the entries the server accepted are recorded with the ack and survive a reopen', async () => {
+    const box = await Outbox.open(file)
+    await box.enqueue(entryOp('a'))
+    expect(box.isEntryAccepted(E1)).toBe(false)
+    await box.ack('a', { acceptedEntryIds: [E1.toUpperCase()] })
+    expect(box.size()).toBe(0)
+    expect(box.isEntryAccepted(E1)).toBe(true)
+    expect(box.isEntryAccepted(P1)).toBe(false)
+    const again = await Outbox.open(file)
+    expect(again.isEntryAccepted(E1)).toBe(true)
+    expect(again.isEntryAccepted(E1.toUpperCase())).toBe(true)
+    // edit records them in the same write too.
+    await again.edit((ops) => ops, { acceptedEntryIds: [P1] })
+    expect((await Outbox.open(file)).isEntryAccepted(P1)).toBe(true)
+  })
+
+  it('remembers the 500 most recently accepted entries', async () => {
+    const box = await Outbox.open(file)
+    const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
+    await box.ack('none', { acceptedEntryIds: Array.from({ length: 500 }, (_, n) => id(n)) })
+    await box.ack('none', { acceptedEntryIds: [id(0)] }) // accepted again: now the most recent
+    await box.ack('none', { acceptedEntryIds: [id(500)] })
+    const again = await Outbox.open(file)
+    expect(again.isEntryAccepted(id(0))).toBe(true)
+    expect(again.isEntryAccepted(id(1))).toBe(false) // the oldest one went
+    expect(again.isEntryAccepted(id(2))).toBe(true)
+    expect(again.isEntryAccepted(id(500))).toBe(true)
+  })
+
+  it('a file written before accepted entries were tracked still loads', async () => {
+    await writeFile(file, '{"version":1,"ops":[]}')
+    const box = await Outbox.open(file)
+    expect(box.corruptBackup).toBeNull()
+    expect(box.isEntryAccepted(E1)).toBe(false)
+  })
+
   it('ops handed out cannot be mutated behind the outbox', async () => {
     const box = await Outbox.open(file)
     const op = entryOp('a')
@@ -153,6 +189,7 @@ describe('Outbox', () => {
     ['unparseable', '{"version":1,"ops":[{"id":"a",'],
     ['wrong shape', '{"version":1,"ops":[{"id":"a","kind":"entry"}]}'],
     ['not an object', '[1,2,3]'],
+    ['bad accepted entries', '{"version":1,"ops":[],"acceptedEntryIds":[42]}'],
   ] as const) {
     it(`a corrupt (${what}) file is moved aside, never deleted, and a fresh outbox starts`, async () => {
       await writeFile(file, content)

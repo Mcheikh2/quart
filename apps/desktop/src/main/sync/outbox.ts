@@ -40,8 +40,24 @@ export interface OutboxOptions {
   now?: () => Date
 }
 
+/** Records entry ids the server holds alongside an `ack` or `edit`, in the same write. */
+export interface AcceptOptions {
+  acceptedEntryIds?: readonly string[]
+}
+
 const VERSION = 1
 const DUE_NOW = new Date(0).toISOString()
+/**
+ * How many accepted entry ids are remembered (most recent first kept). The device's running
+ * entry is always among its latest ones: each new entry closes the running one.
+ */
+export const MAX_ACCEPTED_ENTRIES = 500
+
+interface OutboxState {
+  ops: readonly OutboxOp[]
+  /** Lower-case ids of entries the server has accepted, oldest first. */
+  accepted: readonly string[]
+}
 
 /**
  * The durable local queue of everything the server hasn't confirmed yet: entry changes,
@@ -49,22 +65,31 @@ const DUE_NOW = new Date(0).toISOString()
  * resolves, atomically (a tmp file in the same folder, then a rename), so a crash or power cut
  * leaves either the previous or the next queue, never half of one. Changes are applied one at
  * a time in call order; `head()`, `list()` and `size()` show the last written state.
+ *
+ * It also remembers which entries the server has accepted (`isEntryAccepted`), so the sync
+ * engine never applies the new-entry backfill window to a stop or update of one of them.
  */
 export class Outbox {
-  private ops: readonly OutboxOp[]
+  private state: OutboxState
+  private acceptedSet: ReadonlySet<string>
   private pending: Promise<void> = Promise.resolve()
 
   private constructor(
     private readonly file: string,
     private readonly fs: OutboxFs,
-    ops: readonly OutboxOp[],
+    state: OutboxState,
     /**
      * Set when the file on disk couldn't be read as an outbox: it was moved to this path (never
      * deleted) and this outbox started empty. The caller decides how to surface it.
      */
     readonly corruptBackup: string | null,
   ) {
-    this.ops = ops
+    this.state = state
+    this.acceptedSet = new Set(state.accepted)
+  }
+
+  private get ops(): readonly OutboxOp[] {
+    return this.state.ops
   }
 
   /**
@@ -80,14 +105,14 @@ export class Outbox {
     try {
       text = await fs.readFile(file, 'utf8')
     } catch (e) {
-      if (errorCode(e) === 'ENOENT') return new Outbox(file, fs, [], null)
+      if (errorCode(e) === 'ENOENT') return new Outbox(file, fs, EMPTY, null)
       throw e
     }
-    const ops = parseOutbox(text)
-    if (ops) return new Outbox(file, fs, ops, null)
+    const state = parseOutbox(text)
+    if (state) return new Outbox(file, fs, state, null)
     const backup = corruptPath(file, (opts.now ?? (() => new Date()))())
     await renameWithRetry(fs, file, backup)
-    return new Outbox(file, fs, [], backup)
+    return new Outbox(file, fs, EMPTY, backup)
   }
 
   /** Appends an op. Rejects a malformed op or a duplicate id, so the file always loads again. */
@@ -112,9 +137,20 @@ export class Outbox {
     return this.ops.length
   }
 
-  /** Removes the op; an unknown id is a no-op. */
-  ack(id: string): Promise<void> {
-    return this.commit((ops) => (ops.some((o) => o.id === id) ? ops.filter((o) => o.id !== id) : null))
+  /**
+   * Removes the op (an unknown id is a no-op) and records `acceptedEntryIds`, the entries the
+   * server answered as stored, in the same write.
+   */
+  ack(id: string, opts: AcceptOptions = {}): Promise<void> {
+    return this.commit(
+      (ops) => (ops.some((o) => o.id === id) ? ops.filter((o) => o.id !== id) : null),
+      opts.acceptedEntryIds,
+    )
+  }
+
+  /** The server has accepted this entry (case-insensitive), as recorded by `ack` or `edit`. */
+  isEntryAccepted(entryId: string): boolean {
+    return this.acceptedSet.has(entryId.toLowerCase())
   }
 
   /** Counts one more failed attempt and holds the op until `nextAttemptAt`. */
@@ -127,23 +163,32 @@ export class Outbox {
     )
   }
 
-  /** Rewrites the whole queue in one atomic write (the sync engine's multi-op recoveries). */
-  edit(fn: (ops: readonly OutboxOp[]) => readonly NewOutboxOp[]): Promise<void> {
+  /**
+   * Rewrites the whole queue in one atomic write (the sync engine's multi-op recoveries), with
+   * `acceptedEntryIds` recorded in the same write.
+   */
+  edit(fn: (ops: readonly OutboxOp[]) => readonly NewOutboxOp[], opts: AcceptOptions = {}): Promise<void> {
     return this.commit((ops) => {
       const next = fn(ops).map(normalize)
       if (new Set(next.map((o) => o.id)).size !== next.length) throw new Error('Outbox: duplicate op id')
       return next
-    })
+    }, opts.acceptedEntryIds)
   }
 
   /** Runs one change after the previous ones; memory follows the disk only once the write is done. */
-  private commit(change: (ops: readonly OutboxOp[]) => readonly OutboxOp[] | null): Promise<void> {
+  private commit(
+    change: (ops: readonly OutboxOp[]) => readonly OutboxOp[] | null,
+    acceptedEntryIds: readonly string[] = [],
+  ): Promise<void> {
     const run = async () => {
-      const next = change(this.ops)
-      if (next === null) return
-      const text = JSON.stringify({ version: VERSION, ops: next })
+      const changed = change(this.ops)
+      if (changed === null && acceptedEntryIds.length === 0) return
+      const accepted = remember(this.state.accepted, acceptedEntryIds)
+      const text = JSON.stringify({ version: VERSION, ops: changed ?? this.ops, acceptedEntryIds: accepted })
       await this.write(text)
-      this.ops = deepFreeze((JSON.parse(text) as { ops: OutboxOp[] }).ops)
+      const saved = JSON.parse(text) as { ops: OutboxOp[]; acceptedEntryIds: string[] }
+      this.state = deepFreeze({ ops: saved.ops, accepted: saved.acceptedEntryIds })
+      this.acceptedSet = new Set(this.state.accepted)
     }
     const result = this.pending.then(run)
     this.pending = result.catch(() => undefined)
@@ -189,7 +234,10 @@ async function renameWithRetry(fs: OutboxFs, from: string, to: string): Promise<
   }
 }
 
-function parseOutbox(text: string): OutboxOp[] | null {
+const EMPTY: OutboxState = deepFreeze({ ops: [], accepted: [] })
+
+/** A file without `acceptedEntryIds` (written before it existed) has none. */
+function parseOutbox(text: string): OutboxState | null {
   let data: unknown
   try {
     data = JSON.parse(text)
@@ -200,7 +248,18 @@ function parseOutbox(text: string): OutboxOp[] | null {
   if (!data.ops.every(isOp)) return null
   const ops = data.ops as OutboxOp[]
   if (new Set(ops.map((o) => o.id)).size !== ops.length) return null
-  return deepFreeze(ops)
+  const accepted = data.acceptedEntryIds ?? []
+  if (!Array.isArray(accepted) || !accepted.every(isString)) return null
+  return deepFreeze({ ops, accepted: remember([], accepted) })
+}
+
+/** Adds the ids as the most recent (lower-case, each once), keeping the latest MAX_ACCEPTED_ENTRIES. */
+function remember(list: readonly string[], ids: readonly string[]): string[] {
+  if (ids.length === 0) return [...list]
+  const added = ids.map((id) => id.toLowerCase())
+  const fresh = new Set(added)
+  const next = [...list.filter((id) => !fresh.has(id)), ...fresh]
+  return next.slice(-MAX_ACCEPTED_ENTRIES)
 }
 
 /** A plain copy with the defaults filled in; throws on a malformed op. */
