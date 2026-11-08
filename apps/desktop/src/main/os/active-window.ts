@@ -7,8 +7,13 @@ interface WindowLike {
   owner?: { name?: string; path?: string }
 }
 
+export interface GetWindowsOptions {
+  screenRecordingPermission: boolean
+  accessibilityPermission: boolean
+}
+
 export interface GetWindowsModule {
-  activeWindow(): Promise<WindowLike | undefined>
+  activeWindow(options?: GetWindowsOptions): Promise<WindowLike | undefined>
 }
 
 const basename = (p: string): string => p.split(/[\\/]/).filter(Boolean).pop() ?? ''
@@ -19,7 +24,11 @@ export function createGetWindowsSampler(
   return {
     async sample({ includeTitle }) {
       try {
-        const win = await (await load()).activeWindow()
+        // On macOS the screen-recording permission is what exposes titles; without
+        // consent we never ask for it, and URLs (accessibility) are never wanted.
+        const win = await (
+          await load()
+        ).activeWindow({ screenRecordingPermission: includeTitle, accessibilityPermission: false })
         if (!win) return null
         const app = (win.owner?.name ?? '').trim() || basename((win.owner?.path ?? '').trim())
         if (!app) return null

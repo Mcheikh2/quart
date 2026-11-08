@@ -20,3 +20,22 @@ describe('active-window adapter', () => {
     expect(await s.sample({ includeTitle: false })).toBeNull()
   })
 })
+
+describe('active-window permissions and title reads', () => {
+  it('never reads the title when includeTitle is false, and requests only what it needs', async () => {
+    const win = {
+      owner: { name: 'Word', processId: 1, path: '' },
+      get title(): string {
+        throw new Error('title was read')
+      },
+    }
+    const seen: unknown[] = []
+    const s = createGetWindowsSampler(async () => ({
+      activeWindow: async (o) => (seen.push(o), win as never),
+    }))
+    expect(await s.sample({ includeTitle: false })).toEqual({ app: 'Word', title: null })
+    expect(seen[0]).toEqual({ screenRecordingPermission: false, accessibilityPermission: false })
+    await s.sample({ includeTitle: true }).catch(() => {})
+    expect(seen[1]).toEqual({ screenRecordingPermission: true, accessibilityPermission: false })
+  })
+})

@@ -10,7 +10,7 @@ export interface InputHook {
 /** The slice of uiohook-napi we use. Handlers are registered with zero parameters. */
 export interface UiohookLike {
   on(event: string, handler: () => void): unknown
-  removeListener?(event: string, handler: () => void): unknown
+  removeListener(event: string, handler: () => void): unknown
   start(): void
   stop(): void
 }
@@ -34,13 +34,17 @@ export function createUiohookInputHook(
 ): InputHook {
   let hook: UiohookLike | null = null
   let registered: Array<[string, () => void]> = []
+  let live = { on: false }
   return {
     start(onInput) {
       if (hook) return
       const h = factory()
       const lastSecond: Record<InputKind, number> = { keyboard: -1, mouse: -1 }
+      live = { on: true }
+      const mine = live
       registered = EVENTS.map(([event, kind]) => {
         const handler = (): void => {
+          if (!mine.on) return
           const at = now()
           const s = Math.floor(at.getTime() / 1000)
           if (s === lastSecond[kind]) return
@@ -50,12 +54,20 @@ export function createUiohookInputHook(
         h.on(event, handler)
         return [event, handler] as [string, () => void]
       })
-      h.start()
+      try {
+        h.start()
+      } catch (err) {
+        mine.on = false
+        for (const [event, handler] of registered) h.removeListener(event, handler)
+        registered = []
+        throw err
+      }
       hook = h
     },
     stop() {
       if (!hook) return
-      for (const [event, handler] of registered) hook.removeListener?.(event, handler)
+      live.on = false
+      for (const [event, handler] of registered) hook.removeListener(event, handler)
       hook.stop()
       hook = null
       registered = []
