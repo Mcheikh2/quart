@@ -174,6 +174,7 @@ describe('deleting a screenshot', () => {
 
     expect(res.removedSeconds).toBe(600);
     expect(res.runningEntryId).toBeNull();
+    expect(res.deletedEntryIds).toEqual([]);
     expect(spans(res.entries)).toEqual([
       [iso('2026-11-05T09:00:00Z'), iso('2026-11-05T09:20:00Z')],
       [iso('2026-11-05T09:30:00Z'), iso('2026-11-05T10:00:00Z')],
@@ -253,9 +254,34 @@ describe('deleting a screenshot', () => {
     await block(e.id, '2026-11-05T09:20:00Z');
     const s = await shot('2026-11-05T09:20:00Z');
     const res = await deleteOwnScreenshot(db, viewer, s.id, NOW);
-    expect(res).toEqual({ removedSeconds: 600, entries: [], runningEntryId: null });
+    expect(res).toEqual({
+      removedSeconds: 600,
+      entries: [],
+      deletedEntryIds: [e.id],
+      runningEntryId: null,
+    });
     expect(await entriesOf(membership.id)).toEqual([]);
     expect(await db.select().from(activityBlocks)).toEqual([]);
+  });
+
+  it('deletedEntryIds lists only the entries the cut removed whole', async () => {
+    const { viewer, membership, entry, shot } = await setup();
+    // a switch at 09:22 and another at 09:27: the middle entry lies inside the slot
+    const first = await entry('2026-11-05T09:00:00Z', '2026-11-05T09:22:00Z');
+    const middle = await entry('2026-11-05T09:22:00Z', '2026-11-05T09:27:00Z');
+    const last = await entry('2026-11-05T09:27:00Z', null);
+    const s = await shot('2026-11-05T09:20:00Z', '2026-11-05T09:24:00Z');
+
+    const res = await deleteOwnScreenshot(db, viewer, s.id, NOW);
+
+    expect(res.removedSeconds).toBe(600);
+    expect(res.deletedEntryIds).toEqual([middle.id]);
+    expect(res.entries.map((x) => [x.id, x.startedAt, x.endedAt])).toEqual([
+      [first.id, iso('2026-11-05T09:00:00Z'), iso('2026-11-05T09:20:00Z')],
+      [last.id, iso('2026-11-05T09:30:00Z'), null],
+    ]);
+    expect(res.runningEntryId).toBe(last.id);
+    expect((await entriesOf(membership.id)).map((r) => r.id)).toEqual([first.id, last.id]);
   });
 
   it('block and its app usage are deleted, sibling screenshots marked deleted', async () => {
@@ -368,6 +394,8 @@ describe('deleting a screenshot', () => {
     const first = await entry('2026-11-04T22:00:00Z', '2026-11-04T23:03:00Z', { workDay: '2026-11-04' });
     const second = await entry('2026-11-04T23:03:00Z', '2026-11-05T00:00:00Z');
     const s = await shot('2026-11-04T23:00:00Z', '2026-11-04T23:05:00Z'); // taken on Thursday's
+    const todaySibling = await shot('2026-11-04T23:00:00Z', '2026-11-04T23:08:00Z');
+    const yesterdaySibling = await shot('2026-11-04T23:00:00Z', '2026-11-04T23:01:00Z');
 
     const res = await deleteOwnScreenshot(db, viewer, s.id, NOW);
 
@@ -377,6 +405,16 @@ describe('deleting a screenshot', () => {
       [first.id, iso('2026-11-04T22:00:00Z'), iso('2026-11-04T23:03:00Z')],
       [second.id, iso('2026-11-04T23:10:00Z'), iso('2026-11-05T00:00:00Z')],
     ]);
+    // the sibling of Wednesday's (locked) day stays, with its objects; Thursday's goes
+    const shots = new Map((await db.select().from(screenshots)).map((r) => [r.id, r.deletedAt]));
+    expect(shots.get(s.id)).toEqual(NOW);
+    expect(shots.get(todaySibling.id)).toEqual(NOW);
+    expect(shots.get(yesterdaySibling.id)).toBeNull();
+    expect([...store.deleted].sort()).toEqual(
+      [s.storageKey, s.thumbKey, todaySibling.storageKey, todaySibling.thumbKey].sort(),
+    );
+    const wednesday = await listOwnScreenshots(db, viewer, '2026-11-04', NOW);
+    expect(wednesday.map((x) => [x.id, x.deletable])).toEqual([[yesterdaySibling.id, false]]);
   });
 
   it('open block → 409 screenshot_block_open', async () => {
@@ -525,7 +563,7 @@ describe('deleting a screenshot', () => {
     await entry('2026-11-05T09:00:00Z', '2026-11-05T09:15:00Z');
     const s = await shot('2026-11-05T09:30:00Z');
     const res = await deleteOwnScreenshot(db, viewer, s.id, NOW);
-    expect(res).toEqual({ removedSeconds: 0, entries: [], runningEntryId: null });
+    expect(res).toEqual({ removedSeconds: 0, entries: [], deletedEntryIds: [], runningEntryId: null });
     expect((await db.select().from(screenshots))[0]!.deletedAt).toEqual(NOW);
     expect(store.objects.size).toBe(0);
   });

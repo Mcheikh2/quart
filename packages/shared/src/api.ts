@@ -149,8 +149,11 @@ export interface BlockRejection {
  * `company_read_only`.
  *
  * What the client does with rejected blocks:
- * - `block_outside_entry`: drop the block, then `GET /api/v1/entries/:id` for the entry's stored
- *   `endedAt` and drop any other queued block that starts at or after it. Don't retry them.
+ * - `block_outside_entry`: first `GET /api/v1/entries/running`. If that entry meets the block
+ *   (a screenshot deletion split or trimmed the timer, see ScreenshotDeleteResponse), adopt it
+ *   and resend the block and the later queued ones under its id. Otherwise drop the block, then
+ *   `GET /api/v1/entries/:id` for the entry's stored `endedAt` and drop any other queued block
+ *   that starts at or after it. Don't retry them.
  * - `not_found`: PUT the entry first if it is still queued, then retry; otherwise drop the block.
  * - `validation`: keep the block and retry once its slot has started (fix the clock).
  */
@@ -233,7 +236,8 @@ export interface ScreenshotDto {
  * Answer of `DELETE /api/v1/screenshots/:id` (200). The person deletes their own screenshot,
  * and its whole 10-minute slot [blockStart, blockStart + 10 min) is cut out of their entries of
  * that work day, so it isn't counted as worked time. The slot's activity block and apps go too,
- * and so does every other screenshot of the block. Allowed while the company is read-only.
+ * and so does every other screenshot of the block taken on that work day. Allowed while the
+ * company is read-only.
  *
  * How the entries change: an entry inside the slot is deleted; one that starts or ends in it is
  * trimmed (a running entry trimmed at its start keeps its id but gets a new `startedAt`); one
@@ -241,10 +245,16 @@ export interface ScreenshotDto {
  * server-generated id starts at the slot's end with the same project, task, source and end.
  * When the cut entry was running, the new one is the running timer.
  *
- * What the client does with the answer: replace its copies of `entries`, forget the cut entries
- * that are not in it, and keep timing under `runningEntryId`. Queued blocks that start at or
+ * What the client does with the answer: replace its copies of `entries`, forget
+ * `deletedEntryIds`, and keep timing under `runningEntryId`. Queued blocks that start at or
  * after the slot's end go to the entry that now holds them; the slot's own block is not sent
  * again (the server would refuse it as `block_outside_entry`).
+ *
+ * If the answer is lost: a retried DELETE of a screenshot this device deleted returns 404. The
+ * client then calls `GET /api/v1/entries/running` and adopts that entry (its id and
+ * `startedAt`; null means no timer runs) before it sends anything more for its old running
+ * entry. It does the same whenever a PUT of its running entry answers it closed or fails with
+ * 409 `entry_closed` or 422 `validation`, since a deletion may have closed or trimmed it.
  *
  * Errors: 404 `not_found` (not the person's, unknown, or already deleted), 409
  * `screenshot_block_open` (its block hasn't ended), 409 `screenshot_locked` (not the person's
@@ -255,6 +265,8 @@ export interface ScreenshotDeleteResponse {
   removedSeconds: number;
   /** The entries that changed, as stored now, oldest first; deleted ones are left out. */
   entries: EntryDto[];
+  /** Ids of the entries deleted whole, because they lay inside the slot; `[]` when none. */
+  deletedEntryIds?: string[];
   /** The person's running entry after the change, or null when no timer runs. */
   runningEntryId: string | null;
 }

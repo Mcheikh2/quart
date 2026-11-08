@@ -459,6 +459,7 @@ it('screenshots over HTTP: upload-url, PUT, register, list, summary', async () =
       expect(removed.removedSeconds).toBe(600);
       expect(removed.entries.map((e: EntryDto) => e.endedAt)).toEqual([body.blockStart, null]);
       expect(removed.runningEntryId).toBe(removed.entries[1].id);
+      expect(removed.deletedEntryIds).toEqual([]);
       expect(removed.runningEntryId).not.toBe(entryId);
       const after = await screenshotsGET(req('GET', `/screenshots?day=${entry!.workDay}`, { token }));
       expect(await after.json()).toEqual([]);
