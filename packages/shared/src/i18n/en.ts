@@ -27,6 +27,13 @@ export const en = {
     todoLateDetail: 'Expected at {time}.',
     todoLow: '{name}: {activity} activity over the last {since}.',
     todoTeamAverage: 'Team average: {value}',
+    todoMore: {
+      one: 'and {count} more',
+      many: 'and {count} more',
+    },
+    nightShift: "Last night's shift is still running — view",
+    earlierShift: 'A timer from {date} is still running — view',
+    backToToday: 'Back to today',
     lateNote: 'Expected at {time}, not in yet',
     startNote: 'Starts at {time}',
     stoppedNote: 'Stopped at {time}',

@@ -3,7 +3,9 @@ import type { BoardRow, BoardStatus } from '@/server/board';
 import {
   axisHours,
   axisPct,
+  boardDay,
   buildSummary,
+  earlierShiftLink,
   fillParts,
   formatSince,
   hourTicks,
@@ -15,6 +17,7 @@ import {
   rowNote,
   rowSummary,
   spanBox,
+  todoMore,
 } from '@/app/(app)/today/view';
 
 // The mockup day: Thursday 5 November 2026 in Tunis (UTC+1), 08:00–20:00 local, now 14:32.
@@ -297,5 +300,79 @@ describe('noteText', () => {
     expect(noteText('en', { kind: 'late', at: local('09:00') }, TZ)).toBe(
       'Expected at 09:00, not in yet',
     );
+  });
+});
+
+describe('boardDay', () => {
+  const NIGHT = new Date('2026-11-06T01:00:00Z'); // 02:00 on Friday in Tunis
+
+  it('takes today, or a day up to seven days back, on the viewer clock', () => {
+    expect(boardDay(undefined, NIGHT, TZ)).toBe('2026-11-06');
+    expect(boardDay('2026-11-06', NIGHT, TZ)).toBe('2026-11-06');
+    expect(boardDay('2026-11-05', NIGHT, TZ)).toBe('2026-11-05');
+    expect(boardDay('2026-10-30', NIGHT, TZ)).toBe('2026-10-30');
+    // 01:00 UTC is still Thursday evening in Toronto
+    expect(boardDay(undefined, NIGHT, 'America/Toronto')).toBe('2026-11-05');
+  });
+
+  it('falls back to today for anything else, without throwing', () => {
+    const bad = [
+      '',
+      'yesterday',
+      '2026-11-6',
+      '2026-02-30',
+      '2026-13-01',
+      '2026-11-05T00:00',
+      ' 2026-11-05',
+      '2026-11-07', // tomorrow
+      '2026-10-29', // eight days back
+      '0000-01-01',
+      '+002026-11-05',
+      ['2026-11-05', '2026-11-04'],
+    ];
+    for (const raw of bad) expect(boardDay(raw, NIGHT, TZ), String(raw)).toBe('2026-11-06');
+    // Friday is tomorrow in Toronto
+    expect(boardDay('2026-11-06', NIGHT, 'America/Toronto')).toBe('2026-11-05');
+  });
+});
+
+describe('earlierShiftLink', () => {
+  const NIGHT = new Date('2026-11-06T01:00:00Z'); // 02:00 on Friday in Tunis
+
+  it("calls yesterday's running timer last night's shift", () => {
+    const link = earlierShiftLink('fr', '2026-11-05', NIGHT, TZ);
+    expect(link).toEqual({
+      href: '/today?day=2026-11-05',
+      text: "Le poste de nuit d'hier est encore en cours — voir",
+    });
+    expect(earlierShiftLink('en', '2026-11-05', NIGHT, TZ)!.text).toBe(
+      "Last night's shift is still running — view",
+    );
+  });
+
+  it('names an older day by its date, and leaves out days the board cannot show', () => {
+    expect(earlierShiftLink('fr', '2026-11-03', NIGHT, TZ)).toEqual({
+      href: '/today?day=2026-11-03',
+      text: 'Un pointage du mardi 3 novembre est encore en cours — voir',
+    });
+    expect(earlierShiftLink('en', '2026-11-03', NIGHT, TZ)!.text).toBe(
+      'A timer from Tuesday 3 November is still running — view',
+    );
+    expect(earlierShiftLink('en', '2026-10-20', NIGHT, TZ)).toBeNull();
+    expect(earlierShiftLink('en', null, NIGHT, TZ)).toBeNull();
+  });
+});
+
+describe('todoMore', () => {
+  it('counts the items left out, plural-aware', () => {
+    expect(todoMore('fr', 5, 6)).toBe('et 1 autre');
+    expect(todoMore('fr', 5, 8)).toBe('et 3 autres');
+    expect(todoMore('en', 5, 6)).toBe('and 1 more');
+    expect(todoMore('en', 5, 9)).toBe('and 4 more');
+  });
+
+  it('is null when everything is shown', () => {
+    expect(todoMore('fr', 5, 5)).toBeNull();
+    expect(todoMore('en', 0, 0)).toBeNull();
   });
 });

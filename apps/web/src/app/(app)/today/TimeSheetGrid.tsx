@@ -20,7 +20,7 @@ interface Props {
   board: Board;
   locale: Locale;
   viewerMembershipId: string;
-  /** The current instant, when the board is today's: draws the now-line. */
+  /** The current instant: the now-line is drawn where it falls on the axis. */
   now: string | null;
   /** Ruled but empty rows under the people, for a company nobody has joined yet. */
   blankRows?: number;

@@ -1,19 +1,25 @@
 import { Fragment, type ReactNode } from 'react';
 import { formatClock, formatPercent, t, type Locale } from '@quart/shared';
 import type { TodoItem } from '@/server/board';
-import { fillParts, formatSince } from './view';
+import { fillParts, formatSince, todoMore } from './view';
 import s from './today.module.css';
 
-/** "À traiter": people who haven't clocked in, and low activity over the last two hours. */
+/**
+ * "À traiter": people who haven't clocked in, and low activity over the last two hours. The
+ * board sends the first few items; `total` counts them all, for the "et 2 autres" line.
+ */
 export function TodoList({
   items,
+  total,
   locale,
   timezone,
 }: {
   items: TodoItem[];
+  total: number;
   locale: Locale;
   timezone: string;
 }) {
+  const more = todoMore(locale, items.length, total);
   return (
     <aside aria-labelledby="todo-title">
       <h2 className={s.todoTitle} id="todo-title">
@@ -30,6 +36,7 @@ export function TodoList({
           ))}
         </ul>
       )}
+      {more && <p className={s.todoMore}>{more}</p>}
     </aside>
   );
 }

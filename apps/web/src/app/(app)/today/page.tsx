@@ -10,7 +10,7 @@ import { getCompanyName } from '../data';
 import { AutoRefresh } from './AutoRefresh';
 import { Legend, TimeSheetGrid } from './TimeSheetGrid';
 import { TodoList } from './TodoList';
-import { buildSummary, isAlone } from './view';
+import { boardDay, buildSummary, earlierShiftLink, isAlone, todayIn } from './view';
 import s from './today.module.css';
 
 /** Ruled lines under the owner's own row while nobody else has joined. */
@@ -23,12 +23,21 @@ export async function generateMetadata(): Promise<Metadata> {
 /**
  * Today (design A, "Time clock"). Managers see everyone they may see and the To do list;
  * employees see their own line only (getBoard scopes it) and no To do list.
+ *
+ * `?day=YYYY-MM-DD` shows one of the last seven days instead (a night shift still running after
+ * midnight lives on the day it started); anything else shows today.
  */
-export default async function TodayPage() {
+export default async function TodayPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ day?: string | string[] }>;
+}) {
   const viewer = await requireWebViewer();
   const { locale } = viewer;
   const now = new Date();
-  const board = await getBoard(await getDb(), viewer, { now });
+  const day = boardDay((await searchParams).day, now, viewer.timezone);
+  const isToday = day === todayIn(now, viewer.timezone);
+  const board = await getBoard(await getDb(), viewer, { day, now });
 
   const employee = viewer.role === 'employee';
   const alone = roleCan(viewer.role, 'people.manage') && isAlone(board.rows, viewer.membershipId);
@@ -40,8 +49,9 @@ export default async function TodayPage() {
   } else {
     lede = buildSummary(locale, board.counts);
   }
-  // You don't need to follow up on yourself.
-  const todo = board.todo.filter((item) => item.membershipId !== viewer.membershipId);
+  const shift = isToday
+    ? earlierShiftLink(locale, board.earlierRunningDay, now, viewer.timezone)
+    : null;
 
   return (
     <>
@@ -49,6 +59,20 @@ export default async function TodayPage() {
         <div>
           <h1 className={s.title}>{formatLongDate(locale, board.day)}</h1>
           <p className={s.lede}>{lede}</p>
+          {shift && (
+            <p className={s.aside}>
+              <Link className={s.shift} href={shift.href}>
+                {shift.text}
+              </Link>
+            </p>
+          )}
+          {!isToday && (
+            <p className={s.aside}>
+              <Link href="/today">
+                {t(locale, 'today.backToToday')}
+              </Link>
+            </p>
+          )}
         </div>
         <div className={s.switch} role="group" aria-label={t(locale, 'range.label')}>
           <span className={s.on} aria-current="true">
@@ -89,7 +113,14 @@ export default async function TodayPage() {
           </div>
           <Legend locale={locale} />
         </div>
-        {!employee && <TodoList items={todo} locale={locale} timezone={board.timezone} />}
+        {!employee && (
+          <TodoList
+            items={board.todo}
+            total={board.todoTotal}
+            locale={locale}
+            timezone={board.timezone}
+          />
+        )}
       </div>
 
       <AutoRefresh />

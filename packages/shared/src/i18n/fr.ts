@@ -30,6 +30,13 @@ export const fr: Messages = {
     todoLateDetail: 'Début prévu à {time}.',
     todoLow: "{name} : {activity} d'activité depuis {since}.",
     todoTeamAverage: "Moyenne de l'équipe : {value}",
+    todoMore: {
+      one: 'et {count} autre',
+      many: 'et {count} autres',
+    },
+    nightShift: "Le poste de nuit d'hier est encore en cours — voir",
+    earlierShift: 'Un pointage du {date} est encore en cours — voir',
+    backToToday: "Revenir à aujourd'hui",
     lateNote: 'Début prévu à {time}, aucun pointage',
     startNote: 'Début prévu à {time}',
     stoppedNote: 'Arrêt à {time}',

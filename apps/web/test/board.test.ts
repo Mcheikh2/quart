@@ -25,6 +25,7 @@ import {
   users,
   type Membership,
 } from '@/server/db/schema';
+import { nowPct } from '@/app/(app)/today/view';
 import { createTestDb } from './helpers/db';
 import {
   addTeamManager,
@@ -302,6 +303,20 @@ describe('Today board', () => {
       expect(past.rows.some((r) => r.status === 'working')).toBe(false);
       expect(localDateTime(past.axis.start)).toBe('2026-11-04T08:00');
       expect(localDateTime(past.axis.end)).toBe('2026-11-04T20:00');
+      expect(past.earlierRunningDay).toBeNull();
+    });
+
+    it('a past day lists nobody as late in To do, though their rows still say so', async () => {
+      const past = await getBoard(db, viewerFor(ids.owner), { day: '2026-11-04', now: NOW });
+      // Wednesday was a work day nobody clocked in on.
+      expect(rowOf(past, ids.people.nour.id).status).toBe('late');
+      expect(past.todo).toEqual([]);
+      expect(past.todoTotal).toBe(0);
+      // Today's board still lists them.
+      expect(board.todo.map((t) => [t.kind, t.membershipId])).toContainEqual([
+        'late',
+        ids.people.nour.id,
+      ]);
     });
 
     it('rejects a malformed day', async () => {
@@ -461,6 +476,62 @@ describe('Today board', () => {
       expect(wednesday.workedSeconds).toBe(8 * 3600);
     });
 
+    it('a night worker at 02:00: today points to the shift’s day, whose board has the bar and the now-line', async () => {
+      const { company, owner, ids } = await smallCompany({ schedule: true });
+      const night = await addPerson(company.id, { name: 'Omar Night' });
+      await addMemberSchedule(company.id, night.id, {
+        weekdays: [1, 2, 3, 4, 5, 6, 7],
+        startMinute: 22 * 60,
+        endMinute: 6 * 60,
+      });
+      await addEntry(ids, night.id, '2026-11-05T21:00:00Z', null, '2026-11-05');
+      const now = new Date('2026-11-06T01:00:00Z'); // 02:00 on Friday in Tunis
+      const viewer = viewerFor(owner);
+
+      const today = await getBoard(db, viewer, { now });
+      expect(today.day).toBe('2026-11-06');
+      expect(rowOf(today, night.id).status).toBe('working');
+      expect(today.earlierRunningDay).toBe('2026-11-05');
+      // The now-line has its place on today's axis, six hours before the usual 08:00.
+      expect(localDateTime(today.axis.start)).toBe('2026-11-06T02:00');
+      expect(nowPct(today.axis, now.toISOString())).not.toBeNull();
+
+      // ?day=2026-11-05: the shift's bar runs to now, and so does the axis.
+      const yesterday = await getBoard(db, viewer, { day: '2026-11-05', now });
+      expect(yesterday.earlierRunningDay).toBeNull();
+      expect(rowOf(yesterday, night.id).segments).toEqual([
+        { start: '2026-11-05T21:00:00.000Z', end: now.toISOString(), kind: 'work' },
+      ]);
+      expect(nowPct(yesterday.axis, now.toISOString())).not.toBeNull();
+      // Its late To-dos would be stale news: that day is over for the day staff.
+      expect(yesterday.todo.filter((t) => t.kind === 'late')).toEqual([]);
+    });
+
+    it('only the latest earlier day still running is pointed to', async () => {
+      const { company, owner, ids } = await smallCompany();
+      const a = await addPerson(company.id, { name: 'Forgot Monday' });
+      const b = await addPerson(company.id, { name: 'Night Wednesday' });
+      await addEntry(ids, a.id, '2026-11-02T08:00:00Z', null, '2026-11-02');
+      await addEntry(ids, b.id, '2026-11-04T21:00:00Z', null, '2026-11-04');
+      const board = await getBoard(db, viewerFor(owner), { now: NOW });
+      expect(board.earlierRunningDay).toBe('2026-11-04');
+      // A timer running on a later day (a far zone's tomorrow) is not an earlier shift.
+      const c = await addPerson(company.id, { name: 'Tokyo Tomorrow', timezone: 'Asia/Tokyo' });
+      await db.delete(timeEntries).where(isNull(timeEntries.endedAt));
+      await addEntry(ids, c.id, '2026-11-05T13:00:00Z', null, '2026-11-06');
+      expect((await getBoard(db, viewerFor(owner), { now: NOW })).earlierRunningDay).toBeNull();
+    });
+
+    it('before 08:00 with nobody in yet, the axis still reaches back to now', async () => {
+      const { owner } = await smallCompany({ schedule: true });
+      const now = new Date('2026-11-05T05:30:00Z'); // 06:30 on Thursday in Tunis
+      const board = await getBoard(db, viewerFor(owner), { now });
+      expect(board.rows.every((r) => r.segments.length === 0)).toBe(true);
+      expect(localDateTime(board.axis.start)).toBe('2026-11-05T06:00');
+      expect(localDateTime(board.axis.end)).toBe('2026-11-05T20:00');
+      expect(nowPct(board.axis, now.toISOString())).not.toBeNull();
+    });
+
     it('a Tokyo member who started their next day is working for a Tunis viewer at 23:30', async () => {
       const { company, owner, ids } = await smallCompany({ schedule: true });
       const tokyo = await addPerson(company.id, { name: 'Yui Sato', timezone: 'Asia/Tokyo' });
@@ -494,8 +565,11 @@ describe('Today board', () => {
       expect(board.rows.map((r) => r.membershipId).sort()).toEqual(
         [ids.people.sara.id, ids.people.karim.id, manager.id].sort(),
       );
-      // The manager's own row counts too: no shift started, so late.
-      expect(board.todo.map((t) => t.membershipId)).toEqual([manager.id]);
+      // The manager's own row counts too: no shift started, so late. But nobody gets a To-do
+      // about themselves.
+      expect(rowOf(board, manager.id).status).toBe('late');
+      expect(board.todo).toEqual([]);
+      expect(board.todoTotal).toBe(0);
     });
 
     it('employee sees only own row', async () => {
@@ -504,7 +578,8 @@ describe('Today board', () => {
       expect(board.rows.map((r) => r.membershipId)).toEqual([ids.people.amine.id]);
       expect(board.counts).toEqual({ working: 1, stopped: 0, late: 0, not_started: 0, off: 0 });
       expect(board.teamActivity).toBe(board.rows[0]!.activity);
-      expect(board.todo.map((t) => t.kind)).toEqual(['low_activity']);
+      // Amine's own low activity is not a To-do for Amine.
+      expect(board.todo).toEqual([]);
     });
 
     it('never shows another company', async () => {
@@ -541,9 +616,9 @@ describe('Today board', () => {
       expect(row.activity).toBeNull();
       expect(row.teams).toEqual([]);
       expect(board.teamActivity).toBeNull();
-      expect(board.todo).toEqual([
-        { kind: 'late', membershipId: owner!.id, name: 'Seule Personne', expectedStart: row.expectedStart },
-      ]);
+      // Late, but nobody gets a To-do about themselves.
+      expect(board.todo).toEqual([]);
+      expect(board.todoTotal).toBe(0);
       expect(board.axis).toEqual({
         start: '2026-11-05T07:00:00.000Z',
         end: '2026-11-05T19:00:00.000Z',
@@ -698,23 +773,43 @@ describe('Today board', () => {
       if (item.kind !== 'low_activity') throw new Error('unreachable');
       expect(item.activity).toBeCloseTo(0.1, 10);
       expect(item.sinceMinutes).toBe(LOW_ACTIVITY_WINDOW_MINUTES);
+      // Slow Thirty didn't fit: the page says "and 1 more".
+      expect(board.todoTotal).toBe(6);
+
+      // An admin due at 07:00 who hasn't clocked in either is never listed to themselves, and
+      // is dropped before the cap, so the same five still fit.
+      const admin = await addPerson(company.id, { name: 'Aaron Admin', role: 'admin' });
+      await addMemberSchedule(company.id, admin.id, {
+        weekdays: [1, 2, 3, 4, 5],
+        startMinute: 7 * 60,
+        endMinute: 16 * 60,
+      });
+      const own = await getBoard(db, viewerFor(admin), { now: NOW });
+      expect(own.todo.map((t) => t.name)).toEqual(['Dora', 'Ali', 'Bea', 'Cyril', 'Slow Ten']);
+      expect(own.todoTotal).toBe(6);
+      // The owner sees the admin first, and one more item left over.
+      const owners = await getBoard(db, viewerFor(owner), { now: NOW });
+      expect(owners.todo[0]).toMatchObject({ kind: 'late', membershipId: admin.id });
+      expect(owners.todoTotal).toBe(7);
     });
 
     it('needs an hour of tracked time in the window', async () => {
       const company = await insertCompany(db, { timezone: TZ });
       const owner = await addPerson(company.id, { name: 'Owner', role: 'owner' });
+      // Not the viewer: nobody gets a To-do about themselves.
+      const slow = await addPerson(company.id, { name: 'Sam Slow' });
       const [project] = await db
         .insert(projects)
         .values({ companyId: company.id, name: 'P' })
         .returning();
       const ids = { companyId: company.id, projectId: project!.id };
       // 50 minutes of 0 % activity: not enough to judge.
-      const entry = await addEntry(ids, owner.id, '2026-11-05T12:40:00Z', null);
+      const entry = await addEntry(ids, slow.id, '2026-11-05T12:40:00Z', null);
       const blocks = [];
       for (let i = 0; i < 5; i++) {
         blocks.push({
           companyId: company.id,
-          membershipId: owner.id,
+          membershipId: slow.id,
           timeEntryId: entry,
           blockStart: new Date(Date.parse('2026-11-05T12:40:00Z') + i * 10 * MIN),
           workDay: DAY,
@@ -727,7 +822,7 @@ describe('Today board', () => {
       }
       await db.insert(activityBlocks).values(blocks);
       const board = await getBoard(db, viewerFor(owner), { now: NOW });
-      expect(board.rows[0]!.activity).toBe(0);
+      expect(rowOf(board, slow.id).activity).toBe(0);
       expect(board.todo).toEqual([]);
 
       // One more block makes it an hour: now it is due, measured over the 52 minutes tracked.

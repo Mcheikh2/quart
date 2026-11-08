@@ -1,11 +1,13 @@
 /**
- * Pure helpers that turn a Board into what the Today screen draws: positions along the time
- * axis, hour labels, the summary sentence and the row notes. No React, no I/O.
+ * Pure helpers for the Today screen: which day it shows, and what it draws from a Board
+ * (positions along the time axis, hour labels, the summary sentence, the row notes, the link to
+ * a shift still running). No React, no I/O.
  */
 import { DateTime } from 'luxon';
 import {
   formatClock,
   formatDuration,
+  formatLongDate,
   formatPercent,
   t,
   type Locale,
@@ -17,6 +19,62 @@ import {
   type BoardRow,
   type BoardStatus,
 } from '@/server/board';
+import { plural } from '../plural';
+
+/** How far back `/today?day=` reaches, in days. */
+export const MAX_DAYS_BACK = 7;
+const DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+
+/** The viewer's date at `now`, as YYYY-MM-DD. */
+export function todayIn(now: Date, zone: string): string {
+  return DateTime.fromJSDate(now, { zone }).toISODate()!;
+}
+
+/**
+ * The day `/today?day=` shows: the one asked for when it is a real date from today back to
+ * MAX_DAYS_BACK days ago on the viewer's clock, else today. Never throws.
+ */
+export function boardDay(raw: unknown, now: Date, zone: string): string {
+  const today = todayIn(now, zone);
+  if (typeof raw !== 'string' || !DAY_PATTERN.test(raw)) return today;
+  // An impossible date such as 2026-02-30 is invalid; a valid one reads back as itself.
+  const asked = DateTime.fromISO(raw, { zone });
+  if (!asked.isValid || asked.toISODate() !== raw) return today;
+  const earliest = DateTime.fromISO(today, { zone }).minus({ days: MAX_DAYS_BACK }).toISODate()!;
+  // ISO dates compare as strings.
+  return raw >= earliest && raw <= today ? raw : today;
+}
+
+/**
+ * The line on today's board that leads to an earlier day whose timer still runs: "Le poste de
+ * nuit d'hier est encore en cours — voir" for yesterday, the date for an older day. Null when
+ * there is none, or when the board can't show that day.
+ */
+export function earlierShiftLink(
+  locale: Locale,
+  day: string | null,
+  now: Date,
+  zone: string,
+): { href: string; text: string } | null {
+  if (day === null || boardDay(day, now, zone) !== day) return null;
+  const yesterday = DateTime.fromISO(todayIn(now, zone), { zone }).minus({ days: 1 }).toISODate();
+  let text: string;
+  if (day === yesterday) {
+    text = t(locale, 'today.nightShift');
+  } else {
+    const date = formatLongDate(locale, day);
+    // Inside a French sentence the weekday takes no capital.
+    const inline = locale === 'fr' ? date.charAt(0).toLowerCase() + date.slice(1) : date;
+    text = t(locale, 'today.earlierShift', { date: inline });
+  }
+  return { href: `/today?day=${day}`, text };
+}
+
+/** "et 2 autres" / "and 2 more" under a To do list that shows `shown` of `total`, else null. */
+export function todoMore(locale: Locale, shown: number, total: number): string | null {
+  const rest = total - shown;
+  return rest > 0 ? plural(locale, rest, 'today.todoMore.one', 'today.todoMore.many') : null;
+}
 
 export interface Axis {
   start: string;

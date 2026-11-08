@@ -93,7 +93,18 @@ export interface Board {
   timezone: string;
   axis: { start: string; end: string };
   rows: BoardRow[];
+  /**
+   * The first TODO_LIMIT items, never about the viewer. Late items only on the board of the
+   * current day: on another day they are history, not something to follow up.
+   */
   todo: TodoItem[];
+  /** How many items there are before the cap, so the page can say "and 2 more". */
+  todoTotal: number;
+  /**
+   * On the current day's board, the latest earlier work day with a timer still running (last
+   * night's shift, past midnight), whose own board shows that shift's bar. Else null.
+   */
+  earlierRunningDay: string | null;
   counts: Record<BoardStatus, number>;
   /** Mean of the rows' non-null activities. */
   teamActivity: number | null;
@@ -276,13 +287,21 @@ export async function getBoard(
   const nowOnDay = now >= midnight.toMillis() && now < midnight.plus({ days: 1 }).toMillis();
 
   const built: Built[] = [];
+  let earlierRunningDay: string | null = null;
   for (const person of people) {
     const own = entriesOf.get(person.id) ?? [];
     // Everything but the status counts the board day's entries only.
     const entries = own.filter((e) => e.workDay === day);
     // A timer of another work day (a night shift from yesterday, a far zone's tomorrow) still
     // means working right now, but only on the board of the day it is now.
-    const runningElsewhere = nowOnDay && own.some((e) => e.workDay !== day && !e.endedAt);
+    const elsewhere = nowOnDay ? own.filter((e) => e.workDay !== day && !e.endedAt) : [];
+    const runningElsewhere = elsewhere.length > 0;
+    for (const e of elsewhere) {
+      // ISO dates compare as strings; a later day (a far zone's tomorrow) is not a past shift.
+      if (e.workDay < day && (earlierRunningDay === null || e.workDay > earlierRunningDay)) {
+        earlierRunningDay = e.workDay;
+      }
+    }
     // Deactivated people stay on the days they worked, and only those.
     if (person.status !== 'active' && entries.length === 0) continue;
 
@@ -363,8 +382,9 @@ export async function getBoard(
     ? activities.reduce((s, a) => s + a, 0) / activities.length
     : null;
 
+  // Nobody needs a To-do about themselves; dropped before the cap so the list stays full.
   const late: Array<Extract<TodoItem, { kind: 'late' }>> = rows
-    .filter((r) => r.status === 'late')
+    .filter((r) => nowOnDay && r.status === 'late' && r.membershipId !== viewer.membershipId)
     .map((r) => ({
       kind: 'late' as const,
       membershipId: r.membershipId,
@@ -378,7 +398,10 @@ export async function getBoard(
     );
   const low: Array<Extract<TodoItem, { kind: 'low_activity' }>> = built
     .flatMap(({ row, window: w }) =>
-      w && w.tracked >= LOW_ACTIVITY_MIN_TRACKED_SECONDS && w.activity < LOW_ACTIVITY_THRESHOLD
+      row.membershipId !== viewer.membershipId &&
+      w &&
+      w.tracked >= LOW_ACTIVITY_MIN_TRACKED_SECONDS &&
+      w.activity < LOW_ACTIVITY_THRESHOLD
         ? [
             {
               kind: 'low_activity' as const,
@@ -400,12 +423,15 @@ export async function getBoard(
   >;
   for (const r of rows) counts[r.status]++;
 
+  const todo = [...late, ...low];
   return {
     day,
     timezone: zone,
     axis: axisFor(midnight, built, nowOnDay ? now : null),
     rows,
-    todo: [...late, ...low].slice(0, TODO_LIMIT),
+    todo: todo.slice(0, TODO_LIMIT),
+    todoTotal: todo.length,
+    earlierRunningDay,
     counts,
     teamActivity,
   };
@@ -448,10 +474,11 @@ function recentActivity(
 }
 
 /**
- * On the viewer's clock: from the earliest of the expected starts, the segment starts and 08:00,
- * floored to the hour, to the latest of the expected ends, the segment ends, now and 20:00,
- * ceiled to the hour. `now` is null unless it is on the day itself, so a past day keeps its
- * own hours.
+ * On the viewer's clock: from the earliest of the expected starts, the segment starts, now and
+ * 08:00, floored to the hour, to the latest of the expected ends, the segment ends, now and
+ * 20:00, ceiled to the hour, so the now-line always has its place (at 02:00 as at 21:00). `now`
+ * is null unless it is on the day itself, so a past day keeps its own hours; a bar still running
+ * there reaches now anyway.
  */
 function axisFor(
   midnight: DateTime,
@@ -468,7 +495,10 @@ function axisFor(
       ends.push(s.end);
     }
   }
-  if (now !== null) ends.push(now);
+  if (now !== null) {
+    starts.push(now);
+    ends.push(now);
+  }
 
   const zone = midnight.zone;
   const start = DateTime.fromMillis(Math.min(...starts), { zone }).startOf('hour');

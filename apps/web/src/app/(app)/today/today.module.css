@@ -23,6 +23,34 @@
   margin: 8px 0 0;
   color: var(--pencil);
 }
+/* a second line under the summary: another day of the board */
+.aside {
+  margin: 10px 0 0;
+  font-size: 13.5px;
+}
+.aside a {
+  color: var(--ink);
+  text-decoration: underline;
+  text-decoration-color: var(--rule-2);
+  text-underline-offset: 3px;
+}
+.aside a:hover {
+  text-decoration-color: currentColor;
+}
+/* a shift running right now: the now-line's red tick in front of it */
+.shift {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  font-weight: 600;
+}
+.shift::before {
+  content: '';
+  flex: none;
+  width: 2px;
+  height: 15px;
+  background: var(--red);
+}
 .switch {
   display: flex;
   flex: none;
@@ -350,6 +378,11 @@
   display: block;
   margin-top: 3px;
   color: var(--pencil);
+}
+.todoMore {
+  margin: 2px 0 0 17px;
+  color: var(--pencil);
+  font-size: 13px;
 }
 
 @media (max-width: 960px) {
