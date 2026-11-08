@@ -88,7 +88,13 @@ async function existingById(tx: Db, viewer: Viewer, id: string): Promise<Screens
   return row;
 }
 
-/** The viewer's entry that contains `at` (a running one counts up to now), if any. */
+/** A live (not deleted) row that was registered with this block and instant. */
+const samePayload = (row: ScreenshotRow, blockStart: Date, takenAt: Date) =>
+  !row.deletedAt &&
+  row.blockStart.getTime() === blockStart.getTime() &&
+  row.takenAt.getTime() === takenAt.getTime();
+
+/** The viewer's entry that contains `at` (a running one extends to now plus the clock skew), if any. */
 async function entryAt(
   db: Db,
   viewer: Viewer,
@@ -107,7 +113,7 @@ async function entryAt(
       ),
     )
     .limit(1);
-  if (!entry || (entry.endedAt === null && at.getTime() > now.getTime())) return null;
+  if (!entry || (entry.endedAt === null && at.getTime() > now.getTime() + CLOCK_SKEW_MS)) return null;
   return entry;
 }
 
@@ -170,7 +176,12 @@ export async function requestScreenshotUpload(
   await db.transaction(async (tx) => {
     await lockMember(tx, viewer.membershipId);
     const limit = await writableSettings(tx, viewer);
-    if (await existingById(tx, viewer, id)) return; // already registered: a retry
+    // Never hand out links for an id that exists: they would overwrite its image or orphan keys.
+    const existing = await existingById(tx, viewer, id);
+    if (existing) {
+      if (!samePayload(existing, blockStart, takenAt)) throw validation();
+      throw new AppError('screenshot_registered', 409);
+    }
     await assertTiming(tx, viewer, blockStart, takenAt, now);
     if ((await countInBlock(tx, viewer, blockStart)) >= limit) {
       throw new AppError('screenshot_limit', 409);

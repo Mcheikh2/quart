@@ -167,6 +167,29 @@ describe('screenshots', () => {
     expect(row!.takenAt.toISOString()).toBe(TAKEN);
   });
 
+  it('upload-url for a registered id never returns upload links', async () => {
+    const { viewer } = await setup();
+    const { r } = await fullFlow(viewer);
+    store.puts.length = 0;
+    expect(await code(requestScreenshotUpload(db, viewer, r, NOW))).toBe('screenshot_registered:409');
+    // another payload for the same id: validation, and still no links
+    const other = { ...r, blockStart: '2026-11-05T13:30:00.000Z', takenAt: '2026-11-05T13:31:00.000Z' };
+    expect(await code(requestScreenshotUpload(db, viewer, other, NOW))).toBe('validation:422');
+    expect(await code(requestScreenshotUpload(db, viewer, { ...r, takenAt: '2026-11-05T13:28:00.000Z' }, NOW))).toBe('validation:422');
+    // a soft-deleted id
+    await db.update(screenshots).set({ deletedAt: NOW }).where(eq(screenshots.id, r.screenshotId));
+    expect(await code(requestScreenshotUpload(db, viewer, r, NOW))).toBe('validation:422');
+    expect(store.puts).toEqual([]);
+  });
+
+  it('a running entry extends to now plus the clock skew', async () => {
+    const { viewer } = await setup();
+    const ok = upReq({ blockStart: '2026-11-05T13:40:00.000Z', takenAt: '2026-11-05T13:47:00.000Z' });
+    expect(await code(requestScreenshotUpload(db, viewer, ok, NOW))).toBe('ok');
+    const late = upReq({ blockStart: '2026-11-05T13:50:00.000Z', takenAt: '2026-11-05T13:51:00.000Z' });
+    expect(await code(requestScreenshotUpload(db, viewer, late, NOW))).toBe('validation:422');
+  });
+
   it('register is idempotent', async () => {
     const { viewer } = await setup();
     const { r, dto } = await fullFlow(viewer);

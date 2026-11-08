@@ -15,7 +15,8 @@ export type AppErrorCode =
   | 'last_owner'
   | 'role_not_manager'
   | 'screenshots_disabled'
-  | 'screenshot_limit';
+  | 'screenshot_limit'
+  | 'screenshot_registered';
 
 export class AppError extends Error {
   constructor(

@@ -175,7 +175,10 @@ export const MAX_THUMB_BYTES = 200_000;
  *    `screenshotId`, the 10-minute `blockStart`, the `takenAt` instant and both byte sizes). The
  *    answer holds two signed links, valid for 10 minutes. Errors: 403 `screenshots_disabled`
  *    (the company setting is 0), 403 `company_read_only`, 409 `screenshot_limit` (the block
- *    already holds the allowed count), 422 `validation` (`takenAt` outside the block or outside
+ *    already holds the allowed count), 409 `screenshot_registered` (this id is already
+ *    stored with the same block and instant: skip the upload and call register, which is idempotent
+ *    and returns the screenshot; no links are ever issued for a stored id), 422 `validation`
+ *    (also a stored or deleted id with another payload; `takenAt` outside the block or outside
  *    every entry of the person, in the future, sizes above the limits), 404 `not_found` (the id
  *    belongs to someone else).
  * 2. `PUT` the WebP bytes to each link, sending the returned headers as they are.
