@@ -22,8 +22,7 @@ export const PUT = apiRoute<{ params: Promise<{ token: string }> }>(async (req, 
   } catch {
     throw new AppError('forbidden', 403);
   }
-  const type = (req.headers.get('content-type') ?? '').split(';')[0]!.trim().toLowerCase();
-  if (type !== p.contentType) throw new AppError('forbidden', 403);
+  if (req.headers.get('content-type') !== p.contentType) throw new AppError('forbidden', 403);
   const declared = Number(req.headers.get('content-length'));
   if (Number.isFinite(declared) && declared > p.maxBytes) throw new AppError('payload_too_large', 413);
   await writeLocalObject(p.key, req.body, p.maxBytes);

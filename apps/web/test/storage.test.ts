@@ -89,6 +89,11 @@ describe('local store', () => {
     expect((await put(get, bytes)).status).toBe(403);
   });
 
+  it('content-type with parameters -> 403', async () => {
+    const { url } = await getObjectStore().presignPut(key, { contentType: 'image/webp', maxBytes: 2000, expiresInSeconds: 60 });
+    expect((await put(url, bytes, { 'Content-Type': 'image/webp; charset=x' })).status).toBe(403);
+  });
+
   it('key with .. rejected', async () => {
     const store = getObjectStore();
     const bad = `${U}/${U}/../${U}.webp`;
@@ -141,9 +146,13 @@ describe('s3 store', () => {
     expect(up.url).toContain('quart-test');
     expect(up.url).toContain(key);
     expect(up.url).toContain('X-Amz-Signature');
+    const q = new URL(up.url).searchParams;
+    expect([...q.keys()].filter((k) => k.toLowerCase().startsWith('x-amz-checksum') || k.toLowerCase() === 'x-amz-sdk-checksum-algorithm')).toEqual([]);
+    expect(q.get('X-Amz-SignedHeaders')).toBe('content-type;host');
     expect(up.headers['Content-Type']).toBe('image/webp');
     const get = await store.presignGet(key, 60);
     expect(get).toContain('quart-test');
     expect(get).toContain(key);
+    expect(new URL(get).searchParams.get('response-content-type')).toBe('image/webp');
   });
 });
