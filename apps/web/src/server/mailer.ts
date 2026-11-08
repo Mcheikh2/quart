@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
+import { APP_URL } from '@/server/env';
 
 export interface MailMessage {
   to: string;
@@ -8,7 +9,7 @@ export interface MailMessage {
   text: string;
 }
 
-export const APP_URL = (process.env.APP_URL ?? 'http://localhost:3000').replace(/\/+$/, '');
+export { APP_URL };
 
 /**
  * Dev/test transport: writes the message as JSON into the outbox directory

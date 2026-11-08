@@ -1,7 +1,7 @@
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import type { PgDatabase, PgQueryResultHKT } from 'drizzle-orm/pg-core';
+import { packageRoot } from '@/server/package-root';
 import * as schema from './schema';
 
 /**
@@ -11,21 +11,6 @@ import * as schema from './schema';
  * returns `{ rows }`, postgres-js returns an array); prefer the query builder.
  */
 export type Db = PgDatabase<PgQueryResultHKT, typeof schema>;
-
-/** Walks up from this file to the `@quart/web` package root. */
-function packageRoot(): string {
-  let dir = dirname(fileURLToPath(import.meta.url));
-  for (;;) {
-    const pkg = join(dir, 'package.json');
-    if (existsSync(pkg)) {
-      const name = (JSON.parse(readFileSync(pkg, 'utf8')) as { name?: string }).name;
-      if (name === '@quart/web') return dir;
-    }
-    const parent = dirname(dir);
-    if (parent === dir) throw new Error('Could not locate the @quart/web package root');
-    dir = parent;
-  }
-}
 
 /** Which driver a connection string selects, kept so migrations can match it. */
 const drivers = new WeakMap<object, { driver: 'pglite' | 'postgres'; close: () => Promise<void> }>();

@@ -18,7 +18,7 @@ export type AppErrorCode =
 export class AppError extends Error {
   constructor(
     public code: AppErrorCode | (string & {}),
-    public status: 400 | 401 | 403 | 404 | 409 | 422,
+    public status: 400 | 401 | 403 | 404 | 409 | 413 | 422,
   ) {
     super(code);
     this.name = 'AppError';
