@@ -18,16 +18,24 @@ function backPath(req: Request): string {
   return '/';
 }
 
+/** Same-host Origin passes; "null" only with Sec-Fetch-Site: same-origin; anything else is refused. */
+function originAllowed(req: Request): boolean {
+  const origin = req.headers.get('origin');
+  if (!origin) return true;
+  if (origin === 'null') return req.headers.get('sec-fetch-site') === 'same-origin';
+  try {
+    return new URL(origin).host === new URL(req.url).host;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * POST { locale } (JSON or form): sets the quart_locale cookie for logged-out pages and, when
  * logged in, also saves it on the user.
  */
 export async function POST(req: Request) {
-  // Pages with Referrer-Policy: no-referrer (the invite page) post with the literal Origin "null".
-  const origin = req.headers.get('origin');
-  if (origin && origin !== 'null' && new URL(origin).host !== new URL(req.url).host) {
-    return NextResponse.json({ error: 'forbidden' }, { status: 403 });
-  }
+  if (!originAllowed(req)) return NextResponse.json({ error: 'forbidden' }, { status: 403 });
 
   const isForm = !(req.headers.get('content-type') ?? '').includes('application/json');
   let locale: unknown;

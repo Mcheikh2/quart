@@ -13,7 +13,7 @@ import s from '../../auth.module.css';
 export async function generateMetadata(): Promise<Metadata> {
   return {
     title: t(await getRequestLocale(), 'auth.invite.title'),
-    referrer: 'no-referrer',
+    referrer: 'same-origin',
     robots: { index: false, follow: false },
   };
 }
