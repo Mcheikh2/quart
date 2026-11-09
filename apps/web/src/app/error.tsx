@@ -22,6 +22,8 @@ export default function ErrorPage({ error, retry }: { error: unknown; retry: () 
           <button type="button" className={s.btn} onClick={() => retry()}>
             {t(locale, 'errorPage.retry')}
           </button>
+          {/* a plain link, a full reload: the router may be what failed */}
+          {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
           <a className={`${s.btn} ${s.ghost}`} href="/">
             {t(locale, 'errorPage.home')}
           </a>

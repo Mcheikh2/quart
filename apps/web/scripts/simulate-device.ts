@@ -51,6 +51,8 @@ async function main(): Promise<void> {
     throw new Error(`--minutes must be between 1 and ${MAX_MINUTES} (7 days)`);
   }
 
+  // Read by call() below before the login assigns it, so it cannot be a const.
+  // eslint-disable-next-line prefer-const
   let token: string | undefined;
   async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
     const res = await fetch(`${base}/api/v1${path}`, {

@@ -28,6 +28,7 @@ export function StatusPage({
     <div className={s.shell}>
       <header className={s.top}>
         {/* a plain link: the error pages may render without the router */}
+        {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
         <a className={s.logo} href="/">
           Quart
         </a>
