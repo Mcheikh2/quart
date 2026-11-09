@@ -10,6 +10,8 @@
  * - Re-runnable: it replaces the company whose owner is owner@demo.quart, and deletes only users
  *   with the demo's own @demo.quart addresses (see scripts/demo.ts for the safety rules).
  * - `--tz` picks the company's time zone, e.g. one where it is mid-afternoon right now.
+ * - With local storage (STORAGE_DRIVER=local, the default) each demo screenshot gets a placeholder
+ *   image under STORAGE_LOCAL_DIR, and the replaced demo's images are deleted.
  */
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
@@ -25,6 +27,7 @@ import {
   assertSeedTarget,
   seedDemo,
 } from './demo';
+import { storeDemoImages } from './demo-images';
 
 const DEFAULT_ZONE = 'Africa/Tunis';
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -52,11 +55,12 @@ async function main(): Promise<void> {
   try {
     await runMigrations(db);
     const now = new Date();
-    const { day, replaced } = await seedDemo(db, {
+    const { day, replaced, objects } = await seedDemo(db, {
       now,
       timezone,
       passwordHash: await hashPassword(DEMO_PASSWORD),
     });
+    const images = await storeDemoImages(objects);
 
     const local = DateTime.fromJSDate(now, { zone: timezone });
     const clock = local.toFormat('HH:mm');
@@ -66,6 +70,10 @@ async function main(): Promise<void> {
       '  Open      http://localhost:3000/login',
       `  Owner     ${DEMO_OWNER_EMAIL} / ${DEMO_PASSWORD}`,
       `  Employee  ${DEMO_EMPLOYEE_EMAIL} / ${DEMO_PASSWORD}`,
+      '',
+      images.stored
+        ? `${images.written} demo screenshots, each with a placeholder image in local storage.`
+        : 'STORAGE_DRIVER is not local: the demo screenshots have no images.',
       '',
     ];
     if (local.hour < 10 || local.hour >= 19) {

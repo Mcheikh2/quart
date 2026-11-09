@@ -1,7 +1,14 @@
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { eq, inArray } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { MAX_SCREENSHOT_BYTES, MAX_THUMB_BYTES } from '@quart/shared';
 import { closeDb, type Db } from '@/server/db/client';
-import { companies, memberships, sessions, users } from '@/server/db/schema';
+import { companies, memberships, screenshots, sessions, users } from '@/server/db/schema';
+import { listOwnScreenshots } from '@/server/screenshots';
+import { getObjectStore, setObjectStoreForTests } from '@/server/storage/object-store';
+import { storeDemoImages } from '../scripts/demo-images';
 import {
   DEMO_COMPANY_NAME,
   DEMO_EMAILS,
@@ -11,7 +18,7 @@ import {
   seedDemo,
 } from '../scripts/demo';
 import { createTestDb } from './helpers/db';
-import { insertCompany, insertMembership, insertUser } from './helpers/factories';
+import { insertCompany, insertMembership, insertUser, viewerFor } from './helpers/factories';
 import { MOCKUP_DAY } from './fixtures/mockup-day';
 
 describe('assertSeedTarget', () => {
@@ -152,5 +159,100 @@ describe('seedDemo', () => {
     expect(outside.sort()).toEqual(['bystander@example.com', 'mehdi@medina-digital.tn']);
     const demoUsers = await db.select().from(users).where(inArray(users.email, [...DEMO_EMAILS]));
     expect(demoUsers).toHaveLength(DEMO_EMAILS.length);
+  });
+});
+
+describe('seedDemo screenshots', () => {
+  // The real local store, in a temp folder: it applies the storage key check the API does.
+  const saved = {
+    driver: process.env.STORAGE_DRIVER,
+    dir: process.env.STORAGE_LOCAL_DIR,
+    secret: process.env.STORAGE_SIGNING_SECRET,
+  };
+  const restore = (name: string, value: string | undefined) => {
+    if (value === undefined) delete process.env[name];
+    else process.env[name] = value;
+  };
+  let db: Db;
+  let dir: string;
+  beforeEach(async () => {
+    db = await createTestDb();
+    dir = mkdtempSync(join(tmpdir(), 'quart-test-demo-objects-'));
+    process.env.STORAGE_DRIVER = 'local';
+    process.env.STORAGE_LOCAL_DIR = dir;
+    process.env.STORAGE_SIGNING_SECRET = 'test-secret';
+    setObjectStoreForTests(null);
+  });
+  afterEach(async () => {
+    await closeDb(db);
+    setObjectStoreForTests(null);
+    restore('STORAGE_DRIVER', saved.driver);
+    restore('STORAGE_LOCAL_DIR', saved.dir);
+    restore('STORAGE_SIGNING_SECRET', saved.secret);
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  const opts = { now: MOCKUP_DAY.now, timezone: MOCKUP_DAY.timezone, passwordHash: 'hash' };
+
+  it('the seeded screenshots list without error through listOwnScreenshots', async () => {
+    const { ids, day } = await seedDemo(db, opts);
+    for (const membership of [ids.people.sara, ids.people.hedi]) {
+      const shots = await listOwnScreenshots(db, viewerFor(membership), day, MOCKUP_DAY.now);
+      expect(shots.length).toBeGreaterThan(0);
+      for (const shot of shots) expect(shot.thumbUrl).toContain('/api/v1/files/');
+    }
+  });
+
+  const keysOf = (companyId: string) =>
+    db
+      .select({ key: screenshots.storageKey, thumbKey: screenshots.thumbKey })
+      .from(screenshots)
+      .where(eq(screenshots.companyId, companyId));
+  const isWebp = (bytes: Buffer) =>
+    bytes.subarray(0, 4).toString('latin1') === 'RIFF' &&
+    bytes.subarray(8, 12).toString('latin1') === 'WEBP';
+
+  it('stores a small WebP image and thumbnail for each seeded screenshot, with local storage', async () => {
+    const { ids, objects } = await seedDemo(db, opts);
+    const rows = await keysOf(ids.companyId);
+    expect(rows.length).toBeGreaterThan(0);
+    expect(objects.write.map((o) => o.key).sort()).toEqual(rows.map((r) => r.key).sort());
+
+    expect(await storeDemoImages(objects)).toEqual({ stored: true, written: rows.length, removed: 0 });
+    const store = getObjectStore();
+    for (const { key, thumbKey } of rows) {
+      const full = readFileSync(join(dir, key));
+      const thumb = readFileSync(join(dir, thumbKey));
+      expect(isWebp(full) && isWebp(thumb)).toBe(true);
+      expect(full.length).toBeLessThanOrEqual(MAX_SCREENSHOT_BYTES);
+      expect(thumb.length).toBeLessThanOrEqual(MAX_THUMB_BYTES);
+      // what registering a real upload checks
+      expect((await store.head(key))?.bytes).toBe(full.length);
+      expect((await store.head(thumbKey))?.bytes).toBe(thumb.length);
+    }
+  });
+
+  it("re-seeding removes the replaced demo's images", async () => {
+    const first = await seedDemo(db, opts);
+    await storeDemoImages(first.objects);
+    const old = await keysOf(first.ids.companyId);
+
+    const second = await seedDemo(db, opts);
+    expect(second.objects.remove.sort()).toEqual(old.flatMap((r) => [r.key, r.thumbKey]).sort());
+    expect(await storeDemoImages(second.objects)).toMatchObject({ removed: old.length * 2 });
+
+    for (const { key, thumbKey } of old) {
+      expect(existsSync(join(dir, key)) || existsSync(join(dir, thumbKey))).toBe(false);
+    }
+    for (const { key } of await keysOf(second.ids.companyId)) {
+      expect(existsSync(join(dir, key))).toBe(true);
+    }
+  });
+
+  it('writes nothing unless STORAGE_DRIVER is local', async () => {
+    const { objects } = await seedDemo(db, opts);
+    process.env.STORAGE_DRIVER = 's3';
+    expect(await storeDemoImages(objects)).toEqual({ stored: false, written: 0, removed: 0 });
+    expect(readdirSync(dir)).toEqual([]);
   });
 });
