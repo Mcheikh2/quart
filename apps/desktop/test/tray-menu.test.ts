@@ -115,7 +115,7 @@ describe('tray menu model', () => {
     })
   })
 
-  it('icons: the full mark while tracking, the hollow disc otherwise, per taskbar theme; templates on macOS', async () => {
+  it('icons: the full mark while tracking, the dial alone otherwise, per taskbar theme; templates on macOS', async () => {
     expect(trayIconFile('tracking', 'windows', false)).toBe('win-on-light.png')
     expect(trayIconFile('tracking', 'windows', true)).toBe('win-on-dark.png')
     expect(trayIconFile('stopped', 'windows', false)).toBe('win-off-light.png')

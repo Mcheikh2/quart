@@ -3,7 +3,7 @@
  * the words come from `tray-menu.ts` (pure, tested); this file only hands them to Electron.
  *
  * - Left-click opens the window (Windows); the menu opens on right-click, or on click on macOS.
- * - The icon follows the state: the full mark while tracking, the hollow disc otherwise.
+ * - The icon follows the state: the full mark while tracking, the dial alone otherwise.
  *   Windows gets the variant for its taskbar theme and switches when the theme changes; macOS
  *   uses template images and shows the elapsed time next to the icon while tracking.
  */

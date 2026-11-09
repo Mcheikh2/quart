@@ -5,8 +5,10 @@
  *   pnpm --filter @quart/desktop icons
  *
  * Sources: tray-{on,off}-16.svg and tray-{on,off}-32.svg, drawn on their pixel grids in graphite
- * (#131A26) and cobalt (#2340F0). `on` is the full mark (tracking); `off` is the hollow disc
- * with no quarter (stopped or logged out). Re-run after the mark changes (Plan 3 Task 1).
+ * (#131A26) and cobalt (#2340F0). `on` is the 16 px mark (brand/mark-16.svg: the open dial plus the
+ * lifted cobalt quarter) while tracking; `off` is the dial alone, with no quarter (stopped or logged out).
+ * The two differ in shape, not only in colour, because macOS template images turn the cobalt black.
+ * Re-run after the mark changes.
  *
  * Output, in resources/icons/:
  * - Windows, which never recolours tray icons, so both taskbar themes are shipped:

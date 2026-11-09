@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quart mark refinement</title>
+<style>
+@font-face{font-family:"Instrument Sans";src:url("../../../packages/ui-tokens/fonts/InstrumentSans-Variable.woff2") format("woff2");font-weight:400 700;font-stretch:75% 100%;font-display:swap}
+:root{--paper:#FFFFFF;--frost:#F2F4F7;--rule:#E2E6EC;--rule2:#C9D0DA;--steel:#5B6577;--ink:#131A26;--cobalt:#2340F0;--cobalt-d:#1A31C9;--wash:#EDF0FE;
+  --m-ink:#131A26;--m-cob:#2340F0}
+*{box-sizing:border-box}
+body{margin:0;background:var(--frost);color:var(--ink);font:400 14px/20px "Instrument Sans",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+.wrap{max-width:1200px;margin:0 auto;padding:40px 24px 64px}
+h1{font-size:32px;line-height:36px;font-weight:600;letter-spacing:-.025em;font-stretch:92%;margin:0 0 12px}
+h2{font-size:20px;line-height:24px;font-weight:600;letter-spacing:-.01em;margin:0 0 4px}
+h3{font-size:14px;line-height:20px;font-weight:600;margin:0}
+p{margin:0;max-width:72ch}
+.lede{color:var(--steel);font-size:15px;line-height:22px}
+.lede b{color:var(--ink);font-weight:600}
+.n{font-variant-numeric:tabular-nums;font-stretch:82%}
+.sheet{background:var(--paper);border:1px solid var(--rule);border-radius:10px;margin-top:24px;overflow:hidden}
+.sheet>header{padding:20px 24px 16px;border-bottom:1px solid var(--rule)}
+.sheet>header p{color:var(--steel);font-size:13px;line-height:19px}
+.paper{--m-ink:#131A26;--m-cob:#2340F0;background:var(--paper);color:var(--steel)}
+.ink{--m-ink:#FFFFFF;--m-cob:#5C74FF;background:var(--ink);color:#AEB6C4}
+svg.m{display:block;flex:none}
+/* before and after */
+.ba{display:grid;grid-template-columns:120px 1fr}
+.ba>div{border-bottom:1px solid var(--rule)}
+.ba>div:nth-last-child(-n+2){border-bottom:0}
+.ba .lbl{padding:20px 24px;font-weight:600;display:flex;flex-direction:column;justify-content:flex-end;gap:2px}
+.ba .lbl span{font-weight:400;color:var(--steel);font-size:12px;line-height:16px}
+.ba .lbl.ink span{color:#AEB6C4}
+.sizes{display:flex;align-items:flex-end;gap:40px;padding:24px;flex-wrap:wrap}
+.sizes figure{margin:0;display:flex;flex-direction:column;align-items:center;gap:8px}
+.sizes figcaption{font-size:12px;line-height:16px;font-variant-numeric:tabular-nums;font-stretch:82%}
+/* candidates */
+.cands{display:grid;grid-template-columns:repeat(3,1fr)}
+.cand{padding:24px;border-right:1px solid var(--rule);display:flex;flex-direction:column;gap:16px}
+.cand:last-child{border-right:0}
+.cand.shipped{background:linear-gradient(var(--wash),var(--wash)) top/100% 3px no-repeat}
+.cand header{display:flex;align-items:center;gap:8px}
+.tag{font-size:12px;line-height:16px;font-weight:600;color:var(--cobalt-d);background:var(--wash);border-radius:4px;padding:2px 6px}
+.hero{display:grid;place-items:center;padding:12px 0}
+.minis>div{display:flex;align-items:center;gap:16px;padding:12px 16px;border-radius:6px}
+.minis>div+div{margin-top:8px}
+.minis canvas{margin-left:auto}
+canvas.z{image-rendering:pixelated;display:block;border-radius:2px}
+canvas.z.paper{box-shadow:0 0 0 1px var(--rule)}
+dl{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;margin:0;font-size:13px;line-height:19px}
+dt{color:var(--steel)}
+dd{margin:0;font-weight:600}
+.cand p{font-size:13px;line-height:19px;color:var(--steel)}
+/* 16 px */
+.sixteen{display:grid;grid-template-columns:repeat(3,1fr)}
+.sixteen>div{padding:24px;border-right:1px solid var(--rule);display:flex;flex-direction:column;gap:12px}
+.sixteen>div:last-child{border-right:0}
+.pair{display:flex;gap:12px;align-items:center;padding:12px 16px;border-radius:6px}
+.pair svg.m{margin-right:4px}
+.note{font-size:13px;line-height:19px;color:var(--steel)}
+/* wordmark */
+.wm{display:grid;grid-template-columns:1fr 1fr}
+.wm>div{padding:24px;border-right:1px solid var(--rule)}
+.wm>div:last-child{border-right:0}
+.big{padding:24px 0 8px}
+.bar{display:flex;align-items:center;height:56px;padding:0 24px;border:1px solid var(--rule);border-radius:6px;gap:32px;margin-top:12px;background:var(--paper)}
+.bar .tabs{display:flex;align-self:stretch;gap:24px;color:var(--steel);font-size:14px}
+.bar .tabs>*{display:flex;align-items:center}
+.bar .tabs b{color:var(--ink);font-weight:600;box-shadow:inset 0 -2px 0 var(--cobalt)}
+.oldlogo{display:flex;align-items:center;gap:8px;font-weight:650;font-size:21px;letter-spacing:-.03em;font-stretch:88%}
+.wbar{display:flex;align-items:center;height:36px;padding:0 12px;border-radius:6px;background:var(--paper);border:1px solid var(--rule);margin-top:12px;gap:6px;font-weight:650;font-size:15px;letter-spacing:-.03em;font-stretch:88%}
+.cap{font-size:12px;line-height:16px;color:var(--steel);margin-top:16px}
+/* tray */
+.trays{display:grid;grid-template-columns:repeat(4,1fr)}
+.trays>div{padding:20px 24px;border-right:1px solid var(--rule);display:flex;flex-direction:column;gap:10px}
+.trays>div:last-child{border-right:0}
+.strip{display:flex;align-items:center;gap:14px;padding:12px 14px;border-radius:6px}
+.strip.wl{background:#F3F3F3}
+.strip.wd{background:#1F1F1F}
+.strip.ml{background:#ECECEC}
+.strip.md{background:#2B2B2D}
+img.px{image-rendering:pixelated;display:block}
+img.tpl-l{opacity:.85}
+img.tpl-d{filter:invert(1);opacity:.9}
+.strip small{font-size:12px;color:var(--steel);min-width:22px}
+.strip.wd small,.strip.md small{color:#9AA3B2}
+/* tiles and tab */
+.tiles{display:flex;gap:24px;align-items:flex-end;padding:24px;flex-wrap:wrap}
+.tile{border-radius:22%;background:var(--paper);box-shadow:0 0 0 1px var(--rule2);display:grid;place-items:center}
+.tile.dk{background:var(--ink);box-shadow:none}
+.tab{display:flex;align-items:center;gap:8px;height:34px;padding:0 12px;border-radius:8px 8px 0 0;font:400 12px/16px system-ui,sans-serif;width:220px}
+.tab.l{background:#FFFFFF;color:#1F1F1F;box-shadow:0 0 0 1px var(--rule)}
+.tab.d{background:#35363A;color:#E8EAED}
+.tab img{display:block}
+@media (max-width:900px){.cands,.sixteen,.wm,.trays{grid-template-columns:1fr}.cand,.sixteen>div,.wm>div,.trays>div{border-right:0;border-bottom:1px solid var(--rule)}.ba{grid-template-columns:1fr}.sizes{gap:20px}}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="k-old" viewBox="0 0 32 32"><path d="M14.5 6.5A10.5 10.5 0 1 0 25 17H14.5z" fill="var(--m-ink)"/><path d="M17.5 14V3a11 11 0 0 1 11 11z" fill="var(--m-cob)"/></symbol>
+  <symbol id="k-a" viewBox="0 0 32 32"><path d="M26.5 16.5A11 11 0 1 1 15.5 5.5" fill="none" stroke="var(--m-ink)" stroke-width="3"/><path d="M15.5 27.5V24M4.5 16.5H8M14.5 5.5V9M26.5 17.5H23" fill="none" stroke="var(--m-ink)" stroke-width="2"/><path d="M17 15V3A12 12 0 0 1 29 15Z" fill="var(--m-cob)"/></symbol>
+  <symbol id="k-a16" viewBox="0 0 32 32"><path d="M24 18A10 10 0 1 1 14 8" fill="none" stroke="var(--m-ink)" stroke-width="4"/><path d="M13 8V14" fill="none" stroke="var(--m-ink)" stroke-width="2"/><path d="M16 16V4A12 12 0 0 1 28 16Z" fill="var(--m-cob)"/></symbol>
+  <symbol id="k-a16all" viewBox="0 0 32 32"><path d="M24 18A10 10 0 1 1 14 8" fill="none" stroke="var(--m-ink)" stroke-width="4"/><path d="M13 8V14M13 28V24M4 19H8M24 19H20" fill="none" stroke="var(--m-ink)" stroke-width="2"/><path d="M16 16V4A12 12 0 0 1 28 16Z" fill="var(--m-cob)"/></symbol>
+  <symbol id="k-b" viewBox="0 0 32 32"><path d="M27.5 16A11.5 11.5 0 1 1 4.5 16A11.5 11.5 0 1 1 27.5 16" fill="none" stroke="var(--m-ink)" stroke-width="3"/><path d="M16 27.5V24M4.5 16H8M16 4.5V8M27.5 16H24" fill="none" stroke="var(--m-ink)" stroke-width="2"/><path d="M17.5 14.5V8.25A6.25 6.25 0 0 1 23.75 14.5Z" fill="var(--m-cob)"/></symbol>
+  <symbol id="k-c" viewBox="0 0 32 32"><path d="M26.5 16.5A11 11 0 1 1 15.5 5.5" fill="none" stroke="var(--m-ink)" stroke-width="3"/><path d="M15.5 27.5V24M4.5 16.5H8M14.5 5.5V9M26.5 17.5H23" fill="none" stroke="var(--m-ink)" stroke-width="2"/><path d="M25.026 22L22.428 20.5M21 26.026L19.5 23.428M10 26.026L11.5 23.428M5.974 22L8.572 20.5M5.974 11L8.572 12.5M10 6.974L11.5 9.572" fill="none" stroke="var(--m-ink)" stroke-width="1.25"/><path d="M17 15V3A12 12 0 0 1 29 15Z" fill="var(--m-cob)"/></symbol>
+</svg>
+<div class="wrap">
+  <h1>The quarter-hour mark, refined</h1>
+  <p class="lede">The first mark, a filled disc with its first quarter lifted out, reads as a pie chart. The refinement keeps the quarter hour and draws a clock dial instead: <b>an open ink ring with ticks at 12, 3, 6 and 9, and the first quarter lifted out in cobalt</b>. Three candidates are below; A ships.</p>
+
+  <section class="sheet" id="before-after">
+    <header><h2>Before and after</h2><p>At 16, 24, 32, 64 and 128 px, on paper and on ink. At 16 px the new mark uses its pixel-snapped variant (see "At 16 px").</p></header>
+    <div class="ba">
+      <div class="lbl paper">Before<span>Paper</span></div><div class="sizes paper"><figure><svg class="m " viewBox="0 0 32 32" width="16" height="16" aria-hidden="true"><use href="#k-old"/></svg><figcaption>16</figcaption></figure><figure><svg class="m " viewBox="0 0 32 32" width="24" height="24" aria-hidden="true"><use href="#k-old"/></svg><figcaption>24</figcaption></figure><figure><svg class="m " viewBox="0 0 32 32" width="32" height="32" aria-hidden="true"><use href="#k-old"/></svg><figcaption>32</figcaption></figure><figure><svg class="m " viewBox="0 0 32 32" width="64" height="64" aria-hidden="true"><use href="#k-old"/></svg><figcaption>64</figcaption></figure><figure><svg class="m " viewBox="0 0 32 32" width="128" height="128" aria-hidden="true"><use href="#k-old"/></svg><figcaption>128</figcaption></figure></div>
+      <div class="lbl paper">After<span>Paper</span></div><div class="sizes paper"><figure><svg class="m " viewBox="0 0 32 32" width="16" height="16" aria-hidden="true"><use href="#k-a16"/></svg><figcaption>16</figcaption></figure><figure><svg class="m " viewBox="0 0 32 32" width="24" height="24" aria-hidden="true"><use href="#k-a"/></svg><figcaption>24</figcaption></figure><figure><svg class="m " viewBox="0 0 32 32" width="32" height="32" aria-hidden="true"><use href="#k-a"/></svg><figcaption>32</figcaption></figure><figure><svg class="m " viewBox="0 0 32 32" width="64" height="64" aria-hidden="true"><use href="#k-a"/></svg><figcaption>64</figcaption></figure><figure><svg class="m " viewBox="0 0 32 32" width="128" height="128" aria-hidden="true"><use href="#k-a"/></svg><figcaption>128</figcaption></figure></div>
+      <div class="lbl ink">Before<span>Ink</span></div><div class="sizes ink"><figure><svg class="m " viewBox="0 0 32 32" width="16" height="16" aria-hidden="true"><use href="#k-old"/></svg><figcaption>16</figcaption></figure><figure><svg class="m " viewBox="0 0 32 32" width="24" height="24" aria-hidden="true"><use href="#k-old"/></svg><figcaption>24</figcaption></figure><figure><svg class="m " viewBox="0 0 32 32" width="32" height="32" aria-hidden="true"><use href="#k-old"/></svg><figcaption>32</figcaption></figure><figure><svg class="m " viewBox="0 0 32 32" width="64" height="64" aria-hidden="true"><use href="#k-old"/></svg><figcaption>64</figcaption></figure><figure><svg class="m " viewBox="0 0 32 32" width="128" height="128" aria-hidden="true"><use href="#k-old"/></svg><figcaption>128</figcaption></figure></div>
+      <div class="lbl ink">After<span>Ink</span></div><div class="sizes ink"><figure><svg class="m " viewBox="0 0 32 32" width="16" height="16" aria-hidden="true"><use href="#k-a16"/></svg><figcaption>16</figcaption></figure><figure><svg class="m " viewBox="0 0 32 32" width="24" height="24" aria-hidden="true"><use href="#k-a"/></svg><figcaption>24</figcaption></figure><figure><svg class="m " viewBox="0 0 32 32" width="32" height="32" aria-hidden="true"><use href="#k-a"/></svg><figcaption>32</figcaption></figure><figure><svg class="m " viewBox="0 0 32 32" width="64" height="64" aria-hidden="true"><use href="#k-a"/></svg><figcaption>64</figcaption></figure><figure><svg class="m " viewBox="0 0 32 32" width="128" height="128" aria-hidden="true"><use href="#k-a"/></svg><figcaption>128</figcaption></figure></div>
+    </div>
+  </section>
+
+  <section class="sheet" id="candidates">
+    <header><h2>Three candidates</h2><p>Judged in this order: legibility at 16 px, then how clearly it reads as a clock dial or a ruler, then how distinctive it is. The small squares are the 16 px render at 3×.</p></header>
+    <div class="cands">
+      <article class="cand shipped">
+        <header><h3>A. Open dial, lifted quarter</h3><span class="tag">Shipped</span></header>
+        <div class="hero"><svg class="m " viewBox="0 0 32 32" width="128" height="128" aria-hidden="true"><use href="#k-a"/></svg></div>
+        <div class="minis">
+          <div class="paper"><svg class="m " viewBox="0 0 32 32" width="16" height="16" aria-hidden="true"><use href="#k-a"/></svg><svg class="m " viewBox="0 0 32 32" width="24" height="24" aria-hidden="true"><use href="#k-a"/></svg><svg class="m " viewBox="0 0 32 32" width="32" height="32" aria-hidden="true"><use href="#k-a"/></svg><canvas class="z paper" data-mark="a" data-px="16" data-k="3" width="16" height="16" style="width:48px;height:48px"></canvas></div>
+          <div class="ink"><svg class="m " viewBox="0 0 32 32" width="16" height="16" aria-hidden="true"><use href="#k-a"/></svg><svg class="m " viewBox="0 0 32 32" width="24" height="24" aria-hidden="true"><use href="#k-a"/></svg><svg class="m " viewBox="0 0 32 32" width="32" height="32" aria-hidden="true"><use href="#k-a"/></svg><canvas class="z ink" data-mark="a" data-px="16" data-k="3" width="16" height="16" style="width:48px;height:48px"></canvas></div>
+        </div>
+        <dl><dt>16 px</dt><dd>Clear: ring plus a solid quarter</dd><dt>Reads as</dt><dd>A dial with its first quarter lifted</dd><dt>Distinctive</dt><dd>Yes: no clock icon opens like this</dd></dl>
+        <p>The quarter keeps its full size, so the cobalt stays a solid shape at 16 px, and the open ring with ticks reads as a dial, not a disc. It is also the most direct descendant of the first mark, which keeps the brand recognisable.</p>
+      </article>
+
+      <article class="cand">
+        <header><h3>B. Closed dial, quarter inside</h3></header>
+        <div class="hero"><svg class="m " viewBox="0 0 32 32" width="128" height="128" aria-hidden="true"><use href="#k-b"/></svg></div>
+        <div class="minis">
+          <div class="paper"><svg class="m " viewBox="0 0 32 32" width="16" height="16" aria-hidden="true"><use href="#k-b"/></svg><svg class="m " viewBox="0 0 32 32" width="24" height="24" aria-hidden="true"><use href="#k-b"/></svg><svg class="m " viewBox="0 0 32 32" width="32" height="32" aria-hidden="true"><use href="#k-b"/></svg><canvas class="z paper" data-mark="b" data-px="16" data-k="3" width="16" height="16" style="width:48px;height:48px"></canvas></div>
+          <div class="ink"><svg class="m " viewBox="0 0 32 32" width="16" height="16" aria-hidden="true"><use href="#k-b"/></svg><svg class="m " viewBox="0 0 32 32" width="24" height="24" aria-hidden="true"><use href="#k-b"/></svg><svg class="m " viewBox="0 0 32 32" width="32" height="32" aria-hidden="true"><use href="#k-b"/></svg><canvas class="z ink" data-mark="b" data-px="16" data-k="3" width="16" height="16" style="width:48px;height:48px"></canvas></div>
+        </div>
+        <dl><dt>16 px</dt><dd>Weak: the quarter nearly vanishes</dd><dt>Reads as</dt><dd>A clock or timer, unmistakably</dd><dt>Distinctive</dt><dd>Low: a generic clock</dd></dl>
+        <p>The most literal clock: a timer set to fifteen minutes. But the quarter has to fit inside the face, so at 16 px it shrinks to a three-pixel speck and the mark becomes a plain ring. It also looks like any clock icon.</p>
+      </article>
+
+      <article class="cand">
+        <header><h3>C. Graduated dial</h3></header>
+        <div class="hero"><svg class="m " viewBox="0 0 32 32" width="128" height="128" aria-hidden="true"><use href="#k-c"/></svg></div>
+        <div class="minis">
+          <div class="paper"><svg class="m " viewBox="0 0 32 32" width="16" height="16" aria-hidden="true"><use href="#k-c"/></svg><svg class="m " viewBox="0 0 32 32" width="24" height="24" aria-hidden="true"><use href="#k-c"/></svg><svg class="m " viewBox="0 0 32 32" width="32" height="32" aria-hidden="true"><use href="#k-c"/></svg><canvas class="z paper" data-mark="c" data-px="16" data-k="3" width="16" height="16" style="width:48px;height:48px"></canvas></div>
+          <div class="ink"><svg class="m " viewBox="0 0 32 32" width="16" height="16" aria-hidden="true"><use href="#k-c"/></svg><svg class="m " viewBox="0 0 32 32" width="24" height="24" aria-hidden="true"><use href="#k-c"/></svg><svg class="m " viewBox="0 0 32 32" width="32" height="32" aria-hidden="true"><use href="#k-c"/></svg><canvas class="z ink" data-mark="c" data-px="16" data-k="3" width="16" height="16" style="width:48px;height:48px"></canvas></div>
+        </div>
+        <dl><dt>16 px</dt><dd>Same as A (minor ticks drop out)</dd><dt>Reads as</dt><dd>A ruler, the strongest of the three</dd><dt>Distinctive</dt><dd>Yes</dd></dl>
+        <p>Adds a graduation at every hour, so the dial reads as a ruler bent into a circle. Lovely at 64 px and up, but at 24 and 32 px the minor ticks turn the ring into a grey, fuzzy edge, and the top bar shows the mark at 24 px.</p>
+      </article>
+    </div>
+  </section>
+
+  <section class="sheet" id="sixteen">
+    <header><h2>At 16 px</h2><p>The favicon, the desktop title bar and the tray are 16 px. Below, each version at actual size and at 3×.</p></header>
+    <div class="sixteen">
+      <div><h3>mark.svg scaled down</h3>
+        <div class="pair paper"><svg class="m " viewBox="0 0 32 32" width="16" height="16" aria-hidden="true"><use href="#k-a"/></svg><canvas class="z paper" data-mark="a" data-px="16" data-k="3" width="16" height="16" style="width:48px;height:48px"></canvas></div><div class="pair ink"><svg class="m " viewBox="0 0 32 32" width="16" height="16" aria-hidden="true"><use href="#k-a"/></svg><canvas class="z ink" data-mark="a" data-px="16" data-k="3" width="16" height="16" style="width:48px;height:48px"></canvas></div>
+        <p class="note">The 1.5 px ring and the ticks at 3, 6 and 9 o'clock blur to grey, and the 1.5-unit lift becomes a 0.75 px gap that closes up.</p></div>
+      <div><h3>All ticks, snapped</h3>
+        <div class="pair paper"><svg class="m " viewBox="0 0 32 32" width="16" height="16" aria-hidden="true"><use href="#k-a16all"/></svg><canvas class="z paper" data-mark="a16all" data-px="16" data-k="3" width="16" height="16" style="width:48px;height:48px"></canvas></div><div class="pair ink"><svg class="m " viewBox="0 0 32 32" width="16" height="16" aria-hidden="true"><use href="#k-a16all"/></svg><canvas class="z ink" data-mark="a16all" data-px="16" data-k="3" width="16" height="16" style="width:48px;height:48px"></canvas></div>
+        <p class="note">Snapped to whole pixels the ticks stay sharp, but they become one-pixel notches that read as noise.</p></div>
+      <div><h3>mark-16.svg (shipped for 16 px)</h3>
+        <div class="pair paper"><svg class="m " viewBox="0 0 32 32" width="16" height="16" aria-hidden="true"><use href="#k-a16"/></svg><canvas class="z paper" data-mark="a16" data-px="16" data-k="3" width="16" height="16" style="width:48px;height:48px"></canvas></div><div class="pair ink"><svg class="m " viewBox="0 0 32 32" width="16" height="16" aria-hidden="true"><use href="#k-a16"/></svg><canvas class="z ink" data-mark="a16" data-px="16" data-k="3" width="16" height="16" style="width:48px;height:48px"></canvas></div>
+        <p class="note">A 2 px ring on whole pixels, the 12 o'clock tick only, and the quarter lifted by 1 px so the cut stays open. Used for the favicon, the title bar and the tray.</p></div>
+    </div>
+    <div class="tiles">
+      <div class="tab l"><img src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2032%2032%22%20width%3D%2232%22%20height%3D%2232%22%3E%3Cstyle%3E.i%7Bstroke%3A%23131A26%7D.c%7Bfill%3A%232340F0%7D%3C%2Fstyle%3E%3Cpath%20class%3D%22i%22%20d%3D%22M24%2018A10%2010%200%201%201%2014%208%22%20fill%3D%22none%22%20stroke-width%3D%224%22%2F%3E%3Cpath%20class%3D%22i%22%20d%3D%22M13%208V14%22%20fill%3D%22none%22%20stroke-width%3D%222%22%2F%3E%3Cpath%20class%3D%22c%22%20d%3D%22M16%2016V4A12%2012%200%200%201%2028%2016Z%22%2F%3E%3C%2Fsvg%3E%0A" width="16" height="16" alt="">Aujourd'hui · Quart</div>
+      <div class="tab d"><img src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2032%2032%22%20width%3D%2232%22%20height%3D%2232%22%3E%3Cstyle%3E.i%7Bstroke%3A%23FFFFFF%7D.c%7Bfill%3A%235C74FF%7D%40media%20(prefers-color-scheme%3A%20dark)%7B.i%7Bstroke%3A%23FFFFFF%7D.c%7Bfill%3A%235C74FF%7D%7D%3C%2Fstyle%3E%3Cpath%20class%3D%22i%22%20d%3D%22M24%2018A10%2010%200%201%201%2014%208%22%20fill%3D%22none%22%20stroke-width%3D%224%22%2F%3E%3Cpath%20class%3D%22i%22%20d%3D%22M13%208V14%22%20fill%3D%22none%22%20stroke-width%3D%222%22%2F%3E%3Cpath%20class%3D%22c%22%20d%3D%22M16%2016V4A12%2012%200%200%201%2028%2016Z%22%2F%3E%3C%2Fsvg%3E%0A" width="16" height="16" alt="">Aujourd'hui · Quart</div>
+      <span class="note">Favicon (app/icon.svg) in a light and a dark tab strip; it switches to white and light cobalt when the system is dark.</span>
+    </div>
+  </section>
+
+  <section class="sheet" id="wordmark">
+    <header><h2>Wordmark</h2><p>"quart" in Instrument Sans Semibold at 88 % width, tracked −0.03 em, outlined to paths so it renders without the font. The mark sits centred on the x-height, which puts the q's descender exactly on the dial's bottom edge.</p></header>
+    <div class="wm">
+      <div>
+        <h3>Lockup</h3>
+        <div class="big"><svg style="height:64px;width:auto;display:block" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 102.5 32" width="102.5" height="32" role="img" aria-label="Quart"><path d="M26.5 16.5A11 11 0 1 1 15.5 5.5" fill="none" stroke="#131A26" stroke-width="3"/><path d="M15.5 27.5V24M4.5 16.5H8M14.5 5.5V9M26.5 17.5H23" fill="none" stroke="#131A26" stroke-width="2"/><path d="M17 15V3A12 12 0 0 1 29 15Z" fill="#2340F0"/><path data-glyph="q" d="M52.89 29L52.89 20.24L53.25 20.32Q52.94 21.83 51.72 22.69Q50.51 23.54 48.88 23.54Q47.23 23.54 46.01 22.66Q44.79 21.78 44.15 20.14Q43.51 18.5 43.51 16.23Q43.51 13.91 44.19 12.23Q44.88 10.55 46.12 9.61Q47.37 8.67 49.08 8.67Q50.73 8.67 51.88 9.57Q53.03 10.46 53.25 12.09L53.03 12.14L53.03 8.98L56.27 8.98L56.27 29ZM50 20.8Q51.4 20.8 52.2 19.61Q53 18.42 53 16.12Q53 13.77 52.2 12.62Q51.4 11.47 50 11.47Q48.57 11.47 47.78 12.65Q46.98 13.82 46.98 16.15Q46.98 18.47 47.76 19.63Q48.55 20.8 50 20.8Z" fill="#131A26"/><path data-glyph="u" d="M62.54 23.54Q61.33 23.54 60.44 23.02Q59.54 22.5 59.07 21.57Q58.59 20.63 58.59 19.37L58.59 8.98L61.95 8.98L61.95 18.67Q61.95 19.7 62.45 20.25Q62.96 20.8 63.88 20.8Q64.75 20.8 65.38 20.36Q66.01 19.93 66.37 19.19Q66.74 18.44 66.74 17.55L67.13 20.35Q66.54 21.83 65.35 22.69Q64.16 23.54 62.54 23.54ZM66.91 23.26L66.91 20.26L66.74 20.26L66.74 8.98L70.13 8.98L70.13 23.26Z" fill="#131A26"/><path data-glyph="a" d="M79.83 23.26Q79.69 22.73 79.6 22.1Q79.52 21.47 79.52 20.63L79.41 20.63L79.41 13.32Q79.41 12.26 78.92 11.75Q78.43 11.25 77.45 11.25Q76.41 11.25 75.85 11.77Q75.29 12.28 75.21 13.21L72.1 13.21Q72.21 11.22 73.67 9.96Q75.12 8.7 77.62 8.7Q80.11 8.7 81.41 9.92Q82.71 11.14 82.71 13.46L82.71 20.63Q82.71 21.27 82.8 21.93Q82.88 22.59 83.05 23.26ZM75.63 23.54Q73.86 23.54 72.8 22.52Q71.74 21.5 71.74 19.76Q71.74 18 72.81 16.9Q73.89 15.81 76.08 15.17L80.11 13.91L80.11 16.29L77.2 17.07Q76.1 17.44 75.59 17.98Q75.07 18.53 75.07 19.4Q75.07 20.15 75.54 20.57Q76.02 20.99 76.83 20.99Q77.95 20.99 78.68 20.38Q79.41 19.76 79.41 18.81L79.74 20.77Q79.27 22.17 78.2 22.85Q77.14 23.54 75.63 23.54Z" fill="#131A26"/><path data-glyph="r" d="M85.04 23.26L85.04 8.98L88.29 8.98L88.29 12.37L88.4 12.37L88.4 23.26ZM88.4 15.28L87.98 12.42Q88.46 10.52 89.48 9.61Q90.5 8.7 91.9 8.7Q92.35 8.7 92.6 8.78L92.6 12.03Q92.49 12 92.28 11.99Q92.07 11.98 91.76 11.98Q90.11 11.98 89.26 12.77Q88.4 13.57 88.4 15.28Z" fill="#131A26"/><path data-glyph="t" d="M99.59 23.54Q97.27 23.54 96.16 22.42Q95.05 21.3 95.05 19.12L95.05 6.01L98.44 4.64L98.44 19.14Q98.44 19.98 98.9 20.42Q99.37 20.85 100.37 20.85Q100.77 20.85 101.07 20.8Q101.38 20.74 101.66 20.6L101.66 23.2Q101.35 23.37 100.81 23.46Q100.26 23.54 99.59 23.54ZM92.73 11.64L92.73 8.98L101.63 8.98L101.63 11.64Z" fill="#131A26"/></svg></div>
+        <div class="big"><svg style="height:32px;width:auto;display:block" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 102.5 32" width="102.5" height="32" role="img" aria-label="Quart"><path d="M26.5 16.5A11 11 0 1 1 15.5 5.5" fill="none" stroke="#131A26" stroke-width="3"/><path d="M15.5 27.5V24M4.5 16.5H8M14.5 5.5V9M26.5 17.5H23" fill="none" stroke="#131A26" stroke-width="2"/><path d="M17 15V3A12 12 0 0 1 29 15Z" fill="#2340F0"/><path data-glyph="q" d="M52.89 29L52.89 20.24L53.25 20.32Q52.94 21.83 51.72 22.69Q50.51 23.54 48.88 23.54Q47.23 23.54 46.01 22.66Q44.79 21.78 44.15 20.14Q43.51 18.5 43.51 16.23Q43.51 13.91 44.19 12.23Q44.88 10.55 46.12 9.61Q47.37 8.67 49.08 8.67Q50.73 8.67 51.88 9.57Q53.03 10.46 53.25 12.09L53.03 12.14L53.03 8.98L56.27 8.98L56.27 29ZM50 20.8Q51.4 20.8 52.2 19.61Q53 18.42 53 16.12Q53 13.77 52.2 12.62Q51.4 11.47 50 11.47Q48.57 11.47 47.78 12.65Q46.98 13.82 46.98 16.15Q46.98 18.47 47.76 19.63Q48.55 20.8 50 20.8Z" fill="#131A26"/><path data-glyph="u" d="M62.54 23.54Q61.33 23.54 60.44 23.02Q59.54 22.5 59.07 21.57Q58.59 20.63 58.59 19.37L58.59 8.98L61.95 8.98L61.95 18.67Q61.95 19.7 62.45 20.25Q62.96 20.8 63.88 20.8Q64.75 20.8 65.38 20.36Q66.01 19.93 66.37 19.19Q66.74 18.44 66.74 17.55L67.13 20.35Q66.54 21.83 65.35 22.69Q64.16 23.54 62.54 23.54ZM66.91 23.26L66.91 20.26L66.74 20.26L66.74 8.98L70.13 8.98L70.13 23.26Z" fill="#131A26"/><path data-glyph="a" d="M79.83 23.26Q79.69 22.73 79.6 22.1Q79.52 21.47 79.52 20.63L79.41 20.63L79.41 13.32Q79.41 12.26 78.92 11.75Q78.43 11.25 77.45 11.25Q76.41 11.25 75.85 11.77Q75.29 12.28 75.21 13.21L72.1 13.21Q72.21 11.22 73.67 9.96Q75.12 8.7 77.62 8.7Q80.11 8.7 81.41 9.92Q82.71 11.14 82.71 13.46L82.71 20.63Q82.71 21.27 82.8 21.93Q82.88 22.59 83.05 23.26ZM75.63 23.54Q73.86 23.54 72.8 22.52Q71.74 21.5 71.74 19.76Q71.74 18 72.81 16.9Q73.89 15.81 76.08 15.17L80.11 13.91L80.11 16.29L77.2 17.07Q76.1 17.44 75.59 17.98Q75.07 18.53 75.07 19.4Q75.07 20.15 75.54 20.57Q76.02 20.99 76.83 20.99Q77.95 20.99 78.68 20.38Q79.41 19.76 79.41 18.81L79.74 20.77Q79.27 22.17 78.2 22.85Q77.14 23.54 75.63 23.54Z" fill="#131A26"/><path data-glyph="r" d="M85.04 23.26L85.04 8.98L88.29 8.98L88.29 12.37L88.4 12.37L88.4 23.26ZM88.4 15.28L87.98 12.42Q88.46 10.52 89.48 9.61Q90.5 8.7 91.9 8.7Q92.35 8.7 92.6 8.78L92.6 12.03Q92.49 12 92.28 11.99Q92.07 11.98 91.76 11.98Q90.11 11.98 89.26 12.77Q88.4 13.57 88.4 15.28Z" fill="#131A26"/><path data-glyph="t" d="M99.59 23.54Q97.27 23.54 96.16 22.42Q95.05 21.3 95.05 19.12L95.05 6.01L98.44 4.64L98.44 19.14Q98.44 19.98 98.9 20.42Q99.37 20.85 100.37 20.85Q100.77 20.85 101.07 20.8Q101.38 20.74 101.66 20.6L101.66 23.2Q101.35 23.37 100.81 23.46Q100.26 23.54 99.59 23.54ZM92.73 11.64L92.73 8.98L101.63 8.98L101.63 11.64Z" fill="#131A26"/></svg></div>
+      </div>
+      <div>
+        <h3>In the top bar (24 px)</h3>
+        <div class="bar"><span class="oldlogo"><svg viewBox="0 0 32 32" width="24" height="24"><use href="#k-old"/></svg>quart</span><span class="tabs"><b>Aujourd'hui</b><span>Équipe</span><span>Projets</span></span></div>
+        <div class="bar"><svg style="height:24px;width:auto;display:block" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 102.5 32" width="102.5" height="32" role="img" aria-label="Quart"><path d="M26.5 16.5A11 11 0 1 1 15.5 5.5" fill="none" stroke="#131A26" stroke-width="3"/><path d="M15.5 27.5V24M4.5 16.5H8M14.5 5.5V9M26.5 17.5H23" fill="none" stroke="#131A26" stroke-width="2"/><path d="M17 15V3A12 12 0 0 1 29 15Z" fill="#2340F0"/><path data-glyph="q" d="M52.89 29L52.89 20.24L53.25 20.32Q52.94 21.83 51.72 22.69Q50.51 23.54 48.88 23.54Q47.23 23.54 46.01 22.66Q44.79 21.78 44.15 20.14Q43.51 18.5 43.51 16.23Q43.51 13.91 44.19 12.23Q44.88 10.55 46.12 9.61Q47.37 8.67 49.08 8.67Q50.73 8.67 51.88 9.57Q53.03 10.46 53.25 12.09L53.03 12.14L53.03 8.98L56.27 8.98L56.27 29ZM50 20.8Q51.4 20.8 52.2 19.61Q53 18.42 53 16.12Q53 13.77 52.2 12.62Q51.4 11.47 50 11.47Q48.57 11.47 47.78 12.65Q46.98 13.82 46.98 16.15Q46.98 18.47 47.76 19.63Q48.55 20.8 50 20.8Z" fill="#131A26"/><path data-glyph="u" d="M62.54 23.54Q61.33 23.54 60.44 23.02Q59.54 22.5 59.07 21.57Q58.59 20.63 58.59 19.37L58.59 8.98L61.95 8.98L61.95 18.67Q61.95 19.7 62.45 20.25Q62.96 20.8 63.88 20.8Q64.75 20.8 65.38 20.36Q66.01 19.93 66.37 19.19Q66.74 18.44 66.74 17.55L67.13 20.35Q66.54 21.83 65.35 22.69Q64.16 23.54 62.54 23.54ZM66.91 23.26L66.91 20.26L66.74 20.26L66.74 8.98L70.13 8.98L70.13 23.26Z" fill="#131A26"/><path data-glyph="a" d="M79.83 23.26Q79.69 22.73 79.6 22.1Q79.52 21.47 79.52 20.63L79.41 20.63L79.41 13.32Q79.41 12.26 78.92 11.75Q78.43 11.25 77.45 11.25Q76.41 11.25 75.85 11.77Q75.29 12.28 75.21 13.21L72.1 13.21Q72.21 11.22 73.67 9.96Q75.12 8.7 77.62 8.7Q80.11 8.7 81.41 9.92Q82.71 11.14 82.71 13.46L82.71 20.63Q82.71 21.27 82.8 21.93Q82.88 22.59 83.05 23.26ZM75.63 23.54Q73.86 23.54 72.8 22.52Q71.74 21.5 71.74 19.76Q71.74 18 72.81 16.9Q73.89 15.81 76.08 15.17L80.11 13.91L80.11 16.29L77.2 17.07Q76.1 17.44 75.59 17.98Q75.07 18.53 75.07 19.4Q75.07 20.15 75.54 20.57Q76.02 20.99 76.83 20.99Q77.95 20.99 78.68 20.38Q79.41 19.76 79.41 18.81L79.74 20.77Q79.27 22.17 78.2 22.85Q77.14 23.54 75.63 23.54Z" fill="#131A26"/><path data-glyph="r" d="M85.04 23.26L85.04 8.98L88.29 8.98L88.29 12.37L88.4 12.37L88.4 23.26ZM88.4 15.28L87.98 12.42Q88.46 10.52 89.48 9.61Q90.5 8.7 91.9 8.7Q92.35 8.7 92.6 8.78L92.6 12.03Q92.49 12 92.28 11.99Q92.07 11.98 91.76 11.98Q90.11 11.98 89.26 12.77Q88.4 13.57 88.4 15.28Z" fill="#131A26"/><path data-glyph="t" d="M99.59 23.54Q97.27 23.54 96.16 22.42Q95.05 21.3 95.05 19.12L95.05 6.01L98.44 4.64L98.44 19.14Q98.44 19.98 98.9 20.42Q99.37 20.85 100.37 20.85Q100.77 20.85 101.07 20.8Q101.38 20.74 101.66 20.6L101.66 23.2Q101.35 23.37 100.81 23.46Q100.26 23.54 99.59 23.54ZM92.73 11.64L92.73 8.98L101.63 8.98L101.63 11.64Z" fill="#131A26"/></svg><span class="tabs"><b>Aujourd'hui</b><span>Équipe</span><span>Projets</span></span></div>
+        <p class="cap">Before (live text, first mark) and after (wordmark.svg).</p>
+        <h3 style="margin-top:20px">Desktop title bar (16 px)</h3>
+        <div class="wbar"><svg viewBox="0 0 32 32" width="16" height="16"><use href="#k-old"/></svg>quart</div>
+        <div class="wbar"><svg viewBox="0 0 32 32" width="16" height="16"><use href="#k-a16"/></svg>quart</div>
+        <p class="cap">Before and after; the title bar draws the 16 px variant.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="sheet" id="tray">
+    <header><h2>Tray and menu bar</h2><p>The generated icons from apps/desktop/resources/icons, at 16 px and at 3×. "On" (tracking) is the dial plus the quarter; "off" is the dial alone. They differ in shape, so the macOS template images, which the system paints in one colour, still tell them apart.</p></header>
+    <div class="trays">
+      <div><h3>Windows, light taskbar</h3>
+        <div class="strip wl"><small>On</small><img class="px " src="../../../apps/desktop/resources/icons/win-on-light.png" width="16" height="16" alt=""><img class="px x3 " src="../../../apps/desktop/resources/icons/win-on-light.png" width="48" height="48" alt=""></div>
+        <div class="strip wl"><small>Off</small><img class="px " src="../../../apps/desktop/resources/icons/win-off-light.png" width="16" height="16" alt=""><img class="px x3 " src="../../../apps/desktop/resources/icons/win-off-light.png" width="48" height="48" alt=""></div></div>
+      <div><h3>Windows, dark taskbar</h3>
+        <div class="strip wd"><small>On</small><img class="px " src="../../../apps/desktop/resources/icons/win-on-dark.png" width="16" height="16" alt=""><img class="px x3 " src="../../../apps/desktop/resources/icons/win-on-dark.png" width="48" height="48" alt=""></div>
+        <div class="strip wd"><small>Off</small><img class="px " src="../../../apps/desktop/resources/icons/win-off-dark.png" width="16" height="16" alt=""><img class="px x3 " src="../../../apps/desktop/resources/icons/win-off-dark.png" width="48" height="48" alt=""></div></div>
+      <div><h3>macOS template, light</h3>
+        <div class="strip ml"><small>On</small><img class="px tpl-l" src="../../../apps/desktop/resources/icons/macOnTemplate.png" width="16" height="16" alt=""><img class="px x3 tpl-l" src="../../../apps/desktop/resources/icons/macOnTemplate.png" width="48" height="48" alt=""></div>
+        <div class="strip ml"><small>Off</small><img class="px tpl-l" src="../../../apps/desktop/resources/icons/macOffTemplate.png" width="16" height="16" alt=""><img class="px x3 tpl-l" src="../../../apps/desktop/resources/icons/macOffTemplate.png" width="48" height="48" alt=""></div></div>
+      <div><h3>macOS template, dark</h3>
+        <div class="strip md"><small>On</small><img class="px tpl-d" src="../../../apps/desktop/resources/icons/macOnTemplate.png" width="16" height="16" alt=""><img class="px x3 tpl-d" src="../../../apps/desktop/resources/icons/macOnTemplate.png" width="48" height="48" alt=""></div>
+        <div class="strip md"><small>Off</small><img class="px tpl-d" src="../../../apps/desktop/resources/icons/macOffTemplate.png" width="16" height="16" alt=""><img class="px x3 tpl-d" src="../../../apps/desktop/resources/icons/macOffTemplate.png" width="48" height="48" alt=""></div></div>
+    </div>
+  </section>
+
+  <section class="sheet" id="tiles">
+    <header><h2>App tiles</h2><p>As in the brand kit: the mark on a paper tile, on an ink tile, and at 16 px in a 24 px tile.</p></header>
+    <div class="tiles">
+      <div class="tile paper" style="width:56px;height:56px"><svg class="m " viewBox="0 0 32 32" width="34" height="34" aria-hidden="true"><use href="#k-a"/></svg></div>
+      <div class="tile dk ink" style="width:40px;height:40px"><svg class="m " viewBox="0 0 32 32" width="24" height="24" aria-hidden="true"><use href="#k-a"/></svg></div>
+      <div class="tile paper" style="width:24px;height:24px;border-radius:5px"><svg class="m " viewBox="0 0 32 32" width="16" height="16" aria-hidden="true"><use href="#k-a16"/></svg></div>
+    </div>
+  </section>
+</div>
+<script>
+// Rasterise each mark at its real pixel size, then show it enlarged with hard pixels.
+const MARKS = {"old":"<path d=\"M14.5 6.5A10.5 10.5 0 1 0 25 17H14.5z\" fill=\"#131A26\"/><path d=\"M17.5 14V3a11 11 0 0 1 11 11z\" fill=\"#2340F0\"/>","a":"<path d=\"M26.5 16.5A11 11 0 1 1 15.5 5.5\" fill=\"none\" stroke=\"#131A26\" stroke-width=\"3\"/><path d=\"M15.5 27.5V24M4.5 16.5H8M14.5 5.5V9M26.5 17.5H23\" fill=\"none\" stroke=\"#131A26\" stroke-width=\"2\"/><path d=\"M17 15V3A12 12 0 0 1 29 15Z\" fill=\"#2340F0\"/>","a16":"<path d=\"M24 18A10 10 0 1 1 14 8\" fill=\"none\" stroke=\"#131A26\" stroke-width=\"4\"/><path d=\"M13 8V14\" fill=\"none\" stroke=\"#131A26\" stroke-width=\"2\"/><path d=\"M16 16V4A12 12 0 0 1 28 16Z\" fill=\"#2340F0\"/>","a16all":"<path d=\"M24 18A10 10 0 1 1 14 8\" fill=\"none\" stroke=\"#131A26\" stroke-width=\"4\"/><path d=\"M13 8V14M13 28V24M4 19H8M24 19H20\" fill=\"none\" stroke=\"#131A26\" stroke-width=\"2\"/><path d=\"M16 16V4A12 12 0 0 1 28 16Z\" fill=\"#2340F0\"/>","b":"<path d=\"M27.5 16A11.5 11.5 0 1 1 4.5 16A11.5 11.5 0 1 1 27.5 16\" fill=\"none\" stroke=\"#131A26\" stroke-width=\"3\"/><path d=\"M16 27.5V24M4.5 16H8M16 4.5V8M27.5 16H24\" fill=\"none\" stroke=\"#131A26\" stroke-width=\"2\"/><path d=\"M17.5 14.5V8.25A6.25 6.25 0 0 1 23.75 14.5Z\" fill=\"#2340F0\"/>","c":"<path d=\"M26.5 16.5A11 11 0 1 1 15.5 5.5\" fill=\"none\" stroke=\"#131A26\" stroke-width=\"3\"/><path d=\"M15.5 27.5V24M4.5 16.5H8M14.5 5.5V9M26.5 17.5H23\" fill=\"none\" stroke=\"#131A26\" stroke-width=\"2\"/><path d=\"M25.026 22L22.428 20.5M21 26.026L19.5 23.428M10 26.026L11.5 23.428M5.974 22L8.572 20.5M5.974 11L8.572 12.5M10 6.974L11.5 9.572\" fill=\"none\" stroke=\"#131A26\" stroke-width=\"1.25\"/><path d=\"M17 15V3A12 12 0 0 1 29 15Z\" fill=\"#2340F0\"/>"};
+const PALETTE = { paper: { ink: '#131A26', cob: '#2340F0', bg: '#FFFFFF' }, ink: { ink: '#FFFFFF', cob: '#5C74FF', bg: '#131A26' } };
+for (const cv of document.querySelectorAll('canvas.z')) {
+  const p = PALETTE[cv.classList.contains('ink') ? 'ink' : 'paper'];
+  const body = MARKS[cv.dataset.mark].replaceAll('#131A26', p.ink).replaceAll('#2340F0', p.cob);
+  const px = +cv.dataset.px;
+  const img = new Image();
+  img.onload = () => { const c = cv.getContext('2d'); c.fillStyle = p.bg; c.fillRect(0, 0, px, px); c.drawImage(img, 0, 0, px, px); };
+  img.src = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="' + px + '" height="' + px + '">' + body + '</svg>');
+}
+</script>
+</body>
+</html>

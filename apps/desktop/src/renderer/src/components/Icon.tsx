@@ -155,12 +155,27 @@ export function Icon({
   )
 }
 
-/** The quarter-hour mark (@quart/ui-tokens/brand/mark.svg). */
+/**
+ * The quarter-hour mark: an open dial with ticks and its first quarter lifted out in cobalt.
+ * Up to 16 px it draws @quart/ui-tokens/brand/mark-16.svg (snapped to the pixel grid, 12 o'clock tick only),
+ * above that brand/mark.svg. Same shapes as the brand files (test/brand-mark.test.ts).
+ */
 export function Mark({ size = 16 }: { size?: number }) {
   return (
     <svg viewBox="0 0 32 32" width={size} height={size} aria-hidden="true" focusable="false">
-      <path d="M14.5 6.5A10.5 10.5 0 1 0 25 17H14.5z" fill="var(--ink)" />
-      <path d="M17.5 14V3a11 11 0 0 1 11 11z" fill="var(--cobalt)" />
+      {size <= 16 ? (
+        <>
+          <path d="M24 18A10 10 0 1 1 14 8" fill="none" stroke="var(--ink)" strokeWidth={4} />
+          <path d="M13 8V14" fill="none" stroke="var(--ink)" strokeWidth={2} />
+          <path d="M16 16V4A12 12 0 0 1 28 16Z" fill="var(--cobalt)" />
+        </>
+      ) : (
+        <>
+          <path d="M26.5 16.5A11 11 0 1 1 15.5 5.5" fill="none" stroke="var(--ink)" strokeWidth={3} />
+          <path d="M15.5 27.5V24M4.5 16.5H8M14.5 5.5V9M26.5 17.5H23" fill="none" stroke="var(--ink)" strokeWidth={2} />
+          <path d="M17 15V3A12 12 0 0 1 29 15Z" fill="var(--cobalt)" />
+        </>
+      )}
     </svg>
   )
 }

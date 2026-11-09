@@ -54,7 +54,7 @@ export function lastProject(view: AppView): { id: string; name: string; taskId: 
 
 /**
  * The icon file in resources/icons (scripts/build-icons.mjs): the full mark while tracking, the
- * hollow disc otherwise. Windows picks the variant for its taskbar's theme; macOS uses template
+ * dial alone (no quarter) otherwise. Windows picks the variant for its taskbar's theme; macOS uses template
  * images the system tints. Electron finds the @1.25x / @1.5x / @2x siblings itself.
  */
 export function trayIconFile(state: TrayState, platform: Platform, darkTaskbar: boolean): string {
