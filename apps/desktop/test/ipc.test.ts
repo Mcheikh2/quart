@@ -64,6 +64,7 @@ describe('registerIpc', () => {
     deleteScreenshot: vi.fn(async () => ({ ok: true as const })),
     setLocale: vi.fn(async () => undefined),
     dismissNotice: vi.fn(async () => undefined),
+    runNoticeAction: vi.fn(async () => undefined),
   })
   const fakeIpc = () => {
     const map = new Map<string, (e: IpcEventLike, ...a: unknown[]) => unknown>()

@@ -19,6 +19,7 @@ import {
 import type { QuartClient } from './api/client'
 import { QuartApiError, QuartNetworkError, QuartValidationError } from './api/errors'
 import type { ScreenCapturer } from './capture/capture'
+import { macSettingsUrl, missingMacPermissions, type MacPermissionKind, type MacPermissions } from './os/mac-permissions'
 import { layoutComposite, type CompositeLayout } from './capture/composite'
 import type { EncodedShot } from './capture/encode'
 import { planShots } from './capture/schedule'
@@ -77,6 +78,10 @@ export interface TrackerDeps {
   deviceName: string
   /** The language before anyone signs in. */
   systemLocale: Locale
+  /** Reads the macOS permissions; leave out where they don't exist (Windows). */
+  checkMacPermissions?: () => MacPermissions
+  /** Opens a URL in the system (the System Settings panes); only used by the permission notice. */
+  openExternal?: (url: string) => Promise<unknown> | unknown
   log?: (message: string, error?: unknown) => void
 }
 
@@ -231,6 +236,8 @@ export class Tracker {
   private loops: Array<() => void> = []
   private sampleLoop: (() => void) | null = null
   private notices: StoredNotice[] = []
+  /** The macOS permissions found missing at the last check (screen first). */
+  private macMissing: MacPermissionKind[] = []
   private captureNoticeMuted = false
   private summary: { data: OwnSummary; at: number } | null = null
   private screenshots: ScreenshotDto[] = []
@@ -470,6 +477,49 @@ export class Tracker {
     this.emitView()
   }
 
+  /**
+   * Reads the macOS permissions again (the app regained focus, or the machine woke). It clears the
+   * permission notice once both are granted; it never adds one, because the notice answers a refused start.
+   */
+  recheckPermissions(): void {
+    if (this.disposed || !this.notices.some((n) => n.kind === 'mac_permissions')) return
+    this.refreshMacPermissions(false)
+  }
+
+  /** Runs the button of a notice: the permission notice opens the System Settings pane still missing. */
+  async runNoticeAction(id: string): Promise<void> {
+    const n = this.notices.find((x) => x.id === id)
+    if (!n || n.kind !== 'mac_permissions') return
+    const kind = this.macMissing[0] ?? 'screen'
+    try {
+      await this.deps.openExternal?.(macSettingsUrl(kind))
+    } catch (e) {
+      this.log('Could not open System Settings', e)
+    }
+  }
+
+  /** True when a start must be refused. `announce` adds the notice; a granted state always removes it. */
+  private refreshMacPermissions(announce: boolean): boolean {
+    const check = this.deps.checkMacPermissions
+    if (!check) return false
+    let missing: MacPermissionKind[]
+    try {
+      missing = missingMacPermissions(check())
+    } catch (e) {
+      // Unreadable permissions must not lock the person out of tracking.
+      this.log('Could not read the macOS permissions', e)
+      return false
+    }
+    this.macMissing = missing
+    if (missing.length === 0) {
+      this.removeNotice('mac_permissions')
+      return false
+    }
+    if (announce) this.addNotice('mac_permissions')
+    else this.emitView()
+    return true
+  }
+
   async dismissNotice(id: string): Promise<void> {
     const n = this.notices.find((x) => x.id === id)
     if (!n) return
@@ -497,7 +547,10 @@ export class Tracker {
       week: { workedSeconds: (summary?.week.workedSeconds ?? 0) + live },
       lastShot: this.signedIn ? latestShot(this.screenshots) : null,
       idlePrompt: this.prompt ? { idleSince: iso(this.prompt.idleSince) } : null,
-      notices: this.notices.map((n) => ({ id: n.id, kind: n.kind, text: this.noticeText(n, locale) })),
+      notices: this.notices.map((n) => {
+        const base = { id: n.id, kind: n.kind, text: this.noticeText(n, locale) }
+        return n.kind === 'mac_permissions' ? { ...base, action: t(locale, 'desktop.notice.openSettings') } : base
+      }),
       online: this.online,
       pending: this.session?.outbox.size() ?? 0,
     }
@@ -633,6 +686,8 @@ export class Tracker {
       this.addNotice('company_read_only')
       return
     }
+    // macOS: no tracking until Screen Recording and Accessibility are both granted.
+    if (this.refreshMacPermissions(true)) return
     this.checkProject(projectId, taskId)
     const run = (async () => {
       // Starting or switching is not an answer to an open prompt: its span is discarded first.
@@ -947,7 +1002,10 @@ export class Tracker {
       this.powerListeners.push([event, fn])
     }
     on('suspend', () => this.onSuspend(this.nowMs()))
-    on('resume', () => this.onResume(this.nowMs()))
+    on('resume', () => {
+      this.recheckPermissions()
+      this.onResume(this.nowMs())
+    })
     // A locked screen captures nothing worth keeping; idle detection handles the time.
     on('lock-screen', () => {
       this.locked = true
@@ -1574,6 +1632,15 @@ export class Tracker {
         return t(locale, 'desktop.notice.captureFailed')
       case 'account_busy':
         return t(locale, 'desktop.notice.accountBusy')
+      case 'mac_permissions':
+        return t(
+          locale,
+          this.macMissing.length > 1
+            ? 'desktop.notice.macPermissions.both'
+            : this.macMissing[0] === 'input'
+              ? 'desktop.notice.macPermissions.input'
+              : 'desktop.notice.macPermissions.screen',
+        )
       default:
         return ''
     }
@@ -1690,6 +1757,7 @@ export function trackerBridge(tracker: Tracker): BridgeHandlers {
     deleteScreenshot: (id) => tracker.deleteScreenshot(id),
     setLocale: (locale) => tracker.setLocale(locale),
     dismissNotice: (id) => tracker.dismissNotice(id),
+    runNoticeAction: (id) => tracker.runNoticeAction(id),
   }
 }
 

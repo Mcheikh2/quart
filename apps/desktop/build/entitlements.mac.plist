@@ -2,8 +2,12 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
   <dict>
-    <!-- placeholder: finalized in the signing task -->
+    <!-- Each entry is explained in docs/desktop-macos-checklist.md. Untested on a Mac: see the checklist. -->
+    <!-- V8 needs to make executable memory for JIT. Required by Electron under the hardened runtime. -->
     <key>com.apple.security.cs.allow-jit</key>
+    <true/>
+    <!-- Lets the app load native addons (uiohook-napi, sharp, get-windows) that are not signed with our team ID. -->
+    <key>com.apple.security.cs.disable-library-validation</key>
     <true/>
   </dict>
 </plist>

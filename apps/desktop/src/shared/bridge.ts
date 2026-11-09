@@ -20,12 +20,15 @@ export type NoticeKind =
   | 'outbox_corrupt'
   | 'capture_failed'
   | 'account_busy'
+  | 'mac_permissions'
 
 export interface AppNotice {
   id: string
   kind: NoticeKind
   /** Already translated into the view's locale. */
   text: string
+  /** Already translated label of the notice's button, when it has one (e.g. "Open settings"). */
+  action?: string
 }
 
 export interface AppView {
@@ -61,6 +64,8 @@ export interface QuartBridge {
   deleteScreenshot(id: string): Promise<BridgeResult>
   setLocale(l: Locale): Promise<void>
   dismissNotice(id: string): Promise<void>
+  /** Runs the notice's button (e.g. opens the macOS permission pane). */
+  runNoticeAction(id: string): Promise<void>
 }
 
 /** Every bridge method but `onView` is one `ipcMain.handle` channel. */
@@ -80,6 +85,7 @@ export const BRIDGE_COMMANDS = [
   'deleteScreenshot',
   'setLocale',
   'dismissNotice',
+  'runNoticeAction',
 ] as const satisfies readonly BridgeCommand[]
 
 // Compile-time check: the list above names every command.

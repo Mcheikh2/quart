@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { hostname } from 'node:os'
 import { join } from 'node:path'
-import { app, BrowserWindow, ipcMain, powerMonitor } from 'electron'
+import { app, BrowserWindow, desktopCapturer, ipcMain, powerMonitor, shell, systemPreferences } from 'electron'
 import { pickLocale, type Platform } from '@quart/shared'
 import { VIEW_CHANNEL } from '../shared/bridge'
 import { QuartClient } from './api/client'
@@ -11,6 +11,7 @@ import { ElectronScreenCapturer } from './capture/capture'
 import { registerIpc } from './ipc'
 import { createGetWindowsSampler } from './os/active-window'
 import { createInputHook } from './os/input-hook'
+import { checkMacPermissions } from './os/mac-permissions'
 import { Tracker, trackerBridge } from './tracker'
 import { setupUpdater } from './updater'
 import { systemClock } from './util/clock'
@@ -22,6 +23,8 @@ const DEFAULT_API_URL = 'http://localhost:3000'
 
 let tracker: Tracker | null = null
 let quitting = false
+let askedScreen = false
+let askedInput = false
 
 function createWindow(): void {
   const win = createSecureWindow({
@@ -85,7 +88,24 @@ async function startTracker(): Promise<Tracker> {
     encode: async (images, opts) => (await import('./capture/encode')).encodeShot(images, opts),
     platform,
     deviceName: hostname(),
-    systemLocale: pickLocale(app.getLocale())
+    systemLocale: pickLocale(app.getLocale()),
+    checkMacPermissions: () => {
+      const p = checkMacPermissions({ platform: process.platform, systemPreferences })
+      // Registers the app in the Screen Recording list (macOS adds it only after a first capture attempt).
+      if (p.screen === 'not-determined' && !askedScreen) {
+        askedScreen = true
+        void desktopCapturer
+          .getSources({ types: ['screen'], thumbnailSize: { width: 1, height: 1 } })
+          .catch(() => undefined)
+      }
+      // Shows the system's Accessibility prompt once; later checks never prompt.
+      if (p.input === false && !askedInput) {
+        askedInput = true
+        systemPreferences.isTrustedAccessibilityClient(true)
+      }
+      return p
+    },
+    openExternal: (url) => shell.openExternal(url)
   })
   await t.start()
   registerIpc(ipcMain, trackerBridge(t), (event) => isTrustedRendererUrl(event.senderFrame?.url ?? ''))
@@ -120,6 +140,8 @@ if (smoke) {
     }
     createWindow()
     void startUpdater()
+    // Coming back from System Settings: clear the permission notice without a restart.
+    app.on('browser-window-focus', () => tracker?.recheckPermissions())
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow()
     })

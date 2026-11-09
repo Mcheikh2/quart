@@ -23,6 +23,7 @@ export const bridgeArgs = {
   deleteScreenshot: z.tuple([idSchema]),
   setLocale: z.tuple([z.enum(['fr', 'en'])]),
   dismissNotice: z.tuple([z.string().min(1).max(64)]),
+  runNoticeAction: z.tuple([z.string().min(1).max(64)]),
 } satisfies { [C in BridgeCommand]: z.ZodType<Parameters<QuartBridge[C]>> }
 
 /** The renderer sent arguments the command doesn't take. Nothing was run. */

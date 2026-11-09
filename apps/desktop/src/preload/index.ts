@@ -30,7 +30,8 @@ const bridge: QuartBridge = {
   resolveIdle: (choice) => invoke('resolveIdle', choice),
   deleteScreenshot: (id) => invoke('deleteScreenshot', id),
   setLocale: (locale) => invoke('setLocale', locale),
-  dismissNotice: (id) => invoke('dismissNotice', id)
+  dismissNotice: (id) => invoke('dismissNotice', id),
+  runNoticeAction: (id) => invoke('runNoticeAction', id)
 }
 
 contextBridge.exposeInMainWorld('quart', bridge)

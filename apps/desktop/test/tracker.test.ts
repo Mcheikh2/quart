@@ -1133,3 +1133,105 @@ describe('Tracker: loops and view', () => {
     expect((await bridge.getView()).timer.status).toBe('stopped')
   })
 })
+
+describe('Tracker: macOS permissions', () => {
+  const GRANTED = { screen: 'granted', input: true } as const
+  let macDirs = 0
+  const bootMac = async (initial: { screen: string; input: boolean | 'n/a' }) => {
+    tokens.value = null
+    const state = { perms: initial as { screen: string; input: boolean | 'n/a' } }
+    const openExternal = vi.fn(async (_url: string) => undefined)
+    const base = deps()
+    const tr = new Tracker({
+      ...base,
+      dataDir: join(dir, `mac${++macDirs}`),
+      platform: 'macos',
+      checkMacPermissions: () => state.perms as never,
+      openExternal,
+    })
+    trackers.push(tr)
+    time.settle = () => tr.settled()
+    await tr.start()
+    expect(await tr.signIn('sara@demo.quart', 'pw')).toEqual({ ok: true })
+    await tr.settled()
+    return { tr, state, openExternal }
+  }
+
+  it('n/a on Windows: nothing changes, the timer starts without a notice', async () => {
+    const check = vi.fn(() => ({ screen: 'n/a', input: 'n/a' }) as never)
+    const tr = new Tracker({ ...deps(), checkMacPermissions: check })
+    trackers.push(tr)
+    time.settle = () => tr.settled()
+    await tr.start()
+    await tr.signIn('sara@demo.quart', 'pw')
+    await tr.settled()
+    await tr.startTimer(P1, null)
+    expect(tr.view().timer.status).toBe('running')
+    expect(tr.view().notices).toEqual([])
+  })
+
+  it('without the dep at all (the Windows default) the timer just starts', async () => {
+    const tr = await boot()
+    await tr.startTimer(P1, null)
+    expect(tr.view().timer.status).toBe('running')
+    expect(tr.view().notices).toEqual([])
+  })
+
+  it('not granted on mac blocks start with a notice that opens the right pane', async () => {
+    const { tr, openExternal } = await bootMac({ screen: 'denied', input: true })
+    await tr.startTimer(P1, null)
+    expect(tr.view().timer.status).toBe('stopped')
+    expect(hook.start).not.toHaveBeenCalled()
+    const [n] = tr.view().notices
+    expect(n).toMatchObject({ kind: 'mac_permissions', action: 'Ouvrir les réglages' })
+    expect(n!.text).toMatch(/enregistrement de l.écran/i)
+    await tr.runNoticeAction(n!.id)
+    expect(openExternal).toHaveBeenCalledWith('x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture')
+    await tr.setLocale('en')
+    expect(tr.view().notices[0]).toMatchObject({ action: 'Open settings' })
+  })
+
+  it('points at Accessibility when only input is missing, and names both when both are', async () => {
+    const a = await bootMac({ screen: 'granted', input: false })
+    await a.tr.startTimer(P1, null)
+    await a.tr.runNoticeAction('mac_permissions')
+    expect(a.openExternal).toHaveBeenCalledWith('x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility')
+    const b = await bootMac({ screen: 'not-determined', input: false })
+    await b.tr.startTimer(P1, null)
+    expect(b.tr.view().notices[0]!.text).toMatch(/accessibilité/i)
+    expect(b.tr.view().notices[0]!.text).toMatch(/écran/i)
+  })
+
+  it('granted on mac allows start', async () => {
+    const { tr } = await bootMac(GRANTED)
+    await tr.startTimer(P1, null)
+    expect(tr.view().timer.status).toBe('running')
+    expect(tr.view().notices).toEqual([])
+  })
+
+  it('re-checks when the app regains focus or the machine resumes, clearing the notice', async () => {
+    const { tr, state } = await bootMac({ screen: 'denied', input: false })
+    await tr.startTimer(P1, null)
+    expect(tr.view().notices).toHaveLength(1)
+    state.perms = { screen: 'granted', input: true }
+    tr.recheckPermissions()
+    expect(tr.view().notices).toEqual([])
+    await tr.startTimer(P1, null)
+    expect(tr.view().timer.status).toBe('running')
+  })
+
+  it('also re-checks when the machine resumes from sleep', async () => {
+    const { tr, state } = await bootMac({ screen: 'denied', input: true })
+    await tr.startTimer(P1, null)
+    expect(tr.view().notices).toHaveLength(1)
+    state.perms = GRANTED
+    power.emit('resume')
+    expect(tr.view().notices).toEqual([])
+  })
+
+  it('does not add a notice by re-checking when the person never tried to start', async () => {
+    const { tr } = await bootMac({ screen: 'denied', input: false })
+    tr.recheckPermissions()
+    expect(tr.view().notices).toEqual([])
+  })
+})

@@ -397,6 +397,12 @@ export const fr: Messages = {
       outboxCorrupt:
         'La liste des modifications en attente de synchronisation était illisible. Elle a été mise de côté et une nouvelle liste a démarré.',
       accountBusy: 'Le minuteur pourra démarrer une fois la connexion ou la déconnexion terminée.',
+      openSettings: 'Ouvrir les réglages',
+      macPermissions: {
+        screen: "Quart a besoin de l'autorisation d'enregistrement de l'écran pour suivre le temps. Autorisez-la dans les Réglages Système, puis revenez.",
+        input: "Quart a besoin de l'autorisation d'accessibilité pour compter l'activité du clavier et de la souris. Autorisez-la dans les Réglages Système, puis revenez.",
+        both: "Quart a besoin des autorisations d'enregistrement de l'écran et d'accessibilité pour suivre le temps. Autorisez-les dans les Réglages Système, puis revenez.",
+      },
       captureFailed: "Aucun écran n'a pu être capturé : cette capture a été ignorée.",
     },
     error: {
