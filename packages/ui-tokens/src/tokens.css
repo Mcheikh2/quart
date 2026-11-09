@@ -1,0 +1,55 @@
+/* Graduation design tokens. Keep in step with src/index.ts (a test checks they agree). Light only. */
+:root {
+  /* colour */
+  --paper: #FFFFFF;
+  --frost: #F2F4F7;
+  --rule: #E2E6EC;
+  --rule2: #C9D0DA;
+  --steel: #5B6577;
+  --ink: #131A26;
+  --cobalt: #2340F0;
+  --cobalt-d: #1A31C9;
+  --wash: #EDF0FE;
+  --verm: #C2410C;
+  --verm-w: #FDF0E8;
+  --idle: #8C96A8;
+
+  /* status pill tints */
+  --pill-work-bg: #EDF0FE;
+  --pill-work-fg: #1A31C9;
+  --pill-idle-bg: #EEF0F3;
+  --pill-idle-fg: #4A5466;
+  --pill-late-bg: #FDF0E8;
+  --pill-late-fg: #A5370A;
+  --pill-off-bg: #FFFFFF;
+  --pill-off-fg: #5B6577;
+  --pill-stop-bg: #E6E9EE;
+  --pill-stop-fg: #131A26;
+  --pill-trial-bg: #EDF0FE;
+  --pill-trial-fg: #1A31C9;
+  --pill-active-bg: #E9F4EE;
+  --pill-active-fg: #1D6B45;
+  --pill-ro-bg: #FFF4D6;
+  --pill-ro-fg: #7A5300;
+  --pill-susp-bg: #FDF0E8;
+  --pill-susp-fg: #A5370A;
+
+  /* type: font-stretch for numbers, the desktop timer and the wordmark */
+  --w-num: 82%;
+  --w-timer: 78%;
+  --w-logo: 88%;
+  --font-sans: "Instrument Sans", system-ui, sans-serif;
+
+  /* shape and space */
+  --r-bar: 2px;
+  --r-tag: 4px;
+  --r-ctl: 6px;
+  --r-sheet: 10px;
+  --row: 56px;
+  --ctl: 32px;
+  --gutter: 24px;
+
+  /* elevation: only floating things */
+  --shadow-float: 0 12px 28px -10px rgba(19, 26, 38, 0.45);
+  --shadow-sheet: 0 0 0 1px #E2E6EC, 0 16px 40px -8px rgba(19, 26, 38, 0.28);
+}

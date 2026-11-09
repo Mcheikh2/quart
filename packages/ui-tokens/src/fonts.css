@@ -1,0 +1,10 @@
+/* Instrument Sans (SIL Open Font License 1.1, fonts/OFL.txt), variable in weight and width.
+   Bundled: no font is ever fetched from the network. */
+@font-face {
+  font-family: "Instrument Sans";
+  src: url("../fonts/InstrumentSans-Variable.woff2") format("woff2");
+  font-weight: 400 700;
+  font-stretch: 75% 100%;
+  font-style: normal;
+  font-display: swap;
+}

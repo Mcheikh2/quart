@@ -36,6 +36,9 @@ importers:
       '@quart/shared':
         specifier: workspace:*
         version: link:../../packages/shared
+      '@quart/ui-tokens':
+        specifier: workspace:*
+        version: link:../../packages/ui-tokens
       '@types/node':
         specifier: ^22.10.0
         version: 22.20.5
@@ -152,6 +155,12 @@ importers:
       '@types/luxon':
         specifier: ^3.7.6
         version: 3.7.6
+
+  packages/ui-tokens:
+    devDependencies:
+      '@types/node':
+        specifier: ^22.10.0
+        version: 22.20.5
 
 packages:
 
