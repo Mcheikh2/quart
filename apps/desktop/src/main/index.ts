@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto'
 import { hostname } from 'node:os'
 import { join } from 'node:path'
-import { app, BrowserWindow, desktopCapturer, ipcMain, powerMonitor, shell, systemPreferences } from 'electron'
-import { MAX_THUMB_BYTES, pickLocale, type Platform } from '@quart/shared'
+import { app, BrowserWindow, desktopCapturer, ipcMain, Menu, powerMonitor, shell, systemPreferences } from 'electron'
+import { MAX_THUMB_BYTES, pickLocale, type Locale, type Platform } from '@quart/shared'
 import { VIEW_CHANNEL, type WindowAction } from '../shared/bridge'
 import { QuartClient } from './api/client'
+import { appMenuTemplate } from './app-menu'
 import { fetchImage } from './api/fetch-image'
 import { safeStorageCipher, warmUpSafeStorage } from './auth/safe-storage-cipher'
 import { TokenStore } from './auth/token-store'
@@ -36,6 +37,15 @@ let shuttingDown = false
 let shutdownDone = false
 let askedScreen = false
 let askedInput = false
+let menuLocale: Locale | null = null
+
+/** No menu in a packaged Windows build; a minimal one on macOS, in the app's language (app-menu.ts). */
+function applyAppMenu(locale: Locale): void {
+  if (locale === menuLocale) return
+  menuLocale = locale
+  const template = appMenuTemplate({ platform: process.platform, packaged: app.isPackaged, locale })
+  Menu.setApplicationMenu(template ? Menu.buildFromTemplate(template) : null)
+}
 
 /**
  * The timer window, 380 × 600 as drawn: no system frame (the page draws its own title bar),
@@ -166,6 +176,7 @@ async function startTracker(): Promise<Tracker> {
   registerIpc(ipcMain, trackerBridge(t, { windowControl }), (event) => isTrustedRendererUrl(event.senderFrame?.url ?? ''))
   t.onView((view) => {
     tray?.update(view)
+    applyAppMenu(view.locale)
     for (const win of BrowserWindow.getAllWindows()) {
       if (!win.isDestroyed()) win.webContents.send(VIEW_CHANNEL, view)
     }
@@ -198,8 +209,10 @@ if (smoke) {
 } else {
   app.on('second-instance', () => showWindow())
   void app.whenReady().then(async () => {
+    applyAppMenu(pickLocale(app.getLocale()))
     try {
       tracker = await startTracker()
+      applyAppMenu(tracker.view().locale)
       startTray(tracker)
     } catch (e) {
       console.error('The tracker could not start', e)

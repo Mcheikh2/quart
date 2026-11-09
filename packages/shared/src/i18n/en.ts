@@ -460,6 +460,21 @@ export const en = {
       close: 'Close',
       language: 'Language',
     },
+    /** The macOS application menu. */
+    menu: {
+      about: 'About Quart',
+      hide: 'Hide Quart',
+      hideOthers: 'Hide Others',
+      showAll: 'Show All',
+      quit: 'Quit Quart',
+      edit: 'Edit',
+      undo: 'Undo',
+      redo: 'Redo',
+      cut: 'Cut',
+      copy: 'Copy',
+      paste: 'Paste',
+      selectAll: 'Select All',
+    },
     startFailed: {
       title: "Quart couldn't start",
       body: 'Close this window and open Quart again. If it happens again, restart the computer.',

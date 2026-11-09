@@ -459,6 +459,21 @@ export const fr: Messages = {
       close: 'Fermer',
       language: 'Langue',
     },
+    /** The macOS application menu, in the system's own French wording. */
+    menu: {
+      about: 'À propos de Quart',
+      hide: 'Masquer Quart',
+      hideOthers: 'Masquer les autres',
+      showAll: 'Tout afficher',
+      quit: 'Quitter Quart',
+      edit: 'Édition',
+      undo: 'Annuler',
+      redo: 'Rétablir',
+      cut: 'Couper',
+      copy: 'Copier',
+      paste: 'Coller',
+      selectAll: 'Tout sélectionner',
+    },
     startFailed: {
       title: "Quart n'a pas pu démarrer",
       body: "Fermez cette fenêtre et rouvrez Quart. Si cela se reproduit, redémarrez l'ordinateur.",
