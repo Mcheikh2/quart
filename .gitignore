@@ -7,3 +7,4 @@ node_modules/
 !.env.example
 apps/desktop/out/
 apps/desktop/dist/
+.worktrees/
