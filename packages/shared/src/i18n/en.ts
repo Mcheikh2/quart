@@ -380,36 +380,188 @@ export const en = {
     manual: 'Manual time',
     screenshot: 'Screenshot',
   },
-  /** The desktop app (notices and errors from the tracker). */
+  /** A customer company whose account the seller suspended (the web page and the desktop app). */
+  company: {
+    suspended: "Your company's account is suspended. For any question, write to {email}.",
+  },
+  /** The desktop app. */
   desktop: {
+    /** Each notice has a bold title and one sentence of body. */
     notice: {
-      otherDevice: 'Another device is tracking your time, so this timer stopped.',
-      companyReadOnly:
-        "Your company's account is read-only, so tracking is paused. An owner can reactivate it from the web dashboard.",
-      signedOut: 'Your session has ended. Sign in again to keep tracking.',
-      dropped: {
-        one: '{count} change could not be saved on the server and was set aside.',
-        many: '{count} changes could not be saved on the server and were set aside.',
+      otherDevice: {
+        title: 'Tracking on another device',
+        body: 'Your time is being tracked on another device, so this timer stopped.',
       },
-      stopRejected: 'The server refused the stop time of your timer. Check your timesheet on the web dashboard.',
-      outboxCorrupt: 'The list of changes waiting to sync could not be read. It was set aside and a new one started.',
-      captureFailed: 'No screen could be captured, so this screenshot was skipped.',
-      accountBusy: 'The timer can only start once the sign-in or sign-out has finished.',
-      openSettings: 'Open settings',
+      companyReadOnly: {
+        title: 'Company account is read-only',
+        body: 'Tracking is paused and your hours stay visible on the web. To reactivate the account, ask your administrator.',
+      },
+      /** Its body is `company.suspended`. */
+      companySuspended: {
+        title: 'Account suspended',
+      },
+      signedOut: {
+        title: 'Session ended',
+        body: "The server ended this device's session. Log in again to keep tracking.",
+      },
+      dropped: {
+        title: {
+          one: '{count} change refused',
+          many: '{count} changes refused',
+        },
+        body: {
+          one: "The server didn't accept it and it won't be sent again. Check your timesheet on the web.",
+          many: "The server didn't accept them and they won't be sent again. Check your timesheet on the web.",
+        },
+      },
+      stopRejected: {
+        title: 'Stop time refused',
+        body: "The server didn't accept this timer's stop time. Check the entry on the web.",
+      },
+      outboxCorrupt: {
+        title: 'Pending changes unreadable',
+        body: 'The file of changes waiting to sync was damaged. It was set aside on this computer and a new one started. Check your recent hours on the web.',
+      },
+      captureFailed: {
+        title: 'Screenshot skipped',
+        body: 'No screen could be captured, so this screenshot was skipped. The timer keeps running.',
+      },
+      accountBusy: {
+        title: 'One moment',
+        body: "A log-in or log-out is in progress. You can start the timer once it's done.",
+      },
       macPermissions: {
-        screen: 'Quart needs Screen Recording permission before it can track. Allow it in System Settings, then come back.',
-        input: 'Quart needs Accessibility permission to count keyboard and mouse activity. Allow it in System Settings, then come back.',
-        both: 'Quart needs Screen Recording and Accessibility permissions before it can track. Allow them in System Settings, then come back.',
+        title: 'macOS permissions needed',
+        screen: 'Quart needs Screen Recording permission before it can track. Turn it on in System Settings, then come back.',
+        input: 'Quart needs Accessibility permission to count keyboard and mouse activity. Turn it on in System Settings, then come back.',
+        both: 'Quart needs Screen Recording and Accessibility permissions before it can track. Turn them on in System Settings, then come back.',
+      },
+      openSettings: 'Open settings',
+      dismiss: 'Dismiss',
+      more: {
+        one: '{count} more notice',
+        many: '{count} more notices',
       },
     },
     error: {
-      deleteOffline: 'You need to be online to delete a screenshot',
-      deleteSyncPending: 'Some changes are still waiting to sync. Try again in a moment.',
+      deleteOffline: 'You need to be online to delete a screenshot.',
+      deleteSyncPending: 'Still syncing. Try again in a moment.',
       deleteBlockOpen: 'You can delete this screenshot once its 10 minutes have ended.',
       deleteLocked: 'Only screenshots from your current work day can be deleted.',
       deleteNotFound: 'This screenshot no longer exists.',
       signInOffline: "Can't reach the Quart server. Check your connection and try again.",
       alreadySignedIn: 'A session is already open.',
+      serverUrl: 'Enter an https address, for example https://quart.example.com.',
+      serverWhileSignedIn: 'Log out before changing the server address.',
+    },
+    window: {
+      minimize: 'Minimize',
+      close: 'Close',
+      language: 'Language',
+    },
+    signIn: {
+      lede: 'Use your Quart account. Nothing is recorded while the timer is stopped.',
+      loggingIn: 'Logging in…',
+      showPassword: 'Show password',
+      hidePassword: 'Hide password',
+      advanced: 'Advanced',
+      server: 'Server address',
+      serverHint: 'Change it only if your company gave you a different address.',
+      serverReset: 'Reset to default',
+      serverFooter: 'Server: {host}',
+      noEncryption: "This computer can't encrypt your session, so you'll need to log in each time you open Quart.",
+    },
+    timer: {
+      tracking: 'Tracking',
+      shots: {
+        none: 'No screenshots',
+        one: '{count} screenshot every 10 min',
+        many: '{count} screenshots every 10 min',
+      },
+      stopped: 'Stopped',
+      nothingRecorded: 'Nothing is recorded',
+      project: 'Project',
+      task: 'Task',
+      noTask: 'No task',
+      pickProject: 'Pick a project',
+      filterProjects: 'Filter projects',
+      filterTasks: 'Filter tasks',
+      noMatch: 'No match',
+      noProjects: 'No project yet',
+      startedAt: 'Started at {time}',
+      stoppedAt: 'Stopped at {time}',
+      stoppedByStatus: 'Stopped at {time} by the status change',
+      waitingMac: 'Waiting for macOS permissions',
+      start: 'Start',
+      stop: 'Stop',
+      today: 'Today',
+      week: 'This week',
+      activity: 'Activity',
+      activityNone: 'Nothing tracked in the last 10 minutes',
+    },
+    shot: {
+      last: 'Last screenshot',
+      thumbAlt: 'Last screenshot',
+      meta: {
+        one: '{time}, main screen',
+        many: '{time}, {count} screens',
+      },
+      delete: 'Delete',
+      deletableFrom: 'Can be deleted from {time}',
+      unavailable: 'Deletion unavailable',
+    },
+    deleteShot: {
+      badge: 'Screenshot from {time}',
+      title: 'Delete this screenshot?',
+      body: "The 10 minutes from {from} to {to} are removed from your time too. This can't be undone.",
+      confirm: 'Delete screenshot and its 10 min',
+    },
+    idle: {
+      badge: 'Welcome back',
+      title: 'No activity since {time} ({minutes} min)',
+      body: {
+        one: 'The timer kept running meanwhile. What should happen to this minute?',
+        many: 'The timer kept running meanwhile. What should happen to these {minutes} minutes?',
+      },
+      keep: {
+        one: 'Keep this minute',
+        many: 'Keep the {minutes} min',
+      },
+      discardContinue: 'Discard and continue',
+      discardStop: 'Discard and stop',
+    },
+    sync: {
+      synced: 'Synced at {time}',
+      waiting: {
+        one: '{count} change waiting',
+        many: '{count} changes waiting',
+      },
+      offline: 'Offline',
+      kept: {
+        one: '{count} change kept on this computer',
+        many: '{count} changes kept on this computer',
+      },
+      nothingWaiting: 'nothing waiting',
+    },
+    account: {
+      openWeb: 'Open web dashboard',
+      logoutNote: 'Stops the running timer first.',
+    },
+    tray: {
+      tracking: 'Tracking, {duration}',
+      stopped: 'Stopped, {duration} today',
+      signedOut: 'Not logged in',
+      stop: 'Stop tracking',
+      start: 'Start: {project}',
+      open: 'Open Quart',
+      signIn: 'Log in…',
+      stopAndQuit: 'Stop tracking and quit',
+      quit: 'Quit Quart',
+      tooltip: {
+        tracking: 'Quart: tracking, {duration}',
+        stopped: 'Quart: stopped',
+        signedOut: 'Quart: not logged in',
+      },
     },
   },
 } as const;

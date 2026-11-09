@@ -18,6 +18,7 @@ import {
 } from '@quart/shared'
 import { QuartApiError, QuartNetworkError } from '../src/main/api/errors'
 import type { InputKind } from '../src/main/os/input-hook'
+import { ServerSetting } from '../src/main/config/server-setting'
 import { Tracker, trackerBridge, type TrackerDeps } from '../src/main/tracker'
 
 const U1 = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
@@ -34,7 +35,7 @@ const MIN = 60_000
 const at = (hms: string) => Date.parse(`${DAY}T${hms}.000Z`)
 const iso = (hms: string) => new Date(at(hms)).toISOString()
 
-const FR_OFFLINE = 'Connexion nécessaire pour supprimer une capture'
+const FR_OFFLINE = 'Connexion nécessaire pour supprimer une capture.'
 
 const tracking = (over: Partial<TrackingSettings> = {}): TrackingSettings => ({
   screenshotsPer10Min: 1,
@@ -811,7 +812,7 @@ describe('Tracker: sync events', () => {
     expect(hook.stop).not.toHaveBeenCalled()
     expect(hook.active).toBe(true)
     expect(tr.view().notices.map((n) => [n.kind, n.text])).toEqual([
-      ['dropped', "1 modification n'a pas pu être enregistrée sur le serveur et a été mise de côté."],
+      ['dropped', "Le serveur ne l'a pas acceptée et elle ne sera pas renvoyée. Vérifiez votre feuille de temps sur le web."],
     ])
   })
 
@@ -829,7 +830,8 @@ describe('Tracker: sync events', () => {
       {
         id: expect.any(String),
         kind: 'company_read_only',
-        text: expect.stringContaining('lecture seule'),
+        title: 'Entreprise en lecture seule',
+        text: expect.stringContaining('en pause'),
       },
     ])
     // The stop still goes out while read-only.
@@ -920,21 +922,21 @@ describe('Tracker: screenshot deletion', () => {
     await tr.switchTo(P2, null)
     await tr.settled()
     expect(tr.view().online).toBe(false)
-    expect(await tr.deleteScreenshot(S1)).toEqual({ ok: false, error: FR_OFFLINE })
+    expect(await tr.deleteScreenshot(S1)).toEqual({ ok: false, error: FR_OFFLINE, code: 'offline' })
     expect(client.deleteScreenshot).not.toHaveBeenCalled()
 
     // Online, but the queue can't drain (the server keeps failing): try again later.
     client.upsertEntry.mockRejectedValue(new QuartApiError(503, 'unavailable'))
     const r = await tr.deleteScreenshot(S1)
     expect(r.ok).toBe(false)
-    expect(r).not.toEqual({ ok: false, error: FR_OFFLINE })
+    expect(r).toMatchObject({ ok: false, code: 'sync_pending', error: 'Synchronisation en cours. Réessayez dans un instant.' })
     expect(client.deleteScreenshot).not.toHaveBeenCalled()
 
     // Drained: the DELETE goes out; a network failure there is the offline error too.
     client.upsertEntry.mockImplementation(client.serverUpsert)
     client.deleteScreenshot.mockRejectedValue(new QuartNetworkError('offline'))
     await tr.setLocale('en')
-    expect(await tr.deleteScreenshot(S1)).toEqual({ ok: false, error: 'You need to be online to delete a screenshot' })
+    expect(await tr.deleteScreenshot(S1)).toEqual({ ok: false, error: 'You need to be online to delete a screenshot.', code: 'offline' })
     expect(tr.view().pending).toBe(0)
     expect(client.deleteScreenshot).toHaveBeenCalledTimes(1)
   })
@@ -984,7 +986,7 @@ describe('Tracker: accounts', () => {
     await tr.switchTo(P2, null)
     expect(tr.view().notices.map((n) => [n.kind, n.text])).toContainEqual([
       'account_busy',
-      'Le minuteur pourra démarrer une fois la connexion ou la déconnexion terminée.',
+      'Une connexion ou une déconnexion est en cours. Le minuteur pourra démarrer ensuite.',
     ])
     release()
     await out
@@ -1051,7 +1053,7 @@ describe('Tracker: accounts', () => {
   it('a failed sign-in returns a translated error', async () => {
     const tr = await boot({ signedOut: true })
     client.deviceLogin.mockRejectedValue(new QuartApiError(401, 'unauthorized'))
-    expect(await tr.signIn('sara@demo.quart', 'bad')).toEqual({ ok: false, error: 'Wrong email or password.' })
+    expect(await tr.signIn('sara@demo.quart', 'bad')).toEqual({ ok: false, error: 'Wrong email or password.', code: 'invalid_credentials' })
     client.deviceLogin.mockRejectedValue(new QuartNetworkError('offline'))
     const r = await tr.signIn('sara@demo.quart', 'pw')
     expect(r.ok).toBe(false)
@@ -1106,7 +1108,9 @@ describe('Tracker: loops and view', () => {
     await tr.startTimer(P1, null)
     await workUntil('09:05:10')
     expect(encode).not.toHaveBeenCalled()
-    expect(tr.view().notices).toEqual([{ id: expect.any(String), kind: 'capture_failed', text: expect.stringContaining('écran') }])
+    expect(tr.view().notices).toEqual([
+      { id: expect.any(String), kind: 'capture_failed', title: 'Capture manquée', text: expect.stringContaining('écran') },
+    ])
   })
 
   it('notices follow the locale and can be dismissed', async () => {
@@ -1233,5 +1237,248 @@ describe('Tracker: macOS permissions', () => {
     const { tr } = await bootMac({ screen: 'denied', input: false })
     tr.recheckPermissions()
     expect(tr.view().notices).toEqual([])
+  })
+})
+
+describe('Tracker: what the window and the tray show', () => {
+  const DEFAULT_URL = 'http://localhost:3000'
+
+  it('setServerUrl refuses non-https remote hosts and refuses while signed in', async () => {
+    const server = new ServerSetting(DEFAULT_URL)
+    const make = () => {
+      const tr = new Tracker({ ...deps(), server })
+      trackers.push(tr)
+      time.settle = () => tr.settled()
+      return tr
+    }
+    const tr = make()
+    await tr.start()
+    expect(tr.view()).toMatchObject({ serverUrl: DEFAULT_URL, defaultServerUrl: DEFAULT_URL })
+
+    expect(await tr.setServerUrl('http://quart.example.com')).toMatchObject({ ok: false, code: 'invalid_url' })
+    expect(await tr.setServerUrl('ftp://quart.example.com')).toMatchObject({ ok: false, code: 'invalid_url' })
+    expect(server.url).toBe(DEFAULT_URL)
+
+    expect(await tr.setServerUrl(' https://Quart.Example.com/ ')).toEqual({ ok: true })
+    expect(server.url).toBe('https://quart.example.com')
+    expect(tr.view()).toMatchObject({ serverUrl: 'https://quart.example.com', defaultServerUrl: DEFAULT_URL })
+    // Kept next to the outbox, and read back at the next launch.
+    expect(JSON.parse(await readFile(join(dir, 'config.json'), 'utf8'))).toEqual({ version: 1, serverUrl: 'https://quart.example.com' })
+    tr.dispose()
+    server.set(null)
+    const again = make()
+    await again.start()
+    expect(server.url).toBe('https://quart.example.com')
+
+    expect(await again.signIn('sara@demo.quart', 'pw')).toEqual({ ok: true })
+    expect(await again.setServerUrl('https://other.example.com')).toMatchObject({ ok: false, code: 'signed_in' })
+    expect(await again.setServerUrl(null)).toMatchObject({ ok: false, code: 'signed_in' })
+    expect(server.url).toBe('https://quart.example.com')
+
+    await again.signOut()
+    expect(await again.setServerUrl(null)).toEqual({ ok: true })
+    expect(again.view().serverUrl).toBe(DEFAULT_URL)
+    expect(JSON.parse(await readFile(join(dir, 'config.json'), 'utf8'))).toEqual({ version: 1, serverUrl: null })
+  })
+
+  it('the view carries the language, platform, session, sync time, last stop and last selection', async () => {
+    const tr = await boot()
+    expect(tr.view()).toMatchObject({
+      locale: 'fr',
+      platform: 'windows',
+      persistentSession: true,
+      lastSelection: null,
+      lastStoppedAt: null,
+      lastStopByStatus: false,
+      lastEmail: 'sara@demo.quart',
+      sellerContact: 'contact@quart.app',
+      displays: 1,
+      company: { name: 'Demo', status: 'active' },
+      lastSyncAt: iso('09:00:00'),
+    })
+    await tr.startTimer(P1, K1)
+    expect(tr.view().lastSelection).toEqual({ projectId: P1, taskId: K1 })
+    await work(MIN)
+    await tr.switchTo(P2, null)
+    expect(tr.view().lastSelection).toEqual({ projectId: P2, taskId: null })
+    await work(MIN)
+    await tr.stop()
+    await tr.settled()
+    expect(tr.view()).toMatchObject({ lastStoppedAt: iso('09:02:00'), lastStopByStatus: false, pending: 0, lastSyncAt: iso('09:02:00') })
+
+    // Each answer from the server with nothing waiting moves the sync time (the minute's summary).
+    await until('09:05:00')
+    expect(tr.view().lastSyncAt).toBe(iso('09:05:00'))
+    // With changes stuck in the queue, it stays where it was.
+    client.upsertEntry.mockRejectedValue(new QuartNetworkError('offline'))
+    await tr.startTimer(P1, null)
+    await work(2 * MIN)
+    expect(tr.view().pending).toBeGreaterThan(0)
+    expect(tr.view().lastSyncAt).toBe(iso('09:05:00'))
+
+    // The last stop and selection survive a restart; signed out, the e-mail stays for the form.
+    await tr.stop()
+    await tr.signOut()
+    expect(tr.view()).toMatchObject({ signedIn: false, user: null, lastEmail: 'sara@demo.quart', lastSyncAt: null })
+    await tr.settled()
+    tr.dispose()
+    const again = new Tracker(deps())
+    trackers.push(again)
+    time.settle = () => again.settled()
+    await again.start()
+    expect(again.view()).toMatchObject({ lastSelection: { projectId: P1, taskId: null }, lastStoppedAt: iso('09:07:00') })
+  })
+
+  it('the sync time moves as soon as a send empties the queue, not at the next minute', async () => {
+    const tr = await boot()
+    await tr.startTimer(P1, null)
+    await work(MIN + 30 * SEC)
+    await tr.stop()
+    await tr.settled()
+    expect(tr.view()).toMatchObject({ pending: 0, lastSyncAt: iso('09:01:30') })
+  })
+
+  it('a session the OS cannot encrypt is reported', async () => {
+    const tr = new Tracker({ ...deps(), tokens: Object.assign(tokens, { persistent: false }) })
+    trackers.push(tr)
+    time.settle = () => tr.settled()
+    await tr.start()
+    expect(tr.view().persistentSession).toBe(false)
+  })
+
+  it('a stop caused by the company status says so', async () => {
+    const tr = await boot()
+    await tr.startTimer(P1, null)
+    client.uploadBlocks.mockRejectedValue(new QuartApiError(403, 'company_read_only'))
+    await workUntil('09:10:30')
+    expect(tr.view()).toMatchObject({ timer: { status: 'stopped' }, lastStopByStatus: true })
+    expect(tr.view().lastStoppedAt).toMatch(/^2026-11-09T09:10:/)
+  })
+
+  it('a suspended company has its own notice, blocks start, and clears on reactivation', async () => {
+    client.me.mockResolvedValue(meOf(U1, { status: 'suspended' }))
+    const tr = await boot()
+    const view = tr.view()
+    expect(view.company?.status).toBe('suspended')
+    expect(view.notices).toEqual([
+      {
+        id: 'company_suspended',
+        kind: 'company_suspended',
+        title: 'Compte suspendu',
+        text: 'Le compte de votre entreprise est suspendu. Pour toute question, écrivez à contact@quart.app.',
+      },
+    ])
+    await tr.startTimer(P1, null)
+    expect(tr.view().timer.status).toBe('stopped')
+    expect(client.upsertEntry).not.toHaveBeenCalled()
+    expect(tr.view().notices.map((n) => n.kind)).toEqual(['company_suspended'])
+    // A state, not a message: it can't be dismissed.
+    await tr.dismissNotice('company_suspended')
+    expect(tr.view().notices.map((n) => n.kind)).toEqual(['company_suspended'])
+    await tr.setLocale('en')
+    expect(tr.view().notices[0]).toMatchObject({
+      title: 'Account suspended',
+      text: "Your company's account is suspended. For any question, write to contact@quart.app.",
+    })
+
+    // Read-only instead of suspended: the notice follows; then active again: it goes.
+    client.me.mockResolvedValue(meOf(U1, { status: 'read_only' }))
+    await time.advance(10 * MIN)
+    expect(tr.view().notices.map((n) => n.kind)).toEqual(['company_read_only'])
+    client.me.mockResolvedValue(meOf())
+    await time.advance(10 * MIN)
+    expect(tr.view().notices).toEqual([])
+    await tr.startTimer(P1, null)
+    expect(tr.view().timer.status).toBe('running')
+  })
+
+  it('read-only notices cannot be dismissed either', async () => {
+    client.me.mockResolvedValue(meOf(U1, { status: 'read_only' }))
+    const tr = await boot()
+    await tr.dismissNotice('company_read_only')
+    expect(tr.view().notices.map((n) => n.kind)).toEqual(['company_read_only'])
+  })
+
+  it('sign-in errors carry a code: suspended, wrong credentials, offline', async () => {
+    const tr = await boot({ signedOut: true })
+    client.deviceLogin.mockRejectedValueOnce(new QuartApiError(403, 'company_suspended'))
+    expect(await tr.signIn('sara@demo.quart', 'pw')).toEqual({
+      ok: false,
+      code: 'suspended',
+      error: "Your company's account is suspended. For any question, write to contact@quart.app.",
+    })
+    client.deviceLogin.mockRejectedValueOnce(new QuartApiError(401, 'unauthorized'))
+    expect(await tr.signIn('sara@demo.quart', 'pw')).toMatchObject({ ok: false, code: 'invalid_credentials' })
+    client.deviceLogin.mockRejectedValueOnce(new QuartNetworkError('offline'))
+    expect(await tr.signIn('sara@demo.quart', 'pw')).toMatchObject({
+      ok: false,
+      code: 'offline',
+      error: "Can't reach the Quart server. Check your connection and try again.",
+    })
+    expect(tr.view().signedIn).toBe(false)
+  })
+
+  it('the seller contact comes from the build', async () => {
+    const tr = new Tracker({ ...deps(), sellerContact: 'ventes@quart.tn' })
+    trackers.push(tr)
+    time.settle = () => tr.settled()
+    await tr.start()
+    client.deviceLogin.mockRejectedValueOnce(new QuartApiError(403, 'company_suspended'))
+    expect(await tr.signIn('sara@demo.quart', 'pw')).toMatchObject({ error: expect.stringContaining('ventes@quart.tn') })
+    expect(tr.view().sellerContact).toBe('ventes@quart.tn')
+  })
+
+  it('shotThumb fetches the thumbnail of a known screenshot as a data: URL, once', async () => {
+    const fetchImage = vi.fn(async (_url: string) => ({ contentType: 'image/webp', bytes: new Uint8Array([1, 2, 3]) }))
+    client.listScreenshots.mockResolvedValue([
+      {
+        id: S1,
+        blockStart: iso('08:50:00'),
+        takenAt: iso('08:55:00'),
+        blurred: false,
+        thumbUrl: 'https://store.test/thumb?sig=1',
+        deletable: true,
+      },
+    ])
+    const tr = new Tracker({ ...deps(), fetchImage })
+    trackers.push(tr)
+    time.settle = () => tr.settled()
+    await tr.start()
+    expect(await tr.shotThumb(S1)).toBeNull() // signed out: nothing
+    await tr.signIn('sara@demo.quart', 'pw')
+    await tr.settled()
+    expect(await tr.shotThumb(S1)).toBe('data:image/webp;base64,AQID')
+    expect(await tr.shotThumb(S1)).toBe('data:image/webp;base64,AQID')
+    expect(fetchImage).toHaveBeenCalledTimes(1)
+    expect(fetchImage).toHaveBeenCalledWith('https://store.test/thumb?sig=1')
+    expect(await tr.shotThumb(E9)).toBeNull()
+
+    // Anything but an image is refused.
+    fetchImage.mockResolvedValueOnce({ contentType: 'text/html', bytes: new Uint8Array([60]) })
+    client.listScreenshots.mockResolvedValue([
+      { id: E9, blockStart: iso('08:40:00'), takenAt: iso('08:45:00'), blurred: false, thumbUrl: 'https://store.test/x', deletable: true },
+    ])
+    await time.advance(MIN)
+    expect(await tr.shotThumb(E9)).toBeNull()
+  })
+
+  it('openWebDashboard opens the server in the browser', async () => {
+    const openExternal = vi.fn(async (_url: string) => undefined)
+    const server = new ServerSetting('https://quart.example.com')
+    const tr = new Tracker({ ...deps(), openExternal, server })
+    trackers.push(tr)
+    time.settle = () => tr.settled()
+    await tr.start()
+    await tr.openWebDashboard()
+    expect(openExternal).toHaveBeenCalledWith('https://quart.example.com/')
+  })
+
+  it('the bridge maps the window controls to the window, the rest to the tracker', async () => {
+    const tr = await boot()
+    const windowControl = vi.fn(async () => undefined)
+    const bridge = trackerBridge(tr, { windowControl })
+    await bridge.windowControl('minimize')
+    expect(windowControl).toHaveBeenCalledWith('minimize')
+    expect(await bridge.setServerUrl('https://a.example.com')).toMatchObject({ ok: false, code: 'signed_in' })
   })
 })

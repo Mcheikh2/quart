@@ -25,7 +25,8 @@ import {
 import { QuartApiError, QuartNetworkError, QuartValidationError } from './errors'
 
 export interface QuartClientOptions {
-  baseUrl: string
+  /** The server address, or a function read on every request (the person may change it while signed out). */
+  baseUrl: string | (() => string)
   fetch?: typeof fetch
   getToken: () => string | null
   /** Per-request timeout, default 30 s. */
@@ -45,14 +46,15 @@ function check<T>(schema: Schema<T>, value: unknown, what: string): T {
 }
 
 export class QuartClient {
-  private readonly base: string
+  private readonly baseUrl: () => string
   private readonly doFetch: typeof fetch
   private readonly getToken: () => string | null
   private readonly timeoutMs: number
   private readonly uploadTimeoutMs: number
 
   constructor(opts: QuartClientOptions) {
-    this.base = opts.baseUrl.replace(/\/+$/, '')
+    const { baseUrl } = opts
+    this.baseUrl = typeof baseUrl === 'function' ? baseUrl : () => baseUrl
     this.doFetch = opts.fetch ?? ((...a) => globalThis.fetch(...a))
     this.getToken = opts.getToken
     this.timeoutMs = opts.timeoutMs ?? 30_000
@@ -117,7 +119,7 @@ export class QuartClient {
       if (token) headers.authorization = `Bearer ${token}`
     }
     const res = await this.send(
-      this.base + path,
+      this.baseUrl().replace(/\/+$/, '') + path,
       { method, headers, body: body === undefined ? undefined : JSON.stringify(body) },
       this.timeoutMs,
     )

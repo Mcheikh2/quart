@@ -20,6 +20,17 @@ describe('QuartClient', () => {
     expect((init.headers as Record<string, string>).authorization).toBe('Bearer tok')
   })
 
+  it('reads the server address on every request, so a new one applies at once', async () => {
+    const f = vi.fn(async () => json({ entry: null }))
+    let base = 'https://one.test'
+    const c = new QuartClient({ baseUrl: () => base, fetch: f as unknown as typeof fetch, getToken: () => null })
+    await c.running()
+    base = 'https://two.test/quart/'
+    await c.running()
+    const urls = f.mock.calls.map((x) => (x as unknown as [string])[0])
+    expect(urls).toEqual(['https://one.test/api/v1/entries/running', 'https://two.test/quart/api/v1/entries/running'])
+  })
+
   it('uses the right paths and methods', async () => {
     const f = vi.fn(async () => json([]))
     const c = make(f as unknown as typeof fetch)

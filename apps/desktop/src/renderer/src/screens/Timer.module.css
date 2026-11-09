@@ -1,0 +1,218 @@
+/* The timer window (a-desktop.png, approved as drawn; desktop-screens.html §2–3). */
+
+/* status strip under the title bar */
+.live,
+.off {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 16px;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.live {
+  background: var(--wash);
+  color: var(--cobalt-d);
+}
+.live .detail {
+  margin-left: auto;
+  font-weight: 500;
+  color: #3c4cb8;
+}
+.off {
+  background: var(--frost);
+  color: var(--ink);
+}
+.off .detail {
+  margin-left: auto;
+  font-weight: 500;
+  color: var(--steel);
+}
+
+.body {
+  /* as drawn (no bottom padding), plus a little air when the body scrolls under notices */
+  padding: 14px 16px 4px;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+.body > * {
+  flex-shrink: 0;
+}
+.withNotices {
+  padding-top: 12px;
+}
+.select {
+  height: 36px;
+  width: 100%;
+  font-size: 13.5px;
+  font-weight: 500;
+  justify-content: space-between;
+}
+.select + label {
+  margin-top: 10px;
+}
+
+.timer {
+  font-size: 56px;
+  line-height: 60px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  text-align: center;
+  margin: 18px 0 2px;
+  font-stretch: var(--w-timer);
+  font-variant-numeric: tabular-nums;
+}
+.timer.zero {
+  color: #858fa1;
+}
+.timer.noPickers {
+  margin-top: 8px;
+}
+.since {
+  text-align: center;
+  color: var(--steel);
+  font-size: 12.5px;
+  margin-bottom: 14px;
+  min-height: 20px;
+}
+
+.stats {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  margin: 16px 0 0;
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+}
+.stats > div {
+  padding: 8px 10px;
+  border-left: 1px solid var(--rule);
+  min-width: 0;
+}
+.stats > div:first-child {
+  border-left: 0;
+}
+.stats span {
+  display: block;
+  font-size: 11.5px;
+  color: var(--steel);
+  white-space: nowrap;
+}
+.stats b {
+  font-size: 17px;
+  font-weight: 600;
+  font-stretch: 80%;
+  font-variant-numeric: tabular-nums;
+}
+.stats b.na {
+  color: #858fa1;
+}
+.meter {
+  display: block;
+  height: 3px;
+  width: 100%;
+  margin: 5px 0 0;
+  background: var(--rule);
+  border-radius: 2px;
+  overflow: hidden;
+}
+.meter i {
+  display: block;
+  height: 100%;
+  background: var(--cobalt);
+}
+
+.shot {
+  display: grid;
+  grid-template-columns: 104px 1fr;
+  gap: 12px;
+  margin-top: 14px;
+  align-items: center;
+}
+.thumb {
+  height: 64px;
+  border-radius: 6px;
+  background: #f4f5f8;
+  box-shadow: inset 0 0 0 1px var(--rule);
+  position: relative;
+  overflow: hidden;
+}
+.thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+/* until the real thumbnail arrives: the kit's drawing of a screen */
+.thumb.empty::before {
+  content: '';
+  position: absolute;
+  inset: 6px 6px 6px 26px;
+  background:
+    linear-gradient(#fff, #fff) 0 0 / 100% 10px no-repeat,
+    linear-gradient(var(--wash), var(--wash)) 0 14px / 60% 30px no-repeat,
+    linear-gradient(var(--cobalt), var(--cobalt)) 64% 14px / 32% 30px no-repeat;
+  border-radius: 2px;
+}
+.thumb.empty::after {
+  content: '';
+  position: absolute;
+  left: 6px;
+  top: 6px;
+  bottom: 6px;
+  width: 14px;
+  background: #e3e7ee;
+  border-radius: 2px;
+}
+.shot b {
+  display: block;
+  font-size: 13px;
+}
+.shotMeta {
+  font-size: 12px;
+  display: block;
+  margin-bottom: 4px;
+  color: var(--steel);
+}
+.del {
+  padding: 0 6px;
+  margin-left: -6px;
+  color: var(--verm);
+  height: 24px;
+  font-size: 12.5px;
+}
+.del:hover {
+  background: var(--verm-w);
+}
+.wait {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--steel);
+  height: 24px;
+}
+.wait :global(.ic) {
+  width: 14px;
+  height: 14px;
+}
+.err {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ink);
+  margin: 2px 0 0;
+  user-select: text;
+}
+.err :global(.ic) {
+  width: 14px;
+  height: 14px;
+  margin-top: 1px;
+  color: var(--steel);
+}

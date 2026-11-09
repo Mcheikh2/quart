@@ -1,18 +1,20 @@
 import { randomUUID } from 'node:crypto'
 import { hostname } from 'node:os'
 import { join } from 'node:path'
-import { app, BrowserWindow, desktopCapturer, ipcMain, powerMonitor, shell, systemPreferences } from 'electron'
-import { pickLocale, type Platform } from '@quart/shared'
-import { VIEW_CHANNEL } from '../shared/bridge'
+import { app, BrowserWindow, desktopCapturer, ipcMain, powerMonitor, screen, shell, systemPreferences } from 'electron'
+import { MAX_THUMB_BYTES, pickLocale, type Platform } from '@quart/shared'
+import { VIEW_CHANNEL, type WindowAction } from '../shared/bridge'
 import { QuartClient } from './api/client'
 import { safeStorageCipher, warmUpSafeStorage } from './auth/safe-storage-cipher'
 import { TokenStore } from './auth/token-store'
 import { ElectronScreenCapturer } from './capture/capture'
+import { ServerSetting } from './config/server-setting'
 import { registerIpc } from './ipc'
 import { createGetWindowsSampler } from './os/active-window'
 import { createInputHook } from './os/input-hook'
 import { checkMacPermissions } from './os/mac-permissions'
-import { Tracker, trackerBridge } from './tracker'
+import { Tracker, trackerBridge, type FetchedImage } from './tracker'
+import { QuartTray } from './tray'
 import { setupUpdater } from './updater'
 import { systemClock } from './util/clock'
 import { createSecureWindow, isTrustedRendererUrl, loadRenderer } from './windows/secure-window'
@@ -20,21 +22,67 @@ import { createSecureWindow, isTrustedRendererUrl, loadRenderer } from './window
 const smoke = process.argv.includes('--smoke')
 /** The Quart server; `QUART_API_URL` overrides it (Task 15 documents the setting). */
 const DEFAULT_API_URL = 'http://localhost:3000'
+const platform: Platform = process.platform === 'darwin' ? 'macos' : 'windows'
+const THUMB_TIMEOUT_MS = 15_000
 
 let tracker: Tracker | null = null
-let quitting = false
+let tray: QuartTray | null = null
+let mainWindow: BrowserWindow | null = null
+/** A quit was asked for: windows may really close from now on. */
+let quitRequested = false
+let shuttingDown = false
+let shutdownDone = false
 let askedScreen = false
 let askedInput = false
 
-function createWindow(): void {
+/**
+ * The timer window, 380 × 600 as drawn: no system frame (the page draws its own title bar),
+ * except the macOS traffic lights, kept native and placed in that bar. Closing it hides it:
+ * the tray icon stays and tracking goes on until Quart is quit.
+ */
+function createWindow(): BrowserWindow {
   const win = createSecureWindow({
-    width: 960,
-    height: 640,
+    width: 380,
+    height: 600,
+    useContentSize: true,
+    resizable: false,
+    maximizable: false,
+    fullscreenable: false,
     show: false,
-    backgroundColor: '#e7ebe6'
+    title: 'Quart',
+    backgroundColor: '#FFFFFF',
+    ...(platform === 'macos'
+      ? { titleBarStyle: 'hidden' as const, trafficLightPosition: { x: 12, y: 13 } }
+      : { frame: false }),
   })
   win.once('ready-to-show', () => win.show())
+  win.on('close', (event) => {
+    if (quitRequested) return
+    event.preventDefault()
+    win.hide()
+  })
+  win.on('closed', () => {
+    if (mainWindow === win) mainWindow = null
+  })
   loadRenderer(win)
+  return win
+}
+
+function showWindow(): void {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    mainWindow = createWindow()
+    return
+  }
+  if (mainWindow.isMinimized()) mainWindow.restore()
+  mainWindow.show()
+  mainWindow.focus()
+}
+
+async function windowControl(action: WindowAction): Promise<void> {
+  const win = mainWindow
+  if (!win || win.isDestroyed()) return
+  if (action === 'minimize') win.minimize()
+  else win.close()
 }
 
 function scheduleEvery(ms: number, fn: () => unknown): () => void {
@@ -44,6 +92,14 @@ function scheduleEvery(ms: number, fn: () => unknown): () => void {
       .catch((e: unknown) => console.error('Scheduled task failed', e))
   }, ms)
   return () => clearInterval(handle)
+}
+
+/** A screenshot thumbnail from its signed link: main-process only, bounded in time and size. */
+async function fetchImage(url: string): Promise<FetchedImage> {
+  const res = await fetch(url, { signal: AbortSignal.timeout(THUMB_TIMEOUT_MS) })
+  if (!res.ok) throw new Error(`Thumbnail request answered ${res.status}`)
+  if (Number(res.headers.get('content-length') ?? 0) > MAX_THUMB_BYTES) throw new Error('Thumbnail too large')
+  return { contentType: res.headers.get('content-type') ?? '', bytes: new Uint8Array(await res.arrayBuffer()) }
 }
 
 /** Update checks run only in a packaged app with QUART_UPDATE_URL set; otherwise nothing is loaded or fetched. */
@@ -64,11 +120,11 @@ async function startTracker(): Promise<Tracker> {
   await warmUpSafeStorage()
   const dataDir = app.getPath('userData')
   const tokens = new TokenStore(join(dataDir, 'token.bin'), safeStorageCipher)
+  const server = new ServerSetting(process.env['QUART_API_URL']?.trim() || DEFAULT_API_URL)
   const client = new QuartClient({
-    baseUrl: process.env['QUART_API_URL'] ?? DEFAULT_API_URL,
+    baseUrl: () => server.url,
     getToken: () => tokens.current()
   })
-  const platform: Platform = process.platform === 'darwin' ? 'macos' : 'windows'
   const t = new Tracker({
     dataDir,
     clock: systemClock,
@@ -105,16 +161,39 @@ async function startTracker(): Promise<Tracker> {
       }
       return p
     },
-    openExternal: (url) => shell.openExternal(url)
+    openExternal: (url) => shell.openExternal(url),
+    server,
+    sellerContact: __QUART_SELLER_CONTACT__,
+    fetchImage,
+    displayCount: () => screen.getAllDisplays().length
   })
   await t.start()
-  registerIpc(ipcMain, trackerBridge(t), (event) => isTrustedRendererUrl(event.senderFrame?.url ?? ''))
+  registerIpc(ipcMain, trackerBridge(t, { windowControl }), (event) => isTrustedRendererUrl(event.senderFrame?.url ?? ''))
   t.onView((view) => {
+    tray?.update(view)
     for (const win of BrowserWindow.getAllWindows()) {
       if (!win.isDestroyed()) win.webContents.send(VIEW_CHANNEL, view)
     }
   })
   return t
+}
+
+function startTray(t: Tracker): void {
+  try {
+    tray = new QuartTray(platform, {
+      showWindow,
+      start: (projectId, taskId) => t.startTimer(projectId, taskId),
+      stop: () => t.stop(),
+      stopAndQuit: async () => {
+        await t.stop()
+        app.quit()
+      },
+      quit: () => app.quit()
+    })
+    tray.update(t.view())
+  } catch (e) {
+    console.error('The tray icon could not start', e)
+  }
 }
 
 if (smoke) {
@@ -125,36 +204,36 @@ if (smoke) {
 } else if (!app.requestSingleInstanceLock()) {
   app.quit()
 } else {
-  app.on('second-instance', () => {
-    const win = BrowserWindow.getAllWindows()[0]
-    if (win) {
-      if (win.isMinimized()) win.restore()
-      win.focus()
-    }
-  })
+  app.on('second-instance', () => showWindow())
   void app.whenReady().then(async () => {
     try {
       tracker = await startTracker()
+      startTray(tracker)
     } catch (e) {
       console.error('The tracker could not start', e)
     }
-    createWindow()
+    mainWindow = createWindow()
     void startUpdater()
     // Coming back from System Settings: clear the permission notice without a restart.
     app.on('browser-window-focus', () => tracker?.recheckPermissions())
-    app.on('activate', () => {
-      if (BrowserWindow.getAllWindows().length === 0) createWindow()
-    })
+    app.on('activate', () => showWindow())
   })
   // Quitting stops the timer and queues what was counted before the process ends.
   app.on('before-quit', (event) => {
-    if (quitting || !tracker) return
+    quitRequested = true
+    if (shutdownDone || !tracker) return
     event.preventDefault()
-    quitting = true
+    if (shuttingDown) return
+    shuttingDown = true
     void tracker
       .shutdown()
       .catch((e: unknown) => console.error('Tracker shutdown failed', e))
-      .finally(() => app.quit())
+      .finally(() => {
+        shutdownDone = true
+        tray?.destroy()
+        tray = null
+        app.quit()
+      })
   })
   app.on('window-all-closed', () => {
     if (process.platform !== 'darwin') app.quit()

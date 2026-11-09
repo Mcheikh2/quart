@@ -24,6 +24,11 @@ export const bridgeArgs = {
   setLocale: z.tuple([z.enum(['fr', 'en'])]),
   dismissNotice: z.tuple([z.string().min(1).max(64)]),
   runNoticeAction: z.tuple([z.string().min(1).max(64)]),
+  // Only bounded here: the tracker checks the address itself and answers why it refuses one.
+  setServerUrl: z.tuple([z.string().max(2048).nullable()]),
+  shotThumb: z.tuple([idSchema]),
+  openWebDashboard: z.tuple([]),
+  windowControl: z.tuple([z.enum(['minimize', 'close'])]),
 } satisfies { [C in BridgeCommand]: z.ZodType<Parameters<QuartBridge[C]>> }
 
 /** The renderer sent arguments the command doesn't take. Nothing was run. */

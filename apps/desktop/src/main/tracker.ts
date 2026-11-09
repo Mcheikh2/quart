@@ -3,6 +3,7 @@ import { dirname, join } from 'node:path'
 import {
   BLOCK_SECONDS,
   MAX_BLOCKS_PER_UPLOAD,
+  MAX_THUMB_BYTES,
   t,
   type BlockUpload,
   type DeviceLoginResponse,
@@ -31,7 +32,9 @@ import { ActivityAccumulator } from './tracking/activity'
 import { IdleDetector, type IdleResolution } from './tracking/idle'
 import { createFileTimerStore, TimerService, type TimerState } from './tracking/timer'
 import type { Clock } from './util/clock'
-import type { AppView, BridgeHandlers, BridgeResult, NoticeKind } from '../shared/bridge'
+import { ServerSetting } from './config/server-setting'
+import type { AppNotice, AppView, BridgeErrorCode, BridgeHandlers, BridgeResult, NoticeKind } from '../shared/bridge'
+import { parseServerUrl } from '../shared/server-url'
 
 /** Every client call the tracker and the services it drives make; a `QuartClient` fits. */
 export type TrackerClient = SyncClient &
@@ -50,6 +53,14 @@ export interface TokenHolder {
   load(): Promise<string | null>
   save(token: string): Promise<void>
   clear(): Promise<void>
+  /** False when the OS can't encrypt the token (it is kept in memory only). Default true. */
+  readonly persistent?: boolean
+}
+
+/** A fetched image: what the server said it is, and its bytes. */
+export interface FetchedImage {
+  contentType: string
+  bytes: Uint8Array
 }
 
 export type EncodeShot = (
@@ -80,10 +91,22 @@ export interface TrackerDeps {
   systemLocale: Locale
   /** Reads the macOS permissions; leave out where they don't exist (Windows). */
   checkMacPermissions?: () => MacPermissions
-  /** Opens a URL in the system (the System Settings panes); only used by the permission notice. */
+  /** Opens a URL in the system: the System Settings panes (permission notice) and the web dashboard. */
   openExternal?: (url: string) => Promise<unknown> | unknown
+  /** The server address the API client reads; the tracker loads and saves a custom one. */
+  server?: ServerSetting
+  /** The seller's contact address (build-time `QUART_SELLER_CONTACT`). */
+  sellerContact?: string
+  /** Downloads a screenshot thumbnail from its signed link (main process only, never the renderer). */
+  fetchImage?: (url: string) => Promise<FetchedImage>
+  /** How many displays a screenshot composites. */
+  displayCount?: () => number
   log?: (message: string, error?: unknown) => void
 }
+
+/** Used when the build sets none (Plan 3 adds the address to `/me`). */
+export const DEFAULT_SELLER_CONTACT = 'contact@quart.app'
+const DEFAULT_SERVER_URL = 'http://localhost:3000'
 
 const BLOCK_MS = BLOCK_SECONDS * 1000
 const SECOND_MS = 1000
@@ -103,7 +126,10 @@ const SHUTDOWN_DRAIN_MS = 3000
 const OUTBOX_FILE = 'outbox.json'
 const TIMER_FILE = 'timer.json'
 const SESSION_FILE = 'session.json'
+/** The app's settings: the server address. */
+const CONFIG_FILE = 'config.json'
 const SHOTS_DIR = 'pending-shots'
+const THUMB_TYPES = new Set(['image/webp', 'image/png', 'image/jpeg'])
 
 /** Until the company's settings are known nothing is captured and titles are never read. */
 const SAFE_TRACKING: TrackingSettings = {
@@ -166,14 +192,23 @@ interface SessionCache {
   locale: Locale | null
   /** While the timer runs, the last moment the tracker was known to be alive (a crash leaves it). */
   lastAliveAt: string | null
+  /** The project and task this person's timer ran on last (the tray's "Start: …"). */
+  lastSelection: { projectId: string; taskId: string | null } | null
+  /** When this device's timer last stopped, and whether a company status change stopped it. */
+  lastStop: { at: string; byStatus: boolean } | null
 }
 
-const EMPTY_CACHE: SessionCache = { userId: null, me: null, locale: null, lastAliveAt: null }
+const EMPTY_CACHE: SessionCache = { userId: null, me: null, locale: null, lastAliveAt: null, lastSelection: null, lastStop: null }
 
 const blockOf = (ms: number) => ms - (((ms % BLOCK_MS) + BLOCK_MS) % BLOCK_MS)
 const iso = (ms: number) => new Date(ms).toISOString()
 const sameId = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
 const isReadOnly = (me: MeResponse) => me.company.status === 'read_only' || me.company.status === 'suspended'
+/** The notice of a company that can't track: suspended by the seller, or read-only. */
+const companyNotice = (me: MeResponse | null): NoticeKind =>
+  me?.company.status === 'suspended' ? 'company_suspended' : 'company_read_only'
+/** States, not messages: they go away when the state does, never by a click. */
+const STATE_NOTICES: readonly NoticeKind[] = ['company_read_only', 'company_suspended', 'mac_permissions']
 
 /**
  * The desktop tracker: drives the timer, the activity accumulator, idle detection, screenshots,
@@ -256,11 +291,25 @@ export class Tracker {
   private accountOp: { kind: 'signIn' | 'signOut'; done: Promise<unknown> } | null = null
   /** Starts and switches in flight: an account change waits for them. */
   private readonly timerOps = new Set<Promise<unknown>>()
+  private readonly server: ServerSetting
+  /** The last answer from the server, and the last one with nothing left to send. */
+  private reachedAt: number | null = null
+  private lastSyncAt: number | null = null
+  /** The timer ran at its last change: a change to stopped is a stop to remember. */
+  private wasRunning = false
+  /** Set while the company's status stops the timer, so the stop says so. */
+  private stoppingForStatus = false
+  /** The last thumbnail fetched, as a data: URL. */
+  private thumb: { id: string; url: string } | null = null
 
   constructor(private readonly deps: TrackerDeps) {
     this.fs = deps.fs ?? nodeFs
     this.log = deps.log ?? ((message, error) => console.error(message, error ?? ''))
-    this.net = watchReachability(deps.client, (reached) => this.setOnline(reached))
+    this.server = deps.server ?? new ServerSetting(DEFAULT_SERVER_URL)
+    this.net = watchReachability(deps.client, (reached) => {
+      if (reached) this.onReached()
+      this.setOnline(reached)
+    })
   }
 
   /* ---------- lifecycle ---------- */
@@ -272,6 +321,7 @@ export class Tracker {
    */
   async start(): Promise<void> {
     this.cache = await this.loadCache()
+    await this.loadConfig()
     const token = await this.deps.tokens.load().catch((e: unknown) => {
       this.log('Could not read the device token', e)
       return null
@@ -279,11 +329,14 @@ export class Tracker {
     await this.openSession()
     this.attachPower()
     const timer = this.session!.timer
+    this.wasRunning = timer.state().status === 'running'
     if (token) {
       this.signedIn = true
       if (this.cache.me) this.applyMe(this.cache.me)
       this.startLoops()
       this.recoverRunning()
+      // Offline at launch too, the cached status says whether tracking may run.
+      if (this.cache.me && isReadOnly(this.cache.me)) this.bg(this.onReadOnly())
       this.bg(this.afterLaunch())
     } else {
       const st = timer.state()
@@ -316,6 +369,8 @@ export class Tracker {
         this.log('Shutdown flush failed', e)
       }
     }
+    // The last stop and selection are in the session file before the process ends.
+    await this.cacheWrite
     this.dispose()
   }
 
@@ -348,13 +403,17 @@ export class Tracker {
 
   private async doSignIn(email: string, password: string): Promise<BridgeResult> {
     const session = this.session
-    if (!session) return this.failure('auth.generic')
-    if (this.signedIn) return this.failure('desktop.error.alreadySignedIn')
+    if (!session) return this.failure('auth.generic', 'generic')
+    if (this.signedIn) return this.failure('desktop.error.alreadySignedIn', 'generic')
     let login: DeviceLoginResponse
     try {
       login = await this.net.deviceLogin({ email, password, deviceName: this.deps.deviceName, platform: this.deps.platform })
     } catch (e) {
-      return this.failure(signInError(e))
+      const code = signInError(e)
+      if (code === 'suspended') return { ok: false, code, error: this.text('company.suspended', { email: this.sellerContact() }) }
+      if (code === 'offline') return this.failure('desktop.error.signInOffline', code)
+      if (code === 'invalid_credentials') return this.failure('auth.invalid', code)
+      return this.failure('auth.generic', code)
     }
     try {
       // Writes still in flight must land before the outbox may be moved aside. Not `settled()`:
@@ -391,7 +450,7 @@ export class Tracker {
     } catch (e) {
       this.log('Sign-in failed', e)
       if (!this.signedIn) await this.deps.tokens.clear().catch(() => undefined)
-      return this.failure('auth.generic')
+      return this.failure('auth.generic', 'generic')
     }
   }
 
@@ -442,11 +501,13 @@ export class Tracker {
    */
   async deleteScreenshot(id: string): Promise<BridgeResult> {
     const session = this.session
-    if (!this.signedIn || !session) return this.failure('auth.generic')
+    if (!this.signedIn || !session) return this.failure('auth.generic', 'generic')
     session.engine.wake()
     await this.pumpSync()
     if (session.outbox.size() > 0) {
-      return this.failure(this.online ? 'desktop.error.deleteSyncPending' : 'desktop.error.deleteOffline')
+      return this.online
+        ? this.failure('desktop.error.deleteSyncPending', 'sync_pending')
+        : this.failure('desktop.error.deleteOffline', 'offline')
     }
     const slot = await this.slotOf(id)
     const provisional = slot !== null && !this.deletedSlots.has(slot)
@@ -475,6 +536,71 @@ export class Tracker {
     this.cache = { ...this.cache, locale }
     this.saveCache()
     this.emitView()
+  }
+
+  /** The address the API client uses now. */
+  serverUrl(): string {
+    return this.server.url
+  }
+
+  /**
+   * Sets the server address (null: the build's default). Only while signed out: the session,
+   * the queue and the token all belong to one server. Saved in config.json next to the outbox.
+   */
+  async setServerUrl(url: string | null): Promise<BridgeResult> {
+    if (this.signedIn || this.accountOp) return this.failure('desktop.error.serverWhileSignedIn', 'signed_in')
+    const next = url === null ? null : parseServerUrl(url)
+    if (url !== null && next === null) return this.failure('desktop.error.serverUrl', 'invalid_url')
+    this.server.set(next)
+    try {
+      await this.saveConfig()
+    } catch (e) {
+      this.log('Could not save the server address', e)
+    }
+    this.emitView()
+    return { ok: true }
+  }
+
+  /** Opens the web dashboard of the current server in the default browser. */
+  async openWebDashboard(): Promise<void> {
+    let url: URL
+    try {
+      url = new URL(this.server.url)
+    } catch {
+      return
+    }
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return
+    try {
+      await this.deps.openExternal?.(url.href)
+    } catch (e) {
+      this.log('Could not open the web dashboard', e)
+    }
+  }
+
+  /**
+   * The thumbnail of one of today's screenshots as a data: URL, downloaded here from its signed
+   * link (the renderer never goes to the network). Only images, at most MAX_THUMB_BYTES; the
+   * last one is kept.
+   */
+  async shotThumb(id: string): Promise<string | null> {
+    const fetchImage = this.deps.fetchImage
+    if (!this.signedIn || !fetchImage) return null
+    const shot = this.screenshots.find((s) => sameId(s.id, id))
+    if (!shot) return null
+    if (this.thumb && sameId(this.thumb.id, shot.id)) return this.thumb.url
+    try {
+      const link = new URL(shot.thumbUrl)
+      if (link.protocol !== 'https:' && link.protocol !== 'http:') return null
+      const { contentType, bytes } = await fetchImage(link.href)
+      const type = contentType.split(';')[0]!.trim().toLowerCase()
+      if (!THUMB_TYPES.has(type) || bytes.byteLength === 0 || bytes.byteLength > MAX_THUMB_BYTES) return null
+      const url = `data:${type};base64,${Buffer.from(bytes).toString('base64')}`
+      if (this.signedIn) this.thumb = { id: shot.id, url }
+      return url
+    } catch {
+      // A missing thumbnail only leaves the drawn placeholder in the window.
+      return null
+    }
   }
 
   /**
@@ -522,7 +648,7 @@ export class Tracker {
 
   async dismissNotice(id: string): Promise<void> {
     const n = this.notices.find((x) => x.id === id)
-    if (!n) return
+    if (!n || STATE_NOTICES.includes(n.kind)) return
     if (n.kind === 'capture_failed') this.captureNoticeMuted = true
     this.notices = this.notices.filter((x) => x !== n)
     this.emitView()
@@ -539,20 +665,29 @@ export class Tracker {
     const summary = this.signedIn ? this.summary?.data : undefined
     return {
       signedIn: this.signedIn,
+      locale,
+      platform: this.deps.platform,
       user: me ? { name: me.user.name, email: me.user.email, locale } : null,
-      company: me ? { name: me.company.name, tracking: me.company.tracking } : null,
+      company: me ? { name: me.company.name, status: me.company.status, tracking: me.company.tracking } : null,
       projects: me ? me.projects : [],
       timer,
       today: { workedSeconds: (summary?.today.workedSeconds ?? 0) + live, activity: this.recentActivity(now) },
       week: { workedSeconds: (summary?.week.workedSeconds ?? 0) + live },
       lastShot: this.signedIn ? latestShot(this.screenshots) : null,
+      displays: this.displayCount(),
       idlePrompt: this.prompt ? { idleSince: iso(this.prompt.idleSince) } : null,
-      notices: this.notices.map((n) => {
-        const base = { id: n.id, kind: n.kind, text: this.noticeText(n, locale) }
-        return n.kind === 'mac_permissions' ? { ...base, action: t(locale, 'desktop.notice.openSettings') } : base
-      }),
+      notices: this.notices.map((n) => this.noticeView(n, locale)),
       online: this.online,
       pending: this.session?.outbox.size() ?? 0,
+      lastSyncAt: this.signedIn && this.lastSyncAt !== null ? iso(this.lastSyncAt) : null,
+      persistentSession: this.deps.tokens.persistent ?? true,
+      serverUrl: this.server.url,
+      defaultServerUrl: this.server.defaultUrl,
+      lastStoppedAt: this.cache.lastStop?.at ?? null,
+      lastStopByStatus: this.cache.lastStop?.byStatus ?? false,
+      lastSelection: this.cache.lastSelection,
+      lastEmail: this.cache.me?.user.email ?? null,
+      sellerContact: this.sellerContact(),
     }
   }
 
@@ -601,8 +736,11 @@ export class Tracker {
     }
     await this.fs.rm(join(this.deps.dataDir, TIMER_FILE), { force: true })
     this.resetTracking()
+    // The previous person's last project and stop are theirs, not the next person's.
+    this.cache = { ...this.cache, lastSelection: null, lastStop: null }
     this.session = null
     await this.openSession()
+    this.wasRunning = false
   }
 
   private resetTracking(): void {
@@ -619,6 +757,8 @@ export class Tracker {
     this.activeBlock = null
     this.summary = null
     this.screenshots = []
+    this.thumb = null
+    this.lastSyncAt = null
     this.notices = []
     this.readOnly = false
   }
@@ -639,7 +779,9 @@ export class Tracker {
     }
     this.summary = null
     this.screenshots = []
-    this.removeNotice('company_read_only', 'other_device', 'stop_rejected', 'capture_failed')
+    this.thumb = null
+    this.lastSyncAt = null
+    this.removeNotice('company_read_only', 'company_suspended', 'other_device', 'stop_rejected', 'capture_failed')
     this.emitView()
   }
 
@@ -683,7 +825,7 @@ export class Tracker {
     const session = this.session
     if (!this.signedIn || !session) throw new Error('Not signed in')
     if (this.readOnly) {
-      this.addNotice('company_read_only')
+      this.addNotice(companyNotice(this.cache.me))
       return
     }
     // macOS: no tracking until Screen Recording and Accessibility are both granted.
@@ -773,13 +915,29 @@ export class Tracker {
   }
 
   private onTimerChange(s: TimerState): void {
-    if (s.status === 'running') this.removeNotice('other_device', 'stop_rejected', 'account_busy')
-    else {
+    if (s.status === 'running') {
+      this.removeNotice('other_device', 'stop_rejected', 'account_busy')
+      this.rememberSelection(s.projectId, s.taskId)
+    } else {
+      if (this.wasRunning) this.rememberStop(s.pendingStop?.at ?? iso(this.nowMs()), this.stoppingForStatus)
       if (s.otherDevice) this.addNotice('other_device')
       if (s.stopRejected) this.addNotice('stop_rejected')
     }
+    this.wasRunning = s.status === 'running'
     this.applyState()
     this.emitView()
+  }
+
+  private rememberSelection(projectId: string, taskId: string | null): void {
+    const last = this.cache.lastSelection
+    if (last && sameId(last.projectId, projectId) && sameId(last.taskId ?? '', taskId ?? '')) return
+    this.cache = { ...this.cache, lastSelection: { projectId, taskId } }
+    this.saveCache()
+  }
+
+  private rememberStop(at: string, byStatus: boolean): void {
+    this.cache = { ...this.cache, lastStop: { at, byStatus } }
+    this.saveCache()
   }
 
   private runningState(): Running | null {
@@ -1391,22 +1549,22 @@ export class Tracker {
   }
 
   private deleteFailure(e: unknown): BridgeResult {
-    if (e instanceof QuartNetworkError) return this.failure('desktop.error.deleteOffline')
+    if (e instanceof QuartNetworkError) return this.failure('desktop.error.deleteOffline', 'offline')
     if (e instanceof QuartApiError) {
       if (e.status === 401) {
         this.bg(this.onSignedOutByServer())
-        return this.failure('desktop.notice.signedOut')
+        return this.failure('desktop.notice.signedOut.body', 'generic')
       }
-      if (e.code === 'screenshot_block_open') return this.failure('desktop.error.deleteBlockOpen')
-      if (e.code === 'screenshot_locked') return this.failure('desktop.error.deleteLocked')
+      if (e.code === 'screenshot_block_open') return this.failure('desktop.error.deleteBlockOpen', 'block_open')
+      if (e.code === 'screenshot_locked') return this.failure('desktop.error.deleteLocked', 'locked')
       if (e.status === 404) {
         // Maybe this device's own earlier DELETE whose answer was lost: adopt the server's timer (api.ts).
         this.bg(this.adoptServerRunning())
-        return this.failure('desktop.error.deleteNotFound')
+        return this.failure('desktop.error.deleteNotFound', 'not_found')
       }
     }
     this.log('Screenshot deletion failed', e)
-    return this.failure('auth.generic')
+    return this.failure('auth.generic', 'generic')
   }
 
   private async adoptServerRunning(): Promise<void> {
@@ -1449,6 +1607,7 @@ export class Tracker {
         } while (this.pumpAgain)
       } finally {
         if (this.pumping === pump) this.pumping = null
+        this.markSynced()
         this.emitView()
       }
     }
@@ -1494,14 +1653,27 @@ export class Tracker {
     this.emitView()
   }
 
+  /**
+   * The company can't track any more: read-only, or suspended by the seller (whose writes the
+   * server also refuses as `company_read_only`; `/me` tells the two apart). Stops the timer.
+   */
   private async onReadOnly(): Promise<void> {
     if (!this.signedIn) return
-    if (!this.readOnly) {
-      this.readOnly = true
-      this.addNotice('company_read_only')
+    this.readOnly = true
+    this.showCompanyNotice(companyNotice(this.cache.me))
+    this.stoppingForStatus = true
+    try {
+      await this.stopTimer()
+    } finally {
+      this.stoppingForStatus = false
     }
-    await this.stopTimer()
     this.emitView()
+  }
+
+  /** One company notice at a time: read-only or suspended. */
+  private showCompanyNotice(kind: NoticeKind): void {
+    this.removeNotice(...(['company_read_only', 'company_suspended'] as const).filter((k) => k !== kind))
+    this.addNotice(kind)
   }
 
   private async onSignedOutByServer(): Promise<void> {
@@ -1515,7 +1687,9 @@ export class Tracker {
   /** 401 anywhere signs out; 403 company_read_only stops; offline is expected; the rest is logged. */
   private onRequestError(e: unknown, what: string): void {
     if (e instanceof QuartApiError && e.status === 401) this.bg(this.onSignedOutByServer())
-    else if (e instanceof QuartApiError && e.status === 403 && e.code === 'company_read_only') this.bg(this.onReadOnly())
+    else if (e instanceof QuartApiError && e.status === 403 && (e.code === 'company_read_only' || e.code === 'company_suspended')) {
+      this.bg(this.onReadOnly())
+    }
     else if (!(e instanceof QuartNetworkError)) this.log(what, e)
   }
 
@@ -1555,10 +1729,13 @@ export class Tracker {
     }
     if (this.readOnly && !isReadOnly(me)) {
       this.readOnly = false
-      this.removeNotice('company_read_only')
+      this.removeNotice('company_read_only', 'company_suspended')
       this.session?.engine.resume()
       this.session?.engine.wake()
       this.bg(this.pumpSync())
+    } else if (this.readOnly) {
+      // Read-only became suspended, or the other way round.
+      this.showCompanyNotice(companyNotice(me))
     }
     this.emitView()
   }
@@ -1587,8 +1764,34 @@ export class Tracker {
     return t(this.locale(), key, vars)
   }
 
-  private failure(key: MessageKey): BridgeResult {
-    return { ok: false, error: this.text(key) }
+  private failure(key: MessageKey, code: BridgeErrorCode): BridgeResult {
+    return { ok: false, error: this.text(key), code }
+  }
+
+  private sellerContact(): string {
+    return this.deps.sellerContact?.trim() || DEFAULT_SELLER_CONTACT
+  }
+
+  private displayCount(): number {
+    try {
+      const n = this.deps.displayCount?.() ?? 1
+      return Number.isInteger(n) && n > 0 ? n : 1
+    } catch {
+      return 1
+    }
+  }
+
+  /** The server answered: with nothing left to send, the device is in sync as of now. */
+  private onReached(): void {
+    const now = this.nowMs()
+    this.reachedAt = now
+    if (this.signedIn && this.session?.outbox.size() === 0) this.lastSyncAt = now
+  }
+
+  /** After a pump: the queue is empty, so it was in sync at the last answer. */
+  private markSynced(): void {
+    if (!this.signedIn || !this.online || this.reachedAt === null || this.session?.outbox.size() !== 0) return
+    if (this.lastSyncAt === null || this.lastSyncAt < this.reachedAt) this.lastSyncAt = this.reachedAt
   }
 
   /** Time the timer ran since the summary was fetched (the summary is a minute old at most). */
@@ -1614,35 +1817,59 @@ export class Tracker {
     return Math.min(1, active / tracked)
   }
 
-  private noticeText(n: StoredNotice, locale: Locale): string {
+  /** A notice as the window shows it: a title and one sentence, in the view's language. */
+  private noticeView(n: StoredNotice, locale: Locale): AppNotice {
+    const text = (key: MessageKey, vars?: Record<string, string | number>) => t(locale, key, vars)
+    const plain = (key: 'otherDevice' | 'companyReadOnly' | 'signedOut' | 'stopRejected' | 'outboxCorrupt' | 'captureFailed' | 'accountBusy') => ({
+      title: text(`desktop.notice.${key}.title`),
+      text: text(`desktop.notice.${key}.body`),
+    })
+    const base = { id: n.id, kind: n.kind }
     switch (n.kind) {
       case 'other_device':
-        return t(locale, 'desktop.notice.otherDevice')
+        return { ...base, ...plain('otherDevice') }
       case 'company_read_only':
-        return t(locale, 'desktop.notice.companyReadOnly')
+        return { ...base, ...plain('companyReadOnly') }
+      case 'company_suspended':
+        return {
+          ...base,
+          title: text('desktop.notice.companySuspended.title'),
+          text: text('company.suspended', { email: this.sellerContact() }),
+        }
       case 'signed_out':
-        return t(locale, 'desktop.notice.signedOut')
-      case 'dropped':
-        return t(locale, n.count === 1 ? 'desktop.notice.dropped.one' : 'desktop.notice.dropped.many', { count: n.count })
+        return { ...base, ...plain('signedOut') }
+      case 'dropped': {
+        const form = n.count === 1 ? 'one' : 'many'
+        return {
+          ...base,
+          title: text(`desktop.notice.dropped.title.${form}`, { count: n.count }),
+          text: text(`desktop.notice.dropped.body.${form}`),
+        }
+      }
       case 'stop_rejected':
-        return t(locale, 'desktop.notice.stopRejected')
+        return { ...base, ...plain('stopRejected') }
       case 'outbox_corrupt':
-        return t(locale, 'desktop.notice.outboxCorrupt')
+        return { ...base, ...plain('outboxCorrupt') }
       case 'capture_failed':
-        return t(locale, 'desktop.notice.captureFailed')
+        return { ...base, ...plain('captureFailed') }
       case 'account_busy':
-        return t(locale, 'desktop.notice.accountBusy')
+        return { ...base, ...plain('accountBusy') }
       case 'mac_permissions':
-        return t(
-          locale,
-          this.macMissing.length > 1
-            ? 'desktop.notice.macPermissions.both'
-            : this.macMissing[0] === 'input'
-              ? 'desktop.notice.macPermissions.input'
-              : 'desktop.notice.macPermissions.screen',
-        )
+        return {
+          ...base,
+          title: text('desktop.notice.macPermissions.title'),
+          text: text(
+            this.macMissing.length > 1
+              ? 'desktop.notice.macPermissions.both'
+              : this.macMissing[0] === 'input'
+                ? 'desktop.notice.macPermissions.input'
+                : 'desktop.notice.macPermissions.screen',
+          ),
+          action: text('desktop.notice.openSettings'),
+        }
       default:
-        return ''
+        // Sync events the tracker applies itself never become notices.
+        return { ...base, title: '', text: '' }
     }
   }
 
@@ -1733,6 +1960,23 @@ export class Tracker {
     }
   }
 
+  /** Reads the saved server address; a missing, unreadable or no longer valid one means the default. */
+  private async loadConfig(): Promise<void> {
+    let saved: unknown
+    try {
+      saved = JSON.parse(await this.fs.readFile(join(this.deps.dataDir, CONFIG_FILE), 'utf8'))
+    } catch {
+      return
+    }
+    const url = isRecord(saved) && isStr(saved.serverUrl) ? parseServerUrl(saved.serverUrl) : null
+    this.server.set(url)
+  }
+
+  private async saveConfig(): Promise<void> {
+    const text = JSON.stringify({ version: 1, serverUrl: this.server.isDefault ? null : this.server.url })
+    await writeAtomic(this.fs, join(this.deps.dataDir, CONFIG_FILE), text)
+  }
+
   /** Writes the cache atomically, one write at a time, latest state last. */
   private saveCache(): void {
     const file = join(this.deps.dataDir, SESSION_FILE)
@@ -1744,8 +1988,14 @@ export class Tracker {
   }
 }
 
-/** Maps every bridge command onto the tracker (the lifecycle `start()` is not one). */
-export function trackerBridge(tracker: Tracker): BridgeHandlers {
+/**
+ * Maps every bridge command onto the tracker (the lifecycle `start()` is not one), except the
+ * window's own controls, which the main process gives.
+ */
+export function trackerBridge(
+  tracker: Tracker,
+  win: Pick<BridgeHandlers, 'windowControl'> = { windowControl: async () => undefined },
+): BridgeHandlers {
   return {
     getView: () => tracker.getView(),
     signIn: (email, password) => tracker.signIn(email, password),
@@ -1758,6 +2008,10 @@ export function trackerBridge(tracker: Tracker): BridgeHandlers {
     setLocale: (locale) => tracker.setLocale(locale),
     dismissNotice: (id) => tracker.dismissNotice(id),
     runNoticeAction: (id) => tracker.runNoticeAction(id),
+    setServerUrl: (url) => tracker.setServerUrl(url),
+    shotThumb: (id) => tracker.shotThumb(id),
+    openWebDashboard: () => tracker.openWebDashboard(),
+    windowControl: (action) => win.windowControl(action),
   }
 }
 
@@ -1800,11 +2054,13 @@ function watchReachability(client: TrackerClient, onReach: (reached: boolean) =>
   return out as unknown as TrackerClient
 }
 
-function signInError(e: unknown): MessageKey {
-  if (e instanceof QuartNetworkError) return 'desktop.error.signInOffline'
-  if (e instanceof QuartValidationError) return 'auth.invalid'
-  if (e instanceof QuartApiError && (e.status === 401 || e.status === 422)) return 'auth.invalid'
-  return 'auth.generic'
+function signInError(e: unknown): Extract<BridgeErrorCode, 'offline' | 'invalid_credentials' | 'suspended' | 'generic'> {
+  if (e instanceof QuartNetworkError) return 'offline'
+  if (e instanceof QuartValidationError) return 'invalid_credentials'
+  if (e instanceof QuartApiError && (e.status === 401 || e.status === 422)) return 'invalid_credentials'
+  // The seller suspended the company: no token (sent by the server from Plan 3 on).
+  if (e instanceof QuartApiError && e.status === 403 && e.code === 'company_suspended') return 'suspended'
+  return 'generic'
 }
 
 function withoutTitles(block: BlockUpload): BlockUpload {
@@ -1852,12 +2108,21 @@ function isMe(v: unknown): v is MeResponse {
   )
 }
 
+const isInstant = (v: unknown): v is string => isStr(v) && !Number.isNaN(Date.parse(v))
+
 function parseCache(v: unknown): SessionCache {
   if (!isRecord(v)) return { ...EMPTY_CACHE }
+  const sel = v.lastSelection
+  const stop = v.lastStop
   return {
     userId: isStr(v.userId) ? v.userId : null,
     me: isMe(v.me) ? v.me : null,
     locale: v.locale === 'fr' || v.locale === 'en' ? v.locale : null,
-    lastAliveAt: isStr(v.lastAliveAt) && !Number.isNaN(Date.parse(v.lastAliveAt)) ? v.lastAliveAt : null,
+    lastAliveAt: isInstant(v.lastAliveAt) ? v.lastAliveAt : null,
+    lastSelection:
+      isRecord(sel) && isStr(sel.projectId) && (sel.taskId === null || isStr(sel.taskId))
+        ? { projectId: sel.projectId, taskId: sel.taskId }
+        : null,
+    lastStop: isRecord(stop) && isInstant(stop.at) ? { at: stop.at, byStatus: stop.byStatus === true } : null,
   }
 }

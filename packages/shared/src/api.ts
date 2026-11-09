@@ -57,6 +57,15 @@ export interface MeResponse {
   projects: TrackingProject[];
 }
 
+/**
+ * Answer of `POST /api/v1/auth/device-login` (200): the device token and the person's `me`.
+ *
+ * Errors: 401 `unauthorized` (an unknown email, a wrong password or a deactivated member),
+ * 422 `validation`, and 403 `company_suspended` when the seller suspended the person's company:
+ * no token is issued and the app shows the suspended message with the seller's contact address.
+ * The server sends `company_suspended` from Plan 3 on; clients map it already. A read-only
+ * company still signs in (its writes answer 403 `company_read_only`).
+ */
 export interface DeviceLoginResponse {
   token: string;
   me: MeResponse;

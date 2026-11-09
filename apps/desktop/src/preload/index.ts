@@ -31,7 +31,11 @@ const bridge: QuartBridge = {
   deleteScreenshot: (id) => invoke('deleteScreenshot', id),
   setLocale: (locale) => invoke('setLocale', locale),
   dismissNotice: (id) => invoke('dismissNotice', id),
-  runNoticeAction: (id) => invoke('runNoticeAction', id)
+  runNoticeAction: (id) => invoke('runNoticeAction', id),
+  setServerUrl: (url) => invoke('setServerUrl', url),
+  shotThumb: (id) => invoke('shotThumb', id),
+  openWebDashboard: () => invoke('openWebDashboard'),
+  windowControl: (action) => invoke('windowControl', action)
 }
 
 contextBridge.exposeInMainWorld('quart', bridge)

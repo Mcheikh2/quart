@@ -1,0 +1,175 @@
+/* The 380 × 600 window: title bar, a body, the footer (desktop-screens.html ".win"). */
+.win {
+  position: relative;
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--paper);
+}
+
+/* title bar: the window is frameless, so this is where it is dragged */
+.bar {
+  height: 38px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  padding: 0 6px 0 14px;
+  gap: 8px;
+  border-bottom: 1px solid var(--rule);
+  -webkit-app-region: drag;
+}
+.bar.mac {
+  padding: 0 12px;
+}
+/* where macOS draws its traffic lights */
+.lights {
+  width: 60px;
+  flex: none;
+}
+.logo {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 650;
+  font-size: 15px;
+  letter-spacing: -0.03em;
+  font-stretch: var(--w-logo);
+}
+.sp {
+  flex: 1;
+}
+.bar button {
+  -webkit-app-region: no-drag;
+}
+.wc {
+  width: 30px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  color: var(--steel);
+  border-radius: 4px;
+  border: 0;
+  background: none;
+  padding: 0;
+}
+.wc:hover {
+  background: var(--frost);
+  color: var(--ink);
+}
+.av {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 0;
+  padding: 0;
+  background: var(--frost);
+  color: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--rule2);
+  font-size: 10.5px;
+  font-weight: 600;
+  display: grid;
+  place-items: center;
+  margin-right: 4px;
+  font-stretch: 90%;
+  letter-spacing: 0.01em;
+  line-height: 1;
+}
+.bar.mac .av {
+  margin-right: 0;
+}
+.av:hover,
+.av[aria-expanded='true'] {
+  background: var(--wash);
+  color: var(--cobalt-d);
+  box-shadow: inset 0 0 0 1.5px var(--cobalt);
+}
+
+/* account menu */
+.menu {
+  top: 42px;
+  right: 10px;
+  width: 272px;
+}
+.acct {
+  padding: 8px 10px 6px;
+  user-select: text;
+}
+.acct b {
+  display: block;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.acct span {
+  display: block;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--steel);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.menu hr {
+  border: 0;
+  height: 1px;
+  background: var(--rule);
+  margin: 6px -6px;
+}
+.menu [role='menuitem']:hover,
+.menu [role='menuitem']:focus-visible {
+  background: var(--frost);
+  outline: none;
+}
+.note {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--steel);
+  padding: 0 10px 6px 34px;
+  margin: -4px 0 0;
+}
+
+/* footer: sync state and FR | EN */
+.foot {
+  flex: none;
+  margin-top: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 16px;
+  border-top: 1px solid var(--rule);
+  font-size: 12px;
+  color: var(--steel);
+  background: var(--paper);
+}
+.foot b {
+  color: var(--ink);
+  font-weight: 600;
+}
+.status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.foot .ok {
+  color: #1d6b45;
+}
+.foot .sending {
+  color: var(--cobalt);
+}
+.foot .ink {
+  color: var(--ink);
+}
+.foot .tx {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.foot .lang {
+  margin-left: auto;
+}
+
+.loading {
+  flex: 1;
+}

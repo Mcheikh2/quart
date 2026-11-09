@@ -19,6 +19,13 @@ describe('bridge argument validators', () => {
     expect(parseBridgeArgs('deleteScreenshot', [ID])).toEqual([ID])
     expect(parseBridgeArgs('setLocale', ['fr'])).toEqual(['fr'])
     expect(parseBridgeArgs('dismissNotice', ['capture_failed'])).toEqual(['capture_failed'])
+    expect(parseBridgeArgs('runNoticeAction', ['mac_permissions'])).toEqual(['mac_permissions'])
+    expect(parseBridgeArgs('setServerUrl', ['https://quart.example.com'])).toEqual(['https://quart.example.com'])
+    expect(parseBridgeArgs('setServerUrl', [null])).toEqual([null])
+    expect(parseBridgeArgs('shotThumb', [ID])).toEqual([ID])
+    expect(parseBridgeArgs('openWebDashboard', [])).toEqual([])
+    expect(parseBridgeArgs('windowControl', ['minimize'])).toEqual(['minimize'])
+    expect(parseBridgeArgs('windowControl', ['close'])).toEqual(['close'])
   })
 
   it('reject extra, missing, unknown and malformed arguments', () => {
@@ -45,6 +52,17 @@ describe('bridge argument validators', () => {
       ['setLocale', [{ locale: 'fr' }]],
       ['dismissNotice', ['']],
       ['dismissNotice', ['x'.repeat(200)]],
+      ['runNoticeAction', []],
+      ['setServerUrl', []],
+      ['setServerUrl', [42]],
+      ['setServerUrl', ['https://a.example', 'x']],
+      ['setServerUrl', ['https://' + 'a'.repeat(3000)]],
+      ['shotThumb', ['../thumb']],
+      ['shotThumb', []],
+      ['openWebDashboard', ['https://evil.example']],
+      ['windowControl', ['maximize']],
+      ['windowControl', []],
+      ['windowControl', [{ action: 'close' }]],
     ]
     for (const [cmd, args] of bad) {
       expect(() => parseBridgeArgs(cmd, args), `${cmd} ${JSON.stringify(args)}`).toThrow(BridgeArgError)
@@ -65,6 +83,10 @@ describe('registerIpc', () => {
     setLocale: vi.fn(async () => undefined),
     dismissNotice: vi.fn(async () => undefined),
     runNoticeAction: vi.fn(async () => undefined),
+    setServerUrl: vi.fn(async () => ({ ok: true as const })),
+    shotThumb: vi.fn(async () => null),
+    openWebDashboard: vi.fn(async () => undefined),
+    windowControl: vi.fn(async () => undefined),
   })
   const fakeIpc = () => {
     const map = new Map<string, (e: IpcEventLike, ...a: unknown[]) => unknown>()

@@ -7,9 +7,13 @@ import react from '@vitejs/plugin-react'
 // resolved from node_modules at runtime (asarUnpack in electron-builder.yml).
 const bundled = { exclude: ['@quart/shared'] }
 
+/** The seller's contact address shown to a suspended company (Plan 3 moves it to `/me`). */
+const sellerContact = process.env['QUART_SELLER_CONTACT']?.trim() || 'contact@quart.app'
+
 export default defineConfig({
   main: {
     plugins: [externalizeDepsPlugin(bundled)],
+    define: { __QUART_SELLER_CONTACT__: JSON.stringify(sellerContact) },
     build: { rollupOptions: { input: { index: resolve('src/main/index.ts') } } }
   },
   preload: {
