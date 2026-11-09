@@ -1,0 +1,1184 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quart desktop screens</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wdth,wght@75..100,400..700&display=swap" rel="stylesheet">
+<!-- Inter stands in for SF Pro in the macOS menu-bar mockups only (SF is not on Google Fonts). -->
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400..600&display=swap" rel="stylesheet">
+
+<style id="chrome">
+/* Page frame only (same as docs/design/rebrand/directions.html). Not part of the product. */
+:root{--rv-bg:#E3E5E8;--rv-ink:#1E2228;--rv-mute:#555C66;--rv-line:#CBCFD5;}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:72px}
+body{margin:0;background:var(--rv-bg);color:var(--rv-ink);font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;-webkit-font-smoothing:antialiased}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer}
+a{color:inherit;text-decoration:none}
+:focus-visible{outline:2px solid #2340F0;outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}html{scroll-behavior:auto}}
+.ic{width:16px;height:16px;fill:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round;flex:none;display:inline-block;vertical-align:middle}
+.rv-top{position:sticky;top:0;z-index:50;display:flex;align-items:center;gap:28px;padding:12px 32px;background:rgba(227,229,232,.92);backdrop-filter:blur(8px);border-bottom:1px solid var(--rv-line)}
+.rv-top h1{font-size:15px;font-weight:600;margin:0;white-space:nowrap}
+.rv-top nav{display:flex;gap:6px}
+.rv-top nav a{display:flex;align-items:center;gap:8px;padding:6px 12px 6px 6px;border-radius:999px;background:#fff;border:1px solid var(--rv-line);font-weight:500;font-size:14px}
+.rv-top nav a b{display:grid;place-items:center;width:24px;height:24px;border-radius:50%;background:var(--rv-ink);color:#fff;font-size:12px}
+.rv-top nav a:hover{border-color:var(--rv-ink)}
+.rv-top p{margin:0 0 0 auto;color:var(--rv-mute);font-size:13px;max-width:52ch}
+.rv-wrap{max-width:1344px;margin:0 auto;padding:40px 32px 120px}
+.rv-intro{display:grid;grid-template-columns:auto 1fr;gap:20px;align-items:center;margin:0 0 36px}
+.rv-letter{width:48px;height:48px;border-radius:50%;background:var(--rv-ink);color:#fff;display:grid;place-items:center;font-size:20px;font-weight:600}
+.rv-intro h2{margin:0;font-size:26px;line-height:1.2;font-weight:650}
+.rv-intro p{margin:4px 0 0;color:var(--rv-mute);max-width:96ch;font-size:15px;line-height:1.5}
+.rv-cap{display:flex;align-items:baseline;gap:12px;margin:0 2px 10px}
+.rv-cap h3{margin:0;font-size:15px;font-weight:600}
+.rv-cap span{color:var(--rv-mute);font-size:13.5px}
+.shot{margin-bottom:56px}
+.frame{width:1280px;margin:0 auto;border-radius:12px;overflow:hidden;box-shadow:0 0 0 1px rgba(30,34,40,.14),0 12px 32px -12px rgba(30,34,40,.25)}
+.frame + .rv-cap{margin-top:28px}
+html.solo .rv-top,html.solo .rv-intro,html.solo .shot:not(.on){display:none}
+html.solo .rv-wrap{padding:32px 0 40px;max-width:none}
+html.solo .shot.on{margin:0}
+html.solo .rv-cap{width:1280px;margin:0 auto 10px}
+html.solo .frame + .rv-cap{margin-top:28px}
+</style>
+
+<style id="graduation">
+/* =====================================================================
+   Graduation tokens and components, copied verbatim from
+   docs/design/rebrand/directions.html (section A, ".dA" scope).
+   ===================================================================== */
+.dA{--paper:#FFFFFF;--frost:#F2F4F7;--ink:#131A26;--steel:#5B6577;--rule:#E2E6EC;--rule2:#C9D0DA;--cobalt:#2340F0;--cobalt-d:#1A31C9;--wash:#EDF0FE;--verm:#C2410C;--verm-w:#FDF0E8;--idle:#8C96A8;
+  font-family:"Instrument Sans",system-ui,sans-serif;font-size:14px;line-height:20px;color:var(--ink);font-optical-sizing:auto}
+.dA .ic{stroke-width:1.75}
+.dA .n{font-variant-numeric:tabular-nums;font-stretch:82%}
+.dA .m{color:var(--steel)}
+.dA .sm{font-size:12px;line-height:16px}
+.dA .g{display:inline-block;width:9px;height:9px;flex:none;vertical-align:middle}
+.dA .g.work{background:var(--cobalt);border-radius:50%}
+.dA .g.idle{border-radius:50%;border:1.5px solid var(--idle);background:linear-gradient(90deg,var(--idle) 50%,transparent 50%)}
+.dA .g.late{width:10px;height:9px;background:var(--verm);clip-path:polygon(50% 0,100% 100%,0 100%)}
+.dA .g.stop{background:var(--ink);border-radius:1.5px;width:8px;height:8px}
+.dA .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:32px;padding:0 12px;border-radius:6px;border:1px solid transparent;font-weight:600;font-size:13px;white-space:nowrap;background:none}
+.dA .btn.pri{background:var(--cobalt);color:#fff}
+.dA .btn.pri:hover{background:var(--cobalt-d)}
+.dA .btn.sec{background:var(--paper);border-color:var(--rule2);color:var(--ink)}
+.dA .btn.gho{color:var(--cobalt);padding:0 8px}
+.dA .btn.ink{background:var(--ink);color:#fff}
+.dA .btn.dng{background:var(--paper);border-color:#EBC2AE;color:var(--verm)}
+.dA .btn.sm{height:28px;padding:0 10px;font-size:12.5px}
+.dA .btn.lg{height:44px;font-size:15px;padding:0 18px;border-radius:8px}
+.dA .btn.full{width:100%}
+.dA .fld{display:flex;align-items:center;gap:8px;height:32px;padding:0 10px;border:1px solid var(--rule2);border-radius:6px;background:var(--paper);color:var(--ink);font-size:13px;min-width:0}
+.dA .fld .ph{color:var(--steel)}
+.dA .fld.sel{justify-content:space-between}
+.dA .fld.sel .ic{color:var(--steel)}
+.dA .fld.focus{border-color:var(--cobalt);box-shadow:0 0 0 3px rgba(35,64,240,.16)}
+.dA .pill{display:inline-flex;align-items:center;gap:6px;height:22px;padding:0 8px 0 7px;border-radius:4px;font-size:12px;font-weight:600;white-space:nowrap}
+.dA .pill.work{background:var(--wash);color:var(--cobalt-d)}
+.dA .pill.late{background:var(--verm-w);color:#A5370A}
+.dA .pill.stop{background:#E6E9EE;color:var(--ink)}
+.dA .pill.ro{background:#FFF4D6;color:#7A5300}
+.dA .pill.susp{background:var(--verm-w);color:#A5370A}
+.dA .pill .ic{width:13px;height:13px;stroke-width:2}
+.dA .logo{display:flex;align-items:center;gap:8px;font-weight:650;font-size:21px;letter-spacing:-.03em;font-stretch:88%}
+.dA .logo svg{width:24px;height:24px}
+.dA .lang{display:inline-flex;font-size:12.5px;font-weight:600;color:var(--steel);gap:2px}
+.dA .lang b{color:var(--ink);box-shadow:inset 0 -2px 0 var(--cobalt)}
+.dA .lang span{padding:2px 3px}
+.dA .sheet{background:var(--paper);border:1px solid var(--rule);border-radius:10px}
+.dA .meter{display:block;height:3px;width:44px;margin:6px 0 0 auto;background:var(--rule);border-radius:2px;overflow:hidden}
+.dA .meter i{display:block;height:100%;background:var(--ink)}
+/* desktop (a-desktop.png) */
+.dA .desk{background:#DCE1E8;padding:44px 0 40px;display:flex;justify-content:center;align-items:flex-start;gap:44px}
+.dA .desk + .desk{padding-top:0}
+.dA .desk figure{margin:0;width:380px}
+.dA .desk figcaption{font-size:13px;line-height:19px;color:#3F4856;margin-top:14px;text-align:center}
+.dA .win{width:380px;height:600px;background:var(--paper);border-radius:10px;box-shadow:0 0 0 1px rgba(19,26,38,.14),0 24px 48px -16px rgba(19,26,38,.35);display:flex;flex-direction:column;overflow:hidden;position:relative}
+.dA .w-bar{height:38px;flex:none;display:flex;align-items:center;padding:0 6px 0 14px;gap:8px;border-bottom:1px solid var(--rule)}
+.dA .w-bar .logo{font-size:15px;gap:6px}
+.dA .w-bar .logo svg{width:16px;height:16px}
+.dA .w-bar .sp{flex:1}
+.dA .w-bar .wc{width:30px;height:26px;display:grid;place-items:center;color:var(--steel);border-radius:4px}
+.dA .w-live{flex:none;display:flex;align-items:center;gap:8px;padding:9px 16px;background:var(--wash);color:var(--cobalt-d);font-size:12.5px;font-weight:600}
+.dA .w-live .m{margin-left:auto;font-weight:500;color:#3C4CB8}
+.dA .w-body{padding:14px 16px 0;display:flex;flex-direction:column;flex:1}
+.dA .w-lbl{font-size:12px;color:var(--steel);margin:0 0 4px}
+.dA .w-body .fld{height:36px;font-size:13.5px;font-weight:500}
+.dA .w-body .fld + .w-lbl{margin-top:10px}
+.dA .w-timer{font-size:56px;line-height:60px;font-weight:600;letter-spacing:-.02em;text-align:center;margin:18px 0 2px;font-stretch:78%;font-variant-numeric:tabular-nums}
+.dA .w-since{text-align:center;color:var(--steel);font-size:12.5px;margin-bottom:14px}
+.dA .w-stats{display:grid;grid-template-columns:1fr 1fr 1fr;margin:16px 0 0;border:1px solid var(--rule);border-radius:8px}
+.dA .w-stats div{padding:8px 10px;border-left:1px solid var(--rule)}
+.dA .w-stats div:first-child{border-left:0}
+.dA .w-stats span{display:block;font-size:11.5px;color:var(--steel);white-space:nowrap}
+.dA .w-stats b{font-size:17px;font-weight:600;font-stretch:80%;font-variant-numeric:tabular-nums}
+.dA .w-stats .meter{width:100%;margin:5px 0 0}
+.dA .w-stats .meter i{background:var(--cobalt)}
+.dA .w-shot{display:grid;grid-template-columns:104px 1fr;gap:12px;margin-top:14px;align-items:center}
+.dA .thumb{height:64px;border-radius:6px;background:#F4F5F8;box-shadow:inset 0 0 0 1px var(--rule);position:relative;overflow:hidden}
+.dA .thumb::before{content:"";position:absolute;inset:6px 6px 6px 26px;background:linear-gradient(#fff,#fff) 0 0/100% 10px no-repeat,linear-gradient(var(--wash),var(--wash)) 0 14px/60% 30px no-repeat,linear-gradient(var(--cobalt),var(--cobalt)) 64% 14px/32% 30px no-repeat;border-radius:2px}
+.dA .thumb::after{content:"";position:absolute;left:6px;top:6px;bottom:6px;width:14px;background:#E3E7EE;border-radius:2px}
+.dA .w-shot b{display:block;font-size:13px}
+.dA .w-shot .m{font-size:12px;display:block;margin-bottom:4px}
+.dA .w-shot .btn{padding:0 6px;margin-left:-6px;color:var(--verm);height:24px;font-size:12.5px}
+.dA .w-foot{flex:none;margin-top:auto;display:flex;align-items:center;gap:6px;padding:10px 16px;border-top:1px solid var(--rule);font-size:12px;color:var(--steel);background:var(--paper)}
+.dA .w-foot .ok{color:#1D6B45}
+.dA .w-foot .lang{margin-left:auto}
+.dA .w-dim{position:absolute;inset:38px 0 0;background:rgba(242,244,247,.78);backdrop-filter:blur(1.5px)}
+.dA .sheet-up{position:absolute;left:12px;right:12px;bottom:12px;background:var(--paper);border-radius:10px;box-shadow:0 0 0 1px var(--rule),0 16px 40px -8px rgba(19,26,38,.28);padding:20px 18px 18px}
+.dA .sheet-up .badge{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;color:#4A5466;margin-bottom:10px}
+.dA .sheet-up h3,.dA .sheet-up h4{font-size:19px;line-height:24px;font-weight:650;letter-spacing:-.015em;margin:0 0 6px}
+.dA .sheet-up p{margin:0 0 16px;color:var(--steel);font-size:13px;line-height:19px}
+.dA .sheet-up .btn{margin-top:8px}
+.dA .sheet-up .tlbar{position:relative;height:10px;margin:0 0 16px;background:var(--frost);border-radius:2px}
+.dA .sheet-up .tlbar i{position:absolute;top:0;bottom:0;border-radius:2px}
+.dA .sheet-up .tlbar-ax{position:relative;height:14px;font-size:11px;color:var(--steel);margin:-10px 0 16px;font-variant-numeric:tabular-nums}.dA .sheet-up .tlbar-ax span{position:absolute;top:0}
+</style>
+
+<style id="task12">
+/* =====================================================================
+   New for Task 12. Same tokens; nothing here introduces a colour,
+   radius or type size that the kit does not already use.
+   ===================================================================== */
+/* title bar: account button, macOS traffic lights */
+.dA .w-bar .av{width:24px;height:24px;border-radius:50%;background:var(--frost);color:var(--ink);box-shadow:inset 0 0 0 1px var(--rule2);font-size:10.5px;font-weight:600;display:grid;place-items:center;margin-right:4px;font-stretch:90%;letter-spacing:.01em}
+.dA .w-bar .av.open{background:var(--wash);color:var(--cobalt-d);box-shadow:inset 0 0 0 1.5px var(--cobalt)}
+.dA .w-bar.mac{padding:0 12px 0 12px}
+.dA .lights{display:flex;gap:8px;margin-right:8px}
+.dA .lights i{width:12px;height:12px;border-radius:50%;background:#FF5F57;box-shadow:inset 0 0 0 .5px rgba(0,0,0,.14)}
+.dA .lights i:nth-child(2){background:#FEBC2E}.dA .lights i:nth-child(3){background:#28C840}
+/* stopped strip: same rhythm as the "Suivi en cours" strip */
+.dA .w-off{flex:none;display:flex;align-items:center;gap:8px;padding:9px 16px;background:var(--frost);color:var(--ink);font-size:12.5px;font-weight:600}
+.dA .w-off .m{margin-left:auto;font-weight:500}
+.dA .w-timer.off{color:#858FA1}
+.dA .fld .tx{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.dA .fld.dis{background:var(--frost);border-color:var(--rule);color:#5F6979}
+.dA .btn.dis{background:#E6E9EE;color:#5F6A7B;cursor:not-allowed}
+.dA .na{color:#858FA1}
+.dA .w-shot .wait{display:flex;align-items:center;gap:6px;font-size:12px;line-height:16px;color:var(--steel);height:24px}
+.dA .w-shot .wait .ic{width:14px;height:14px}
+.dA .w-err{display:flex;align-items:flex-start;gap:6px;font-size:12px;line-height:16px;color:var(--ink);margin-top:2px}
+.dA .w-err .ic{width:14px;height:14px;margin-top:1px;color:var(--steel)}
+.dA .w-body.scroll{overflow:hidden;min-height:0;position:relative}
+.dA .sbar{position:absolute;right:3px;width:4px;border-radius:2px;background:rgba(19,26,38,.22)}
+.dA .w-foot b{color:var(--ink);font-weight:600}
+.dA .w-foot .tx{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.dA .w-foot .ink{color:var(--ink)}
+
+/* notices */
+.dA .ntcs{flex:none;display:flex;flex-direction:column;gap:8px;padding:12px 16px 0}
+.dA .ntcs + .w-body{padding-top:12px}
+.dA .ntc{position:relative;display:grid;grid-template-columns:16px minmax(0,1fr) auto;column-gap:10px;align-items:start;padding:10px 6px 11px 12px;background:var(--paper);border:1px solid var(--rule);border-radius:8px;text-align:left}
+.dA .ntc > .ic{margin-top:1px;color:var(--ink)}
+.dA .ntc b{display:block;font-size:13px;line-height:18px;font-weight:600;color:var(--ink)}
+.dA .ntc p{margin:2px 0 0;font-size:12.5px;line-height:18px;color:#4A5466}
+.dA .ntc p a{color:inherit;font-weight:600;text-decoration:underline;text-underline-offset:2px}
+.dA .ntc .x{width:24px;height:24px;margin:-3px 0 0;border:0;background:none;border-radius:4px;color:var(--steel);display:grid;place-items:center;padding:0}
+.dA .ntc .x .ic{width:14px;height:14px}
+.dA .ntc .act{display:flex;gap:6px;margin-top:10px}
+.dA .ntc.nox{padding-right:12px}
+.dA .ntc.attn::before{content:"";position:absolute;left:-1px;top:9px;bottom:9px;width:3px;border-radius:0 2px 2px 0;background:var(--verm)}
+.dA .ntc.attn > .ic{color:var(--verm)}
+.dA .ntc.work{background:var(--wash);border-color:#D6DDFC}
+.dA .ntc.work > .ic{color:var(--cobalt)}
+.dA .ntc.work p{color:#33409E}
+.dA .ntc.ro{background:#FFF4D6;border-color:#F0DFAE}
+.dA .ntc.ro > .ic{color:#7A5300}
+.dA .ntc.ro p{color:#614300}
+.dA .ntc.susp{background:var(--verm-w);border-color:#F3D3C0}
+.dA .ntc.susp > .ic{color:#A5370A}
+.dA .ntc.susp p{color:#7F2A07}
+.dA .ntc.min{grid-template-columns:auto minmax(0,1fr) auto;padding:7px 10px 7px 10px;align-items:center;font:inherit;width:100%;cursor:pointer}
+.dA .ntc.min .tx{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500;color:#4A5466}
+.dA .ntc.min .ctl{display:flex;color:var(--steel)}
+.dA .cnt{min-width:20px;height:20px;padding:0 6px;border-radius:10px;background:var(--ink);color:#fff;font-size:11.5px;font-weight:600;display:grid;place-items:center}
+.dA .ntc-more{display:flex;align-items:center;gap:4px;align-self:flex-start;border:0;background:none;padding:0 2px;margin:-2px 0 0;color:var(--cobalt);font-size:12.5px;font-weight:600;line-height:18px}
+.dA .ntc-more .ic{width:14px;height:14px}
+
+/* sign-in */
+.dA .si{padding:40px 24px 0;display:flex;flex-direction:column;flex:1;min-height:0}
+.dA .si > *{flex-shrink:0}
+.dA .si h2{font-size:20px;line-height:24px;font-weight:650;letter-spacing:-.015em;margin:0 0 6px}
+.dA .si .lede{margin:0 0 20px;color:var(--steel);font-size:13px;line-height:19px}
+.dA .si .fld{height:36px;font-size:13.5px}
+.dA .si .fld .ic{color:var(--steel)}
+.dA .si .fld .end{margin-left:auto}
+.dA .si .fld.dis{color:#5F6979}
+.dA .si .fld + .w-lbl{margin-top:12px}
+.dA .si .btn.lg{margin-top:16px;flex:none}
+.dA .si .ntc{margin:-6px 0 18px}
+.dA .caret{width:1px;height:16px;background:var(--ink);margin-left:-6px}
+.dA .dots{letter-spacing:2px;font-size:15px;color:var(--ink)}
+.dA .alert{display:grid;grid-template-columns:16px 1fr;gap:8px;margin-top:14px;padding:9px 12px;border-radius:6px;font-size:12.5px;line-height:18px}
+.dA .alert .ic{margin-top:1px}
+.dA .alert.err{background:var(--verm-w);color:#7F2A07}
+.dA .alert.err .ic{color:var(--verm)}
+.dA .alert.neu{background:var(--frost);color:var(--ink)}
+.dA .alert.neu .ic{color:var(--steel)}
+.dA .alert a{font-weight:600;text-decoration:underline;text-underline-offset:2px}
+.dA .adv{display:inline-flex;align-items:center;gap:4px;border:0;background:none;padding:4px 6px 4px 0;margin:14px 0 0;color:var(--steel);font-size:12.5px;font-weight:600;align-self:flex-start}
+.dA .adv .ic{width:14px;height:14px}
+.dA .adv-body{padding:2px 0 0}
+.dA .adv-body .w-lbl{margin-top:6px}
+.dA .adv-body .hint{font-size:12px;line-height:16px;color:var(--steel);margin:6px 0 0}
+.dA .adv-body .btn.gho{height:24px;padding:0;margin-top:6px;font-size:12.5px}
+.dA .si-note{margin-top:auto;margin-bottom:16px;display:grid;grid-template-columns:16px 1fr;gap:8px;padding:10px 12px;border:1px solid var(--rule);border-radius:8px;font-size:12px;line-height:17px;color:#4A5466}
+.dA .si-note .ic{color:var(--steel);margin-top:0}
+.dA .si.mid{justify-content:center;padding-top:0;padding-bottom:36px}
+.dA .si .dots,.dA .dots{font-family:"Segoe UI",system-ui,sans-serif;font-size:12px;letter-spacing:1.5px}
+.dA .spin{width:14px;height:14px;border-radius:50%;border:2px solid rgba(255,255,255,.4);border-top-color:#fff;flex:none}
+.dA .lbl-row{display:flex;align-items:baseline;justify-content:space-between;margin-top:6px}
+.dA .lbl-row .btn.gho{height:20px;margin:0;padding:0}
+
+/* popovers (floating, so they cast the kit's floating shadow) */
+.dA .pop{position:absolute;background:var(--paper);border-radius:8px;box-shadow:0 0 0 1px var(--rule),0 16px 40px -8px rgba(19,26,38,.28);padding:6px;z-index:5}
+.dA .pop .fld{height:32px;margin:0 0 6px}
+.dA .opt{display:flex;align-items:center;gap:8px;height:32px;padding:0 10px;border-radius:4px;font-size:13px;white-space:nowrap}
+.dA .opt .tx{overflow:hidden;text-overflow:ellipsis;min-width:0}
+.dA .opt.on{background:var(--wash);color:var(--cobalt-d);font-weight:600}
+.dA .opt.on .ic{margin-left:auto;color:var(--cobalt)}
+.dA .opt.hov{background:var(--frost)}
+.dA .opt > .ic{color:var(--steel)}
+.dA .opt .m{margin-left:auto;font-size:12px}
+.dA .pop hr{border:0;height:1px;background:var(--rule);margin:6px -6px}
+.dA .acct{padding:8px 10px 6px}
+.dA .acct b{display:block;font-size:13.5px;font-weight:600}
+.dA .acct span{display:block;font-size:12px;line-height:16px;color:var(--steel)}
+.dA .acct .pill{margin-top:8px}
+.dA .opt-note{font-size:12px;line-height:16px;color:var(--steel);padding:0 10px 6px 34px;margin-top:-4px}
+
+/* crops: only part of the window is shown */
+.dA .win.crop{height:auto;-webkit-mask-image:linear-gradient(#000 calc(100% - 36px),transparent);mask-image:linear-gradient(#000 calc(100% - 36px),transparent);padding-bottom:28px}
+.dA .win.crop.up{-webkit-mask-image:linear-gradient(transparent,#000 40px);mask-image:linear-gradient(transparent,#000 40px);padding:28px 0 0}
+.dA .win.crop .w-body{flex:none}
+.dA .crops{display:flex;flex-direction:column;gap:28px}
+
+/* sync footers */
+.dA .feet{display:flex;flex-direction:column;gap:14px}
+.dA .feet .lbl{font-size:12px;color:#3F4856;margin:0 0 6px 2px}
+.dA .feet .w-foot{border:1px solid rgba(19,26,38,.1);border-radius:8px;box-shadow:0 8px 20px -14px rgba(19,26,38,.4)}
+
+/* notice catalogue */
+.dA .cat{background:var(--paper);padding:8px 28px 12px}
+.dA .cat-h,.dA .cat-r{display:grid;grid-template-columns:236px 348px 348px;gap:0 32px;justify-content:space-between}
+.dA .cat-h{font-size:12px;color:var(--steel);font-weight:500;padding:14px 0 10px;border-bottom:1px solid var(--rule)}
+.dA .cat-r{padding:16px 0;border-bottom:1px solid var(--rule);align-items:start}
+.dA .cat-r:last-child{border-bottom:0}
+.dA .cat-r .ntc{width:348px}
+.dA .kind b{display:block;font-size:13.5px;font-weight:600}
+.dA .kind code{font:12px/16px ui-monospace,Consolas,monospace;color:var(--steel)}
+.dA .kind ul{margin:8px 0 0;padding:0;list-style:none;font-size:12px;line-height:17px;color:var(--steel)}
+.dA .kind li{display:flex;gap:6px}
+.dA .kind li::before{content:"";width:4px;height:4px;border-radius:50%;background:var(--rule2);margin-top:7px;flex:none}
+.dA .kind .new{display:inline-block;font-size:11px;font-weight:600;line-height:16px;padding:0 5px;border-radius:4px;color:var(--cobalt-d);box-shadow:inset 0 0 0 1px var(--cobalt);margin-left:6px;vertical-align:1px}
+.dA .tones{display:flex;flex-wrap:wrap;gap:10px 22px;padding:18px 0 14px;border-bottom:1px solid var(--rule);font-size:12.5px;color:var(--steel)}
+.dA .tones span{display:inline-flex;align-items:center;gap:8px}
+.dA .tones i{width:22px;height:14px;border-radius:3px;border:1px solid var(--rule);position:relative;flex:none}
+.dA .inline-demo{display:flex;flex-direction:column;gap:10px;width:348px}
+.dA .inline-demo .w-shot{margin:0}
+
+/* tray: native menus (Windows 11 and macOS), never Graduation-styled */
+.tray{background:#fff;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-bottom:1px solid #E2E6EC}
+.tray > div{display:flex;flex-direction:column;justify-content:flex-end;min-height:330px;position:relative;border-left:1px solid rgba(19,26,38,.12);overflow:hidden}
+.tray > div:first-child{border-left:0}
+.tray .cap{position:absolute;left:20px;top:16px;right:20px;font:600 13px/18px "Instrument Sans",system-ui,sans-serif;color:#131A26}
+.tray .cap span{display:block;font-weight:400;color:#2F3846;font-size:12px;line-height:16px;margin-top:2px}
+.win-col{background:#C9D3DF;justify-content:flex-end}
+.win-col .wm-wrap{display:flex;justify-content:flex-end;padding:0 52px 8px 0}
+.wmenu{font-family:"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;font-size:12px;color:#1A1A1A;background:#F9F9F9;border:1px solid rgba(0,0,0,.1);border-radius:8px;box-shadow:0 8px 16px rgba(0,0,0,.16);padding:4px;width:248px;margin:0;list-style:none}
+.wmenu li{height:28px;display:flex;align-items:center;padding:0 12px 0 28px;border-radius:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wmenu li.dis{color:#6D6D6D}
+.wmenu li.hov{background:rgba(0,0,0,.06)}
+.wmenu li.sep{height:1px;padding:0;margin:4px -4px;background:rgba(0,0,0,.09);border-radius:0}
+.wmenu.dk{background:#2C2C2C;color:#fff;border-color:rgba(255,255,255,.09)}
+.wmenu.dk li.dis{color:#9D9D9D}
+.wmenu.dk li.hov{background:rgba(255,255,255,.08)}
+.wmenu.dk li.sep{background:rgba(255,255,255,.1)}
+.taskbar{height:48px;display:flex;align-items:center;justify-content:flex-end;gap:2px;padding:0 6px;background:#F3F3F3;border-top:1px solid rgba(0,0,0,.08);font-family:"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;color:#1A1A1A}
+.taskbar.dk{background:#1C1C1C;border-top-color:rgba(255,255,255,.08);color:#fff}
+.tb{width:28px;height:40px;display:grid;place-items:center;border-radius:4px}
+.tb.hov{background:rgba(0,0,0,.06)}
+.taskbar.dk .tb.hov{background:rgba(255,255,255,.09)}
+.tb svg{display:block}
+.tb .ic{width:16px;height:16px;stroke-width:1.4}
+.tb-clock{display:flex;flex-direction:column;align-items:flex-end;font-size:12px;line-height:16px;padding:0 8px 0 6px}
+.mac-col{background:#C9D3DF;justify-content:flex-start!important}
+.mbar{height:24px;display:flex;align-items:center;justify-content:flex-end;gap:2px;padding:0 8px;background:rgba(246,246,248,.9);box-shadow:0 .5px 0 rgba(0,0,0,.14);font:500 13px/1 Inter,"Helvetica Neue",Arial,sans-serif;color:#1D1D1F;margin-top:84px}
+.mbar.dk{background:#2A2A2F;color:#F2F2F7;box-shadow:0 .5px 0 rgba(255,255,255,.08)}
+.mb{height:22px;padding:0 7px;display:flex;align-items:center;gap:5px;border-radius:5px;white-space:nowrap}
+.mb.on{background:rgba(0,0,0,.12)}
+.mbar.dk .mb.on{background:rgba(255,255,255,.18)}
+.mb .ic{width:15px;height:15px;stroke-width:1.6}
+.mb .t{font-variant-numeric:tabular-nums}
+.mm-wrap{display:flex;padding:5px 0 0}
+.mmenu{font:400 13px/1 Inter,"Helvetica Neue",Arial,sans-serif;color:#1D1D1F;background:rgba(240,240,242,.96);border-radius:7px;box-shadow:0 0 0 .5px rgba(0,0,0,.24),0 10px 28px rgba(0,0,0,.22);padding:5px;width:236px;margin:0;list-style:none}
+.mmenu li{height:22px;display:flex;align-items:center;padding:0 9px;border-radius:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mmenu li.dis{color:rgba(0,0,0,.48)}
+.mmenu li.hd{font-weight:600;font-size:11px;color:rgba(0,0,0,.5)}
+.mmenu li.hov{background:#0A64E0;color:#fff}
+.mmenu li.sep{height:1px;padding:0;margin:5px 9px;background:rgba(0,0,0,.11);border-radius:0}
+.mmenu.dk{background:rgba(44,44,48,.97);color:#F2F2F7;box-shadow:0 0 0 .5px rgba(255,255,255,.18),0 10px 28px rgba(0,0,0,.4)}
+.mmenu.dk li.dis{color:rgba(255,255,255,.5)}
+.mmenu.dk li.hd{color:rgba(255,255,255,.55)}
+.mmenu.dk li.sep{background:rgba(255,255,255,.14)}
+/* icon spec */
+.icons{background:#fff;padding:22px 28px 26px;font-family:"Instrument Sans",system-ui,sans-serif}
+.icons h4{font-size:13px;font-weight:600;color:#5B6577;margin:0 0 14px}
+.ig{display:grid;grid-template-columns:200px repeat(4,112px) 1fr;gap:0;border:1px solid #E2E6EC;border-radius:10px;overflow:hidden}
+.ig > div{height:64px;display:flex;align-items:center;justify-content:center;border-top:1px solid #E2E6EC;border-left:1px solid #E2E6EC;font-size:12.5px;color:#131A26}
+.ig > div.h{height:40px;color:#5B6577;font-size:12px;background:#fff;border-top:0}
+.ig > div.l{justify-content:flex-start;padding:0 14px;border-left:0;background:#fff;flex-direction:column;align-items:flex-start;gap:0}
+.ig > div.l span{color:#5B6577;font-size:12px}
+.ig > div.l.h{flex-direction:row}
+.ig > div.zz{justify-content:flex-start;gap:14px;padding:0 14px}
+.ig canvas{width:48px;height:48px;image-rendering:pixelated;border-radius:2px;box-shadow:0 0 0 1px rgba(127,127,127,.25)}
+.ig .zl{font-size:11.5px;color:#5B6577;line-height:15px}
+.bg-wl{background:#F3F3F3}.bg-wd{background:#1C1C1C}.bg-ml{background:#ECECEE}.bg-md{background:#2A2A2F}
+.bg-wd .zl,.bg-md .zl{color:#B8BEC8}
+.icon-notes{display:grid;grid-template-columns:repeat(3,1fr);gap:24px;margin-top:18px;font-size:12.5px;line-height:19px;color:#5B6577}
+.icon-notes b{color:#131A26;font-weight:600}
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="mA" viewBox="0 0 32 32"><path d="M14.5 6.5A10.5 10.5 0 1 0 25 17H14.5z" fill="#131A26"/><path d="M17.5 14V3a11 11 0 0 1 11 11z" fill="#2340F0"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24"><path d="M7 10l5 5 5-5"/></symbol>
+  <symbol id="i-right" viewBox="0 0 24 24"><path d="M10 6l6 6-6 6"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></symbol>
+  <symbol id="i-min" viewBox="0 0 24 24"><path d="M6.5 12h11"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4.5 7h15M10 4h4M6.5 7l.8 12.2a1 1 0 0 0 1 .8h7.4a1 1 0 0 0 1-.8L17.5 7M10 11v5M14 11v5"/></symbol>
+  <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M7 18.5h10.5a3.5 3.5 0 0 0 .4-7A5.5 5.5 0 0 0 7.3 10a4.25 4.25 0 0 0-.3 8.5z"/><path d="M9.5 14l2 2 3.5-3.5"/></symbol>
+  <symbol id="i-cloud-off" viewBox="0 0 24 24"><path d="M9 7.3A5.5 5.5 0 0 1 17.9 11.5a3.5 3.5 0 0 1 2.3 5.6M16 18.5H7a4.25 4.25 0 0 1-.6-8.46"/><path d="M4 4l16 16"/></symbol>
+  <symbol id="i-sync" viewBox="0 0 24 24"><path d="M19.5 12a7.5 7.5 0 0 1-13 5.1M4.5 12a7.5 7.5 0 0 1 13-5.1"/><path d="M17.8 3.5v3.6h-3.6M6.2 20.5v-3.6h3.6"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6.5" y="6.5" width="11" height="11" rx="1.5"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l10-6.5z"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 4.5l8.5 15h-17z"/><path d="M12 10v4.5M12 17.2h.01"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5.5" y="10.5" width="13" height="9" rx="2"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/></symbol>
+  <symbol id="i-ban" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M6.5 6.5l11 11"/></symbol>
+  <symbol id="i-hour" viewBox="0 0 24 24"><path d="M7 4.5h10M7 19.5h10M8 4.5c0 4 8 4.5 8 7.5s-8 3.5-8 7.5M16 4.5c0 4-8 4.5-8 7.5s8 3.5 8 7.5"/></symbol>
+  <symbol id="i-image" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="2"/><circle cx="9" cy="10" r="1.5"/><path d="M20 16l-5-5-8 8"/></symbol>
+  <symbol id="i-mail" viewBox="0 0 24 24"><rect x="3.5" y="5.5" width="17" height="13" rx="2"/><path d="M4 7l8 6 8-6"/></symbol>
+  <symbol id="i-key" viewBox="0 0 24 24"><circle cx="8" cy="15" r="3.5"/><path d="M10.5 12.5l8-8M15.5 7.5l2.5 2.5M17 6l2 2"/></symbol>
+  <symbol id="i-eye" viewBox="0 0 24 24"><path d="M3 12s3.3-6 9-6 9 6 9 6-3.3 6-9 6-9-6-9-6z"/><circle cx="12" cy="12" r="2.5"/></symbol>
+  <symbol id="i-devices" viewBox="0 0 24 24"><rect x="3.5" y="5" width="12" height="9" rx="1.5"/><path d="M7 18h5M9.5 14v4"/><rect x="16.5" y="9" width="4.5" height="9.5" rx="1"/></symbol>
+  <symbol id="i-out" viewBox="0 0 24 24"><path d="M14 4.5H7a1.5 1.5 0 0 0-1.5 1.5v12A1.5 1.5 0 0 0 7 19.5h7"/><path d="M11 12h9M17 9l3 3-3 3"/></symbol>
+  <symbol id="i-ext" viewBox="0 0 24 24"><path d="M13.5 5.5h5v5M18.5 5.5l-8 8"/><path d="M16.5 14v3.5a1.5 1.5 0 0 1-1.5 1.5H7a1.5 1.5 0 0 1-1.5-1.5V9.5A1.5 1.5 0 0 1 7 8h3.5"/></symbol>
+  <symbol id="i-server" viewBox="0 0 24 24"><rect x="4" y="4.5" width="16" height="6" rx="1.5"/><rect x="4" y="13.5" width="16" height="6" rx="1.5"/><path d="M7.5 7.5h.01M7.5 16.5h.01"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 7.5V12l3 2"/></symbol>
+  <symbol id="i-wifi" viewBox="0 0 24 24"><path d="M3.5 9.5a12 12 0 0 1 17 0M6.5 12.8a7.5 7.5 0 0 1 11 0M9.5 16a3.2 3.2 0 0 1 5 0"/><path d="M12 19h.01"/></symbol>
+  <symbol id="i-vol" viewBox="0 0 24 24"><path d="M4.5 9.5h3l4-3.5v12l-4-3.5h-3z"/><path d="M15 9a4 4 0 0 1 0 6M17.5 6.5a7.5 7.5 0 0 1 0 11"/></symbol>
+  <symbol id="i-batt" viewBox="0 0 24 24"><rect x="3" y="8" width="16" height="8" rx="2"/><path d="M21 11v2"/><path d="M5.5 10.5h8v3h-8z" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-up" viewBox="0 0 24 24"><path d="M7 14l5-5 5 5"/></symbol>
+  <symbol id="i-toggles" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="6" rx="3"/><rect x="3.5" y="13" width="17" height="6" rx="3"/><circle cx="17.5" cy="8" r="1.6" fill="currentColor"/><circle cx="6.5" cy="16" r="1.6" fill="currentColor"/></symbol>
+  <!-- tray marks, 16 px grid (Windows 100 %, macOS @1x) -->
+  <symbol id="t16-on" viewBox="0 0 16 16"><path d="M7 3A6 6 0 1 0 13 9H7z" fill="#131A26"/><path d="M9 7V1a6 6 0 0 1 6 6z" fill="#2340F0"/></symbol>
+  <symbol id="t16-off" viewBox="0 0 16 16"><path d="M7 3.75A5.25 5.25 0 1 0 12.25 9H7z" fill="none" stroke="#131A26" stroke-width="1.5" stroke-linejoin="round"/></symbol>
+  <symbol id="t16-on-dk" viewBox="0 0 16 16"><path d="M7 3A6 6 0 1 0 13 9H7z" fill="#FFFFFF"/><path d="M9 7V1a6 6 0 0 1 6 6z" fill="#5C74FF"/></symbol>
+  <symbol id="t16-off-dk" viewBox="0 0 16 16"><path d="M7 3.75A5.25 5.25 0 1 0 12.25 9H7z" fill="none" stroke="#FFFFFF" stroke-width="1.5" stroke-linejoin="round"/></symbol>
+  <symbol id="t16-on-tpl" viewBox="0 0 16 16"><path d="M7 3A6 6 0 1 0 13 9H7z"/><path d="M9 7V1a6 6 0 0 1 6 6z"/></symbol>
+  <symbol id="t16-off-tpl" viewBox="0 0 16 16"><path d="M7 3.75A5.25 5.25 0 1 0 12.25 9H7z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></symbol>
+  <!-- 32 px grid (Windows 200 %, macOS @2x) -->
+  <symbol id="t32-on" viewBox="0 0 32 32"><path d="M14 6A12 12 0 1 0 26 18H14z" fill="#131A26"/><path d="M18 14V2a12 12 0 0 1 12 12z" fill="#2340F0"/></symbol>
+  <symbol id="t32-off" viewBox="0 0 32 32"><path d="M14 7.25A10.75 10.75 0 1 0 24.75 18H14z" fill="none" stroke="#131A26" stroke-width="2.5" stroke-linejoin="round"/></symbol>
+  <symbol id="t32-on-dk" viewBox="0 0 32 32"><path d="M14 6A12 12 0 1 0 26 18H14z" fill="#FFFFFF"/><path d="M18 14V2a12 12 0 0 1 12 12z" fill="#5C74FF"/></symbol>
+  <symbol id="t32-off-dk" viewBox="0 0 32 32"><path d="M14 7.25A10.75 10.75 0 1 0 24.75 18H14z" fill="none" stroke="#FFFFFF" stroke-width="2.5" stroke-linejoin="round"/></symbol>
+  <symbol id="t32-on-tpl" viewBox="0 0 32 32"><path d="M14 6A12 12 0 1 0 26 18H14z"/><path d="M18 14V2a12 12 0 0 1 12 12z"/></symbol>
+  <symbol id="t32-off-tpl" viewBox="0 0 32 32"><path d="M14 7.25A10.75 10.75 0 1 0 24.75 18H14z" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round"/></symbol>
+</svg>
+
+<header class="rv-top">
+  <h1>Quart desktop, remaining screens</h1>
+  <nav aria-label="Groupes">
+    <a href="#signin"><b>1</b>Connexion</a>
+    <a href="#stopped"><b>2</b>À l'arrêt</a>
+    <a href="#notices"><b>3</b>Avis</a>
+    <a href="#tray"><b>4</b>Barre des tâches</a>
+  </nav>
+  <p>Graduation, 380 × 600. Product screens in French unless marked EN; notes in English.</p>
+</header>
+
+<main class="rv-wrap dA">
+  <div class="rv-intro">
+    <span class="rv-letter">A</span>
+    <div>
+      <h2>Desktop app in Graduation</h2>
+      <p>The running timer and the idle prompt are in a-desktop.png and are not redrawn. Everything here extends them with the same tokens and components: sign-in, the stopped state, every notice the app can raise, the sync footer, and the tray / menu-bar menu with its icon. One addition to its title bar: the round account button (initials) before the window controls, because the app had no way to log out.</p>
+    </div>
+  </div>
+
+  <!-- ================================================= 1. SIGN-IN ===== -->
+  <section class="shot" id="signin">
+    <div class="rv-cap"><h3>1. Connexion</h3><span>Default, wrong credentials, advanced server address with the no-encryption hint (EN)</span></div>
+    <div class="frame">
+      <div class="desk">
+        <!-- 1a default FR -->
+        <figure>
+          <div class="win">
+            <div class="w-bar"><span class="logo"><svg viewBox="0 0 32 32"><use href="#mA"/></svg>quart</span><span class="sp"></span><span class="wc"><svg class="ic"><use href="#i-min"/></svg></span><span class="wc"><svg class="ic"><use href="#i-x"/></svg></span></div>
+            <div class="si mid">
+              <h2>Connexion</h2>
+              <p class="lede">Utilisez votre compte Quart. Rien n'est enregistré tant que le minuteur est arrêté.</p>
+              <p class="w-lbl">E-mail</p>
+              <span class="fld focus"><svg class="ic"><use href="#i-mail"/></svg><span class="caret"></span><span class="ph" style="margin-left:-2px">vous@entreprise.fr</span></span>
+              <p class="w-lbl">Mot de passe</p>
+              <span class="fld"><svg class="ic"><use href="#i-key"/></svg><span class="end"><svg class="ic"><use href="#i-eye"/></svg></span></span>
+              <button class="btn pri lg full">Se connecter</button>
+              <button class="adv"><svg class="ic"><use href="#i-right"/></svg>Avancé</button>
+            </div>
+            <div class="w-foot"><span class="lang"><b><span>FR</span></b><span>EN</span></span></div>
+          </div>
+          <figcaption>First launch. Plain and quiet; the lede says up front that nothing is recorded while the timer is stopped.</figcaption>
+        </figure>
+        <!-- 1b wrong credentials FR -->
+        <figure>
+          <div class="win">
+            <div class="w-bar"><span class="logo"><svg viewBox="0 0 32 32"><use href="#mA"/></svg>quart</span><span class="sp"></span><span class="wc"><svg class="ic"><use href="#i-min"/></svg></span><span class="wc"><svg class="ic"><use href="#i-x"/></svg></span></div>
+            <div class="si mid">
+              <h2>Connexion</h2>
+              <p class="lede">Utilisez votre compte Quart. Rien n'est enregistré tant que le minuteur est arrêté.</p>
+              <p class="w-lbl">E-mail</p>
+              <span class="fld"><svg class="ic"><use href="#i-mail"/></svg>camille@carthagestudio.tn</span>
+              <p class="w-lbl">Mot de passe</p>
+              <span class="fld focus"><svg class="ic"><use href="#i-key"/></svg><span class="caret" style="margin-left:0"></span><span class="end"><svg class="ic"><use href="#i-eye"/></svg></span></span>
+              <div class="alert err" role="alert"><svg class="ic"><use href="#i-alert"/></svg><span>E-mail ou mot de passe incorrect.</span></div>
+              <button class="btn pri lg full">Se connecter</button>
+              <button class="adv"><svg class="ic"><use href="#i-right"/></svg>Avancé</button>
+            </div>
+            <div class="w-foot"><span class="lang"><b><span>FR</span></b><span>EN</span></span></div>
+          </div>
+          <figcaption>Wrong credentials. The e-mail stays, the password is cleared and focused, the message sits right above the button.</figcaption>
+        </figure>
+        <!-- 1c advanced + encryption EN -->
+        <figure lang="en">
+          <div class="win">
+            <div class="w-bar"><span class="logo"><svg viewBox="0 0 32 32"><use href="#mA"/></svg>quart</span><span class="sp"></span><span class="wc"><svg class="ic"><use href="#i-min"/></svg></span><span class="wc"><svg class="ic"><use href="#i-x"/></svg></span></div>
+            <div class="si" style="padding-top:22px">
+              <h2>Log in</h2>
+              <p class="lede">Use your Quart account. Nothing is recorded while the timer is stopped.</p>
+              <p class="w-lbl">Email</p>
+              <span class="fld"><svg class="ic"><use href="#i-mail"/></svg>camille@carthagestudio.tn</span>
+              <p class="w-lbl">Password</p>
+              <span class="fld"><svg class="ic"><use href="#i-key"/></svg><span class="dots">••••••••••••</span><span class="end"><svg class="ic"><use href="#i-eye"/></svg></span></span>
+              <button class="btn pri lg full">Log in</button>
+              <button class="adv" aria-expanded="true"><svg class="ic"><use href="#i-chev"/></svg>Advanced</button>
+              <div class="adv-body">
+                <div class="lbl-row"><p class="w-lbl">Server address</p><button class="btn gho">Reset to default</button></div>
+                <span class="fld focus"><svg class="ic"><use href="#i-server"/></svg>https://quart.carthagestudio.tn</span>
+                <p class="hint">Change it only if your company gave you a different address.</p>
+              </div>
+              <div class="si-note" style="margin-top:14px"><svg class="ic"><use href="#i-lock"/></svg><span>This computer can't encrypt your session, so you'll need to log in each time you open Quart.</span></div>
+            </div>
+            <div class="w-foot"><svg class="ic"><use href="#i-server"/></svg><span class="tx">Server: quart.carthagestudio.tn</span><span class="lang"><span>FR</span><b><span>EN</span></b></span></div>
+          </div>
+          <figcaption>EN. "Advanced" open with a custom server, echoed in the footer. The encryption hint shows only when the OS can't store the session safely.</figcaption>
+        </figure>
+      </div>
+      <div class="desk">
+        <div class="crops" style="width:380px">
+          <figure>
+            <div class="win crop">
+              <div class="w-bar"><span class="logo"><svg viewBox="0 0 32 32"><use href="#mA"/></svg>quart</span><span class="sp"></span><span class="wc"><svg class="ic"><use href="#i-min"/></svg></span><span class="wc"><svg class="ic"><use href="#i-x"/></svg></span></div>
+              <div class="si" style="padding-top:20px">
+                <p class="w-lbl">E-mail</p>
+                <span class="fld"><svg class="ic"><use href="#i-mail"/></svg>camille@carthagestudio.tn</span>
+                <p class="w-lbl">Mot de passe</p>
+                <span class="fld"><svg class="ic"><use href="#i-key"/></svg><span class="dots">••••••••••••</span><span class="end"><svg class="ic"><use href="#i-eye"/></svg></span></span>
+                <div class="alert neu" role="alert"><svg class="ic"><use href="#i-cloud-off"/></svg><span>Impossible de joindre le serveur Quart. Vérifiez votre connexion et réessayez.</span></div>
+                <button class="btn pri lg full">Se connecter</button>
+              </div>
+            </div>
+            <figcaption>Offline. Not the person's fault and nothing is at risk, so the message is neutral, not vermillon. Fields keep their values.</figcaption>
+          </figure>
+        </div>
+        <div class="crops" style="width:380px">
+          <figure>
+            <div class="win crop">
+              <div class="w-bar"><span class="logo"><svg viewBox="0 0 32 32"><use href="#mA"/></svg>quart</span><span class="sp"></span><span class="wc"><svg class="ic"><use href="#i-min"/></svg></span><span class="wc"><svg class="ic"><use href="#i-x"/></svg></span></div>
+              <div class="si" style="padding-top:20px">
+                <p class="w-lbl">E-mail</p>
+                <span class="fld"><svg class="ic"><use href="#i-mail"/></svg>camille@carthagestudio.tn</span>
+                <p class="w-lbl">Mot de passe</p>
+                <span class="fld"><svg class="ic"><use href="#i-key"/></svg><span class="dots">••••••••••••</span><span class="end"><svg class="ic"><use href="#i-eye"/></svg></span></span>
+                <div class="alert err" role="alert" style="background:var(--verm-w)"><svg class="ic"><use href="#i-ban"/></svg><span>Le compte de votre entreprise est suspendu. Pour toute question, écrivez à <a>contact@quart.app</a>.</span></div>
+                <button class="btn pri lg full">Se connecter</button>
+              </div>
+            </div>
+            <figcaption>Company suspended. Same no-entry glyph as the "Suspendue" pill, same text as the web page, with the seller's contact address.</figcaption>
+          </figure>
+        </div>
+        <div class="crops" style="width:380px">
+          <figure>
+            <div class="win crop">
+              <div class="w-bar"><span class="logo"><svg viewBox="0 0 32 32"><use href="#mA"/></svg>quart</span><span class="sp"></span><span class="wc"><svg class="ic"><use href="#i-min"/></svg></span><span class="wc"><svg class="ic"><use href="#i-x"/></svg></span></div>
+              <div class="si" style="padding-top:20px">
+                <p class="w-lbl">E-mail</p>
+                <span class="fld dis"><svg class="ic"><use href="#i-mail"/></svg>camille@carthagestudio.tn</span>
+                <p class="w-lbl">Mot de passe</p>
+                <span class="fld dis"><svg class="ic"><use href="#i-key"/></svg><span class="dots" style="color:#5F6979">••••••••••••</span></span>
+                <button class="btn pri lg full" aria-busy="true"><span class="spin"></span>Connexion…</button>
+                <button class="adv" style="visibility:hidden">.</button>
+              </div>
+            </div>
+            <figcaption>Logging in. Fields lock, the button keeps its place and says what is happening.</figcaption>
+          </figure>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================================================= 2. STOPPED ===== -->
+  <section class="shot" id="stopped">
+    <div class="rv-cap"><h3>2. À l'arrêt</h3><span>Next to the running state; long names in EN</span></div>
+    <div class="frame">
+      <div class="desk">
+        <!-- 2a stopped FR -->
+        <figure>
+          <div class="win">
+            <div class="w-bar"><span class="logo"><svg viewBox="0 0 32 32"><use href="#mA"/></svg>quart</span><span class="sp"></span><span class="av" title="Compte">CR</span><span class="wc"><svg class="ic"><use href="#i-min"/></svg></span><span class="wc"><svg class="ic"><use href="#i-x"/></svg></span></div>
+            <div class="w-off"><i class="g stop"></i>À l'arrêt<span class="m">Rien n'est enregistré</span></div>
+            <div class="w-body">
+              <p class="w-lbl">Projet</p><span class="fld sel"><span class="tx">Refonte portail Atlas</span><svg class="ic"><use href="#i-chev"/></svg></span>
+              <p class="w-lbl">Tâche</p><span class="fld sel"><span class="tx">Maquettes de l'espace client</span><svg class="ic"><use href="#i-chev"/></svg></span>
+              <div class="w-timer off">00:00:00</div>
+              <div class="w-since">Arrêté à 12:04</div>
+              <button class="btn pri lg full"><svg class="ic" style="fill:currentColor;stroke:none"><use href="#i-play"/></svg>Démarrer</button>
+              <div class="w-stats">
+                <div><span>Aujourd'hui</span><b>3 h 46</b></div>
+                <div><span>Cette semaine</span><b>20 h 31</b></div>
+                <div><span>Activité</span><b class="na">–</b><span class="meter"><i style="width:0"></i></span></div>
+              </div>
+              <div class="w-shot">
+                <div class="thumb"></div>
+                <div><b>Dernière capture</b><span class="m">11:58, écran principal</span><button class="btn"><svg class="ic"><use href="#i-trash"/></svg>Supprimer</button></div>
+              </div>
+            </div>
+            <div class="w-foot"><svg class="ic ok"><use href="#i-cloud"/></svg>Synchronisé à 12:05<span class="lang"><b><span>FR</span></b><span>EN</span></span></div>
+          </div>
+          <figcaption>Stopped. Grey strip and square glyph instead of the cobalt strip; muted zeros; Start is the cobalt primary action. Activity shows a dash: nothing tracked in the last 10 minutes.</figcaption>
+        </figure>
+        <!-- 2b running (reference) -->
+        <figure>
+          <div class="win">
+            <div class="w-bar"><span class="logo"><svg viewBox="0 0 32 32"><use href="#mA"/></svg>quart</span><span class="sp"></span><span class="av" title="Compte">CR</span><span class="wc"><svg class="ic"><use href="#i-min"/></svg></span><span class="wc"><svg class="ic"><use href="#i-x"/></svg></span></div>
+            <div class="w-live"><i class="g work"></i>Suivi en cours<span class="m">1 capture toutes les 10 min</span></div>
+            <div class="w-body">
+              <p class="w-lbl">Projet</p><span class="fld sel">Refonte portail Atlas<svg class="ic"><use href="#i-chev"/></svg></span>
+              <p class="w-lbl">Tâche</p><span class="fld sel">Maquettes de l'espace client<svg class="ic"><use href="#i-chev"/></svg></span>
+              <div class="w-timer">02:14:36</div>
+              <div class="w-since">Démarré à 12:18</div>
+              <button class="btn ink lg full"><svg class="ic" style="fill:currentColor;stroke:none"><use href="#i-stop"/></svg>Arrêter</button>
+              <div class="w-stats">
+                <div><span>Aujourd'hui</span><b>5 h 02</b></div>
+                <div><span>Cette semaine</span><b>21 h 47</b></div>
+                <div><span>Activité</span><b>81&#8239;%</b><span class="meter"><i style="width:81%"></i></span></div>
+              </div>
+              <div class="w-shot">
+                <div class="thumb"></div>
+                <div><b>Dernière capture</b><span class="m">14:28, écran principal</span><button class="btn"><svg class="ic"><use href="#i-trash"/></svg>Supprimer</button></div>
+              </div>
+            </div>
+            <div class="w-foot"><svg class="ic ok"><use href="#i-cloud"/></svg>Synchronisé à 14:31<span class="lang"><b><span>FR</span></b><span>EN</span></span></div>
+          </div>
+          <figcaption>The running state, for comparison. Only change: the account button.</figcaption>
+        </figure>
+        <!-- 2c stopped EN long names -->
+        <figure lang="en">
+          <div class="win">
+            <div class="w-bar"><span class="logo"><svg viewBox="0 0 32 32"><use href="#mA"/></svg>quart</span><span class="sp"></span><span class="av" title="Account">CR</span><span class="wc"><svg class="ic"><use href="#i-min"/></svg></span><span class="wc"><svg class="ic"><use href="#i-x"/></svg></span></div>
+            <div class="w-off"><i class="g stop"></i>Stopped<span class="m">Nothing is recorded</span></div>
+            <div class="w-body">
+              <p class="w-lbl">Project</p><span class="fld sel"><span class="tx">Atlas Insurance customer portal redesign and migration</span><svg class="ic"><use href="#i-chev"/></svg></span>
+              <p class="w-lbl">Task</p><span class="fld sel"><span class="tx">Client area wireframes, second review round</span><svg class="ic"><use href="#i-chev"/></svg></span>
+              <div class="w-timer off">00:00:00</div>
+              <div class="w-since">Stopped at 12:04</div>
+              <button class="btn pri lg full"><svg class="ic" style="fill:currentColor;stroke:none"><use href="#i-play"/></svg>Start</button>
+              <div class="w-stats">
+                <div><span>Today</span><b>3h 46m</b></div>
+                <div><span>This week</span><b>20h 31m</b></div>
+                <div><span>Activity</span><b class="na">–</b><span class="meter"><i style="width:0"></i></span></div>
+              </div>
+              <div class="w-shot">
+                <div class="thumb"></div>
+                <div><b>Last screenshot</b><span class="m">11:58, main screen</span><button class="btn"><svg class="ic"><use href="#i-trash"/></svg>Delete</button></div>
+              </div>
+            </div>
+            <div class="w-foot"><svg class="ic ok"><use href="#i-cloud"/></svg>Synced at 12:05<span class="lang"><span>FR</span><b><span>EN</span></b></span></div>
+          </div>
+          <figcaption>EN, with long project and task names: they truncate in the picker and show in full in its list and tooltip.</figcaption>
+        </figure>
+      </div>
+      <div class="desk">
+        <!-- 2d project picker -->
+        <figure>
+          <div class="win">
+            <div class="w-bar"><span class="logo"><svg viewBox="0 0 32 32"><use href="#mA"/></svg>quart</span><span class="sp"></span><span class="av" title="Compte">CR</span><span class="wc"><svg class="ic"><use href="#i-min"/></svg></span><span class="wc"><svg class="ic"><use href="#i-x"/></svg></span></div>
+            <div class="w-off"><i class="g stop"></i>À l'arrêt<span class="m">Rien n'est enregistré</span></div>
+            <div class="w-body">
+              <p class="w-lbl">Projet</p><span class="fld sel focus"><span class="tx">Refonte portail Atlas</span><svg class="ic"><use href="#i-chev"/></svg></span>
+              <p class="w-lbl">Tâche</p><span class="fld sel"><span class="tx">Maquettes de l'espace client</span><svg class="ic"><use href="#i-chev"/></svg></span>
+              <div class="w-timer off">00:00:00</div>
+              <div class="w-since">Arrêté à 12:04</div>
+              <button class="btn pri lg full"><svg class="ic" style="fill:currentColor;stroke:none"><use href="#i-play"/></svg>Démarrer</button>
+              <div class="w-stats">
+                <div><span>Aujourd'hui</span><b>3 h 46</b></div>
+                <div><span>Cette semaine</span><b>20 h 31</b></div>
+                <div><span>Activité</span><b class="na">–</b><span class="meter"><i style="width:0"></i></span></div>
+              </div>
+              <div class="w-shot">
+                <div class="thumb"></div>
+                <div><b>Dernière capture</b><span class="m">11:58, écran principal</span><button class="btn"><svg class="ic"><use href="#i-trash"/></svg>Supprimer</button></div>
+              </div>
+            </div>
+            <div class="pop" role="listbox" aria-label="Projets" style="top:150px;left:16px;right:16px">
+              <span class="fld"><svg class="ic" style="color:var(--steel)"><use href="#i-search"/></svg><span class="ph">Filtrer les projets</span></span>
+              <div class="opt on" role="option" aria-selected="true"><span class="tx">Refonte portail Atlas</span><svg class="ic"><use href="#i-check"/></svg></div>
+              <div class="opt hov" role="option"><span class="tx">Application mobile Sfax</span></div>
+              <div class="opt" role="option"><span class="tx">Site vitrine Carthage Studio</span></div>
+              <div class="opt" role="option"><span class="tx">Support client</span></div>
+              <div class="opt" role="option"><span class="tx">Interne : réunions et administratif</span></div>
+              <div class="opt" role="option"><span class="tx">Refonte complète de l'espace adhérents Mutuelle Atlas</span></div>
+            </div>
+            <div class="w-foot"><svg class="ic ok"><use href="#i-cloud"/></svg>Synchronisé à 12:05<span class="lang"><b><span>FR</span></b><span>EN</span></span></div>
+          </div>
+          <figcaption>Project picker. Type to filter; the selected project in the wash tint with a check. The task list starts with "Sans tâche". While running, picking another project switches the entry.</figcaption>
+        </figure>
+        <!-- 2e account menu -->
+        <figure>
+          <div class="win">
+            <div class="w-bar"><span class="logo"><svg viewBox="0 0 32 32"><use href="#mA"/></svg>quart</span><span class="sp"></span><span class="av open" title="Compte">CR</span><span class="wc"><svg class="ic"><use href="#i-min"/></svg></span><span class="wc"><svg class="ic"><use href="#i-x"/></svg></span></div>
+            <div class="w-live"><i class="g work"></i>Suivi en cours<span class="m">1 capture toutes les 10 min</span></div>
+            <div class="w-body">
+              <p class="w-lbl">Projet</p><span class="fld sel">Refonte portail Atlas<svg class="ic"><use href="#i-chev"/></svg></span>
+              <p class="w-lbl">Tâche</p><span class="fld sel">Maquettes de l'espace client<svg class="ic"><use href="#i-chev"/></svg></span>
+              <div class="w-timer">02:14:36</div>
+              <div class="w-since">Démarré à 12:18</div>
+              <button class="btn ink lg full"><svg class="ic" style="fill:currentColor;stroke:none"><use href="#i-stop"/></svg>Arrêter</button>
+              <div class="w-stats">
+                <div><span>Aujourd'hui</span><b>5 h 02</b></div>
+                <div><span>Cette semaine</span><b>21 h 47</b></div>
+                <div><span>Activité</span><b>81&#8239;%</b><span class="meter"><i style="width:81%"></i></span></div>
+              </div>
+              <div class="w-shot">
+                <div class="thumb"></div>
+                <div><b>Dernière capture</b><span class="m">14:28, écran principal</span><button class="btn"><svg class="ic"><use href="#i-trash"/></svg>Supprimer</button></div>
+              </div>
+            </div>
+            <div class="pop" role="menu" style="top:42px;right:10px;width:272px">
+              <div class="acct"><b>Camille Roux</b><span>camille@carthagestudio.tn</span><span>Carthage Studio</span></div>
+              <hr>
+              <div class="opt" role="menuitem"><svg class="ic"><use href="#i-ext"/></svg>Ouvrir le tableau de bord web</div>
+              <div class="opt hov" role="menuitem"><svg class="ic"><use href="#i-out"/></svg>Se déconnecter</div>
+              <p class="opt-note">Arrête d'abord le suivi en cours.</p>
+            </div>
+            <div class="w-foot"><svg class="ic ok"><use href="#i-cloud"/></svg>Synchronisé à 14:31<span class="lang"><b><span>FR</span></b><span>EN</span></span></div>
+          </div>
+          <figcaption>Account menu (new). Who is signed in, a way to the web dashboard the notices point to, and log out. While running it says logging out stops the timer first.</figcaption>
+        </figure>
+        <!-- 2f sync footers -->
+        <figure>
+          <div class="feet">
+            <div><p class="lbl">Synchronisé (online, nothing waiting)</p>
+              <div class="w-foot"><svg class="ic ok"><use href="#i-cloud"/></svg>Synchronisé à 14:31<span class="lang"><b><span>FR</span></b><span>EN</span></span></div></div>
+            <div><p class="lbl">En attente (online, sending)</p>
+              <div class="w-foot"><svg class="ic" style="color:var(--cobalt)"><use href="#i-sync"/></svg><span class="tx"><b class="n">3</b> modifications en attente</span><span class="lang"><b><span>FR</span></b><span>EN</span></span></div></div>
+            <div><p class="lbl">Hors ligne, avec des modifications gardées</p>
+              <div class="w-foot"><svg class="ic ink"><use href="#i-cloud-off"/></svg><span class="tx"><b>Hors ligne</b>, <span class="n">3</span> modifications gardées sur ce poste</span><span class="lang"><b><span>FR</span></b><span>EN</span></span></div></div>
+            <div><p class="lbl">Hors ligne, rien en attente</p>
+              <div class="w-foot"><svg class="ic ink"><use href="#i-cloud-off"/></svg><span class="tx"><b>Hors ligne</b>, rien en attente</span><span class="lang"><b><span>FR</span></b><span>EN</span></span></div></div>
+            <div lang="en"><p class="lbl">EN, offline with changes kept</p>
+              <div class="w-foot"><svg class="ic ink"><use href="#i-cloud-off"/></svg><span class="tx"><b>Offline</b>, <span class="n">3</span> changes kept on this computer</span><span class="lang"><span>FR</span><b><span>EN</span></b></span></div></div>
+            <div lang="en"><p class="lbl">EN, sending</p>
+              <div class="w-foot"><svg class="ic" style="color:var(--cobalt)"><use href="#i-sync"/></svg><span class="tx"><b class="n">1</b> change waiting</span><span class="lang"><span>FR</span><b><span>EN</span></b></span></div></div>
+          </div>
+          <figcaption>Sync footer. Green check only when everything is sent. Offline says what matters: the work is safe on this computer and will be sent later.</figcaption>
+        </figure>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================================================= 3. NOTICES ===== -->
+  <section class="shot" id="notices">
+    <div class="rv-cap"><h3>3. Avis</h3><span>In the window, then one of each, FR and EN</span></div>
+    <div class="frame">
+      <div class="desk">
+        <!-- 3a other device -->
+        <figure>
+          <div class="win">
+            <div class="w-bar"><span class="logo"><svg viewBox="0 0 32 32"><use href="#mA"/></svg>quart</span><span class="sp"></span><span class="av">CR</span><span class="wc"><svg class="ic"><use href="#i-min"/></svg></span><span class="wc"><svg class="ic"><use href="#i-x"/></svg></span></div>
+            <div class="w-off"><i class="g stop"></i>À l'arrêt<span class="m">Rien n'est enregistré</span></div>
+            <div class="ntcs">
+              <div class="ntc work" role="status"><svg class="ic"><use href="#i-devices"/></svg><div><b>Suivi sur un autre appareil</b><p>Votre temps est suivi sur un autre appareil, ce minuteur s'est donc arrêté.</p></div><button class="x" aria-label="Fermer"><svg class="ic"><use href="#i-x"/></svg></button></div>
+            </div>
+            <div class="w-body scroll">
+              <p class="w-lbl">Projet</p><span class="fld sel"><span class="tx">Refonte portail Atlas</span><svg class="ic"><use href="#i-chev"/></svg></span>
+              <p class="w-lbl">Tâche</p><span class="fld sel"><span class="tx">Maquettes de l'espace client</span><svg class="ic"><use href="#i-chev"/></svg></span>
+              <div class="w-timer off">00:00:00</div>
+              <div class="w-since">Arrêté à 14:02</div>
+              <button class="btn pri lg full"><svg class="ic" style="fill:currentColor;stroke:none"><use href="#i-play"/></svg>Démarrer</button>
+              <div class="w-stats">
+                <div><span>Aujourd'hui</span><b>5 h 02</b></div>
+                <div><span>Cette semaine</span><b>21 h 47</b></div>
+                <div><span>Activité</span><b class="na">–</b><span class="meter"><i style="width:0"></i></span></div>
+              </div>
+              <span class="sbar" style="top:4px;height:250px"></span>
+            </div>
+            <div class="w-foot"><svg class="ic ok"><use href="#i-cloud"/></svg>Synchronisé à 14:03<span class="lang"><b><span>FR</span></b><span>EN</span></span></div>
+          </div>
+          <figcaption>Another device is tracking. Cobalt wash, because the time is still being tracked, just elsewhere. Clears when this timer starts.</figcaption>
+        </figure>
+        <!-- 3b read-only -->
+        <figure>
+          <div class="win">
+            <div class="w-bar"><span class="logo"><svg viewBox="0 0 32 32"><use href="#mA"/></svg>quart</span><span class="sp"></span><span class="av">CR</span><span class="wc"><svg class="ic"><use href="#i-min"/></svg></span><span class="wc"><svg class="ic"><use href="#i-x"/></svg></span></div>
+            <div class="w-off"><i class="g stop"></i>À l'arrêt<span class="m">Rien n'est enregistré</span></div>
+            <div class="ntcs">
+              <div class="ntc ro nox" role="status"><svg class="ic"><use href="#i-lock"/></svg><div><b>Entreprise en lecture seule</b><p>Le suivi est en pause et vos heures restent consultables sur le web. Pour réactiver le compte, contactez l'administration de votre entreprise.</p></div></div>
+            </div>
+            <div class="w-body">
+              <div class="w-timer off" style="margin-top:8px">00:00:00</div>
+              <div class="w-since">Arrêté à 09:00 par le changement de statut</div>
+              <button class="btn lg full dis" disabled><svg class="ic" style="fill:currentColor;stroke:none"><use href="#i-play"/></svg>Démarrer</button>
+              <div class="w-stats">
+                <div><span>Aujourd'hui</span><b>0 h 47</b></div>
+                <div><span>Cette semaine</span><b>21 h 47</b></div>
+                <div><span>Activité</span><b class="na">–</b><span class="meter"><i style="width:0"></i></span></div>
+              </div>
+              <div class="w-shot">
+                <div class="thumb"></div>
+                <div><b>Dernière capture</b><span class="m">08:56, écran principal</span><button class="btn"><svg class="ic"><use href="#i-trash"/></svg>Supprimer</button></div>
+              </div>
+            </div>
+            <div class="w-foot"><svg class="ic ok"><use href="#i-cloud"/></svg>Synchronisé à 09:01<span class="lang"><b><span>FR</span></b><span>EN</span></span></div>
+          </div>
+          <figcaption>Read-only. Amber with the lock, like the "Lecture seule" pill. Not dismissible: it is a state. Pickers are hidden and Start is disabled; totals stay visible.</figcaption>
+        </figure>
+        <!-- 3c suspended -->
+        <figure>
+          <div class="win">
+            <div class="w-bar"><span class="logo"><svg viewBox="0 0 32 32"><use href="#mA"/></svg>quart</span><span class="sp"></span><span class="av">CR</span><span class="wc"><svg class="ic"><use href="#i-min"/></svg></span><span class="wc"><svg class="ic"><use href="#i-x"/></svg></span></div>
+            <div class="w-off"><i class="g stop"></i>À l'arrêt<span class="m">Rien n'est enregistré</span></div>
+            <div class="ntcs">
+              <div class="ntc susp nox" role="status"><svg class="ic"><use href="#i-ban"/></svg><div><b>Compte suspendu</b><p>Le compte de votre entreprise est suspendu. Pour toute question, écrivez à <a>contact@quart.app</a>.</p></div></div>
+            </div>
+            <div class="w-body">
+              <div class="w-timer off" style="margin-top:8px">00:00:00</div>
+              <div class="w-since">Arrêté à 09:00 par le changement de statut</div>
+              <button class="btn lg full dis" disabled><svg class="ic" style="fill:currentColor;stroke:none"><use href="#i-play"/></svg>Démarrer</button>
+              <div class="w-stats">
+                <div><span>Aujourd'hui</span><b>0 h 47</b></div>
+                <div><span>Cette semaine</span><b>21 h 47</b></div>
+                <div><span>Activité</span><b class="na">–</b><span class="meter"><i style="width:0"></i></span></div>
+              </div>
+              <div class="w-shot">
+                <div class="thumb"></div>
+                <div><b>Dernière capture</b><span class="m">08:56, écran principal</span><span class="wait"><svg class="ic"><use href="#i-lock"/></svg>Suppression indisponible</span></div>
+              </div>
+            </div>
+            <div class="w-foot"><svg class="ic ok"><use href="#i-cloud"/></svg>Synchronisé à 09:01<span class="lang"><b><span>FR</span></b><span>EN</span></span></div>
+          </div>
+          <figcaption>Suspended (needs a new notice kind). Vermillon tint and no-entry glyph, like the "Suspendue" pill; same text as the sign-in refusal and the web page.</figcaption>
+        </figure>
+      </div>
+      <div class="desk">
+        <!-- 3d macOS permissions -->
+        <figure>
+          <div class="win">
+            <div class="w-bar mac"><span class="lights" aria-hidden="true"><i></i><i></i><i></i></span><span class="logo"><svg viewBox="0 0 32 32"><use href="#mA"/></svg>quart</span><span class="sp"></span><span class="av" style="margin-right:0">CR</span></div>
+            <div class="w-off"><i class="g stop"></i>À l'arrêt<span class="m">Rien n'est enregistré</span></div>
+            <div class="ntcs">
+              <div class="ntc attn nox" role="alert"><svg class="ic"><use href="#i-alert"/></svg><div><b>Autorisations macOS requises</b><p>Quart a besoin des autorisations Enregistrement de l'écran et Accessibilité pour suivre le temps. Activez-les dans Réglages Système, puis revenez ici.</p><div class="act"><button class="btn pri sm"><svg class="ic"><use href="#i-ext"/></svg>Ouvrir les réglages</button></div></div></div>
+            </div>
+            <div class="w-body scroll">
+              <p class="w-lbl">Projet</p><span class="fld sel"><span class="tx">Refonte portail Atlas</span><svg class="ic"><use href="#i-chev"/></svg></span>
+              <p class="w-lbl">Tâche</p><span class="fld sel"><span class="tx">Maquettes de l'espace client</span><svg class="ic"><use href="#i-chev"/></svg></span>
+              <div class="w-timer off">00:00:00</div>
+              <div class="w-since">En attente des autorisations macOS</div>
+              <button class="btn lg full dis" disabled><svg class="ic" style="fill:currentColor;stroke:none"><use href="#i-play"/></svg>Démarrer</button>
+              <span class="sbar" style="top:4px;height:190px"></span>
+            </div>
+            <div class="w-foot"><svg class="ic ok"><use href="#i-cloud"/></svg>Synchronisé à 08:40<span class="lang"><b><span>FR</span></b><span>EN</span></span></div>
+          </div>
+          <figcaption>macOS, permissions missing. The only notice with a button. It goes away by itself when Quart regains focus with both permissions granted.</figcaption>
+        </figure>
+        <!-- 3e stacked EN running -->
+        <figure lang="en">
+          <div class="win">
+            <div class="w-bar"><span class="logo"><svg viewBox="0 0 32 32"><use href="#mA"/></svg>quart</span><span class="sp"></span><span class="av" title="Account">CR</span><span class="wc"><svg class="ic"><use href="#i-min"/></svg></span><span class="wc"><svg class="ic"><use href="#i-x"/></svg></span></div>
+            <div class="w-live"><i class="g work"></i>Tracking<span class="m">1 screenshot every 10 min</span></div>
+            <div class="ntcs">
+              <div class="ntc attn" role="alert"><svg class="ic"><use href="#i-alert"/></svg><div><b><span class="n">3</span> changes refused</b><p>The server didn't accept them and they won't be sent again. Check your timesheet on the web.</p></div><button class="x" aria-label="Dismiss"><svg class="ic"><use href="#i-x"/></svg></button></div>
+              <button class="ntc min" aria-expanded="false" aria-label="2 more notices"><span class="cnt n">2</span><b class="tx">Screenshot skipped, Tracking on another device</b><span class="ctl"><svg class="ic"><use href="#i-chev"/></svg></span></button>
+            </div>
+            <div class="w-body scroll">
+              <p class="w-lbl">Project</p><span class="fld sel"><span class="tx">Atlas portal redesign</span><svg class="ic"><use href="#i-chev"/></svg></span>
+              <p class="w-lbl">Task</p><span class="fld sel"><span class="tx">Client area wireframes</span><svg class="ic"><use href="#i-chev"/></svg></span>
+              <div class="w-timer">02:14:36</div>
+              <div class="w-since">Started at 12:18</div>
+              <button class="btn ink lg full"><svg class="ic" style="fill:currentColor;stroke:none"><use href="#i-stop"/></svg>Stop</button>
+              <span class="sbar" style="top:4px;height:226px"></span>
+            </div>
+            <div class="w-foot"><svg class="ic" style="color:var(--cobalt)"><use href="#i-sync"/></svg><span class="tx"><b class="n">2</b> changes waiting</span><span class="lang"><span>FR</span><b><span>EN</span></b></span></div>
+          </div>
+          <figcaption>EN, stacked. The most serious notice is shown in full; the others fold into one counted line that opens on click. The rest of the window scrolls under them, so Stop stays on screen.</figcaption>
+        </figure>
+        <!-- 3f signed out by server -->
+        <figure>
+          <div class="win">
+            <div class="w-bar"><span class="logo"><svg viewBox="0 0 32 32"><use href="#mA"/></svg>quart</span><span class="sp"></span><span class="wc"><svg class="ic"><use href="#i-min"/></svg></span><span class="wc"><svg class="ic"><use href="#i-x"/></svg></span></div>
+            <div class="si" style="padding-top:16px">
+              <div class="ntc" role="status"><svg class="ic"><use href="#i-out"/></svg><div><b>Session terminée</b><p>Le serveur a fermé la session de cet appareil. Reconnectez-vous pour reprendre le suivi.</p></div><button class="x" aria-label="Fermer"><svg class="ic"><use href="#i-x"/></svg></button></div>
+              <h2 style="margin-top:0">Connexion</h2>
+              <p class="lede">Utilisez votre compte Quart. Rien n'est enregistré tant que le minuteur est arrêté.</p>
+              <p class="w-lbl">E-mail</p>
+              <span class="fld"><svg class="ic"><use href="#i-mail"/></svg>camille@carthagestudio.tn</span>
+              <p class="w-lbl">Mot de passe</p>
+              <span class="fld focus"><svg class="ic"><use href="#i-key"/></svg><span class="caret" style="margin-left:0"></span><span class="end"><svg class="ic"><use href="#i-eye"/></svg></span></span>
+              <button class="btn pri lg full">Se connecter</button>
+              <button class="adv"><svg class="ic"><use href="#i-right"/></svg>Avancé</button>
+            </div>
+            <div class="w-foot"><svg class="ic"><use href="#i-sync"/></svg><span class="tx"><span class="n">2</span> modifications gardées sur ce poste</span><span class="lang"><b><span>FR</span></b><span>EN</span></span></div>
+          </div>
+          <figcaption>Logged out by the server. The notice lands on the sign-in screen with the e-mail filled in; changes still queued are kept and shown in the footer.</figcaption>
+        </figure>
+      </div>
+      <div class="desk">
+        <!-- 3g delete confirm -->
+        <figure>
+          <div class="win">
+            <div class="w-bar"><span class="logo"><svg viewBox="0 0 32 32"><use href="#mA"/></svg>quart</span><span class="sp"></span><span class="av">CR</span><span class="wc"><svg class="ic"><use href="#i-min"/></svg></span><span class="wc"><svg class="ic"><use href="#i-x"/></svg></span></div>
+            <div class="w-off"><i class="g stop"></i>À l'arrêt<span class="m">Rien n'est enregistré</span></div>
+            <div class="w-body">
+              <p class="w-lbl">Projet</p><span class="fld sel">Refonte portail Atlas<svg class="ic"><use href="#i-chev"/></svg></span>
+              <p class="w-lbl">Tâche</p><span class="fld sel">Maquettes de l'espace client<svg class="ic"><use href="#i-chev"/></svg></span>
+              <div class="w-timer off">00:00:00</div>
+            </div>
+            <div class="w-dim"></div>
+            <div class="sheet-up" role="dialog" aria-labelledby="del-t">
+              <span class="badge"><svg class="ic" style="width:14px;height:14px"><use href="#i-image"/></svg>Capture de 11:58</span>
+              <h3 id="del-t">Supprimer cette capture ?</h3>
+              <p>Les 10 minutes de 11:50 à 12:00 sont aussi retirées de votre temps. C'est définitif.</p>
+              <div class="tlbar"><i style="left:0;width:58.8%;background:var(--cobalt)"></i><i style="left:58.8%;width:29.4%;background:var(--verm-w);box-shadow:inset 0 0 0 1.5px var(--verm)"></i><i style="left:88.2%;width:11.8%;background:var(--cobalt)"></i></div>
+              <div class="tlbar-ax n"><span style="left:0">11:30</span><span style="left:58.8%;transform:translateX(-50%)">11:50</span><span style="left:88.2%;transform:translateX(-50%)">12:00</span></div>
+              <button class="btn dng lg full"><svg class="ic"><use href="#i-trash"/></svg>Supprimer la capture et ses 10 min</button>
+              <button class="btn sec lg full">Annuler</button>
+            </div>
+          </div>
+          <figcaption>Deleting a screenshot (new confirmation). Same sheet as the idle prompt; the bar shows exactly which 10 minutes leave the day.</figcaption>
+        </figure>
+        <!-- 3h delete inline states -->
+        <div class="crops" style="width:380px">
+          <figure>
+            <div class="win crop up">
+              <div class="w-body" style="padding-top:0">
+                <div class="w-stats" style="margin-top:0">
+                  <div><span>Aujourd'hui</span><b>5 h 02</b></div><div><span>Cette semaine</span><b>21 h 47</b></div><div><span>Activité</span><b>81&#8239;%</b><span class="meter"><i style="width:81%"></i></span></div>
+                </div>
+                <div class="w-shot" style="margin-bottom:12px">
+                  <div class="thumb"></div>
+                  <div><b>Dernière capture</b><span class="m">14:28, écran principal</span><button class="btn"><svg class="ic"><use href="#i-trash"/></svg>Supprimer</button><p class="w-err" role="alert"><svg class="ic"><use href="#i-cloud-off"/></svg>Connexion nécessaire pour supprimer une capture.</p></div>
+                </div>
+              </div>
+              <div class="w-foot"><svg class="ic ink"><use href="#i-cloud-off"/></svg><span class="tx"><b>Hors ligne</b>, rien en attente</span><span class="lang"><b><span>FR</span></b><span>EN</span></span></div>
+            </div>
+            <figcaption>Delete while offline: an inline answer under the button, not a notice.</figcaption>
+          </figure>
+          <figure>
+            <div class="win crop up">
+              <div class="w-body" style="padding-top:0">
+                <div class="w-stats" style="margin-top:0">
+                  <div><span>Aujourd'hui</span><b>5 h 02</b></div><div><span>Cette semaine</span><b>21 h 47</b></div><div><span>Activité</span><b>81&#8239;%</b><span class="meter"><i style="width:81%"></i></span></div>
+                </div>
+                <div class="w-shot" style="margin-bottom:12px">
+                  <div class="thumb"></div>
+                  <div><b>Dernière capture</b><span class="m">14:28, écran principal</span><button class="btn"><svg class="ic"><use href="#i-trash"/></svg>Supprimer</button><p class="w-err" role="alert"><svg class="ic"><use href="#i-sync"/></svg>Synchronisation en cours. Réessayez dans un instant.</p></div>
+                </div>
+              </div>
+              <div class="w-foot"><svg class="ic" style="color:var(--cobalt)"><use href="#i-sync"/></svg><span class="tx"><b class="n">3</b> modifications en attente</span><span class="lang"><b><span>FR</span></b><span>EN</span></span></div>
+            </div>
+            <figcaption>Delete while changes are still syncing.</figcaption>
+          </figure>
+        </div>
+        <div class="crops" style="width:380px">
+          <figure>
+            <div class="win crop up">
+              <div class="w-body" style="padding-top:0">
+                <div class="w-stats" style="margin-top:0">
+                  <div><span>Aujourd'hui</span><b>5 h 08</b></div><div><span>Cette semaine</span><b>21 h 53</b></div><div><span>Activité</span><b>78&#8239;%</b><span class="meter"><i style="width:78%"></i></span></div>
+                </div>
+                <div class="w-shot" style="margin-bottom:12px">
+                  <div class="thumb"></div>
+                  <div><b>Dernière capture</b><span class="m">14:33, écran principal</span><span class="wait"><svg class="ic"><use href="#i-clock"/></svg>Supprimable à partir de 14:40</span></div>
+                </div>
+              </div>
+              <div class="w-foot"><svg class="ic ok"><use href="#i-cloud"/></svg>Synchronisé à 14:36<span class="lang"><b><span>FR</span></b><span>EN</span></span></div>
+            </div>
+            <figcaption>Its 10 minutes aren't over yet: the button waits and says when (instead of failing after a click).</figcaption>
+          </figure>
+          <figure lang="en">
+            <div class="win crop up">
+              <div class="w-body" style="padding-top:0">
+                <div class="w-stats" style="margin-top:0">
+                  <div><span>Today</span><b>5h 02m</b></div><div><span>This week</span><b>21h 47m</b></div><div><span>Activity</span><b>81%</b><span class="meter"><i style="width:81%"></i></span></div>
+                </div>
+                <div class="w-shot" style="margin-bottom:12px">
+                  <div class="thumb"></div>
+                  <div><b>Last screenshot</b><span class="m">14:28, main screen</span><button class="btn"><svg class="ic"><use href="#i-trash"/></svg>Delete</button><p class="w-err" role="alert"><svg class="ic"><use href="#i-cloud-off"/></svg>You need to be online to delete a screenshot.</p></div>
+                </div>
+              </div>
+              <div class="w-foot"><svg class="ic ink"><use href="#i-cloud-off"/></svg><span class="tx"><b>Offline</b>, nothing waiting</span><span class="lang"><span>FR</span><b><span>EN</span></b></span></div>
+            </div>
+            <figcaption>EN, offline.</figcaption>
+          </figure>
+        </div>
+      </div>
+
+      <!-- catalogue -->
+      <div class="cat">
+        <div class="tones">
+          <span><i style="background:#fff"></i>Neutral: information, nothing to do</span>
+          <span><i style="background:#EDF0FE;border-color:#D6DDFC"></i>Cobalt wash: tracking is happening elsewhere</span>
+          <span><i style="background:#fff"><b style="position:absolute;left:-1px;top:2px;bottom:2px;width:3px;background:#C2410C;border-radius:0 2px 2px 0"></b></i>Vermillon mark and triangle: something needs checking</span>
+          <span><i style="background:#FFF4D6;border-color:#F0DFAE"></i>Amber: company read-only</span>
+          <span><i style="background:#FDF0E8;border-color:#F3D3C0"></i>Vermillon tint: company suspended</span>
+        </div>
+        <div class="cat-h"><span>Notice, code, behaviour</span><span>Français</span><span>English</span></div>
+
+        <div class="cat-r">
+          <div class="kind"><b>Company suspended<span class="new">New kind</span></b><code>company_suspended</code><ul><li>Not dismissible; clears on reactivation</li><li>Start disabled, pickers hidden</li><li>Same text on sign-in refusal and web page</li></ul></div>
+          <div class="ntc susp nox"><svg class="ic"><use href="#i-ban"/></svg><div><b>Compte suspendu</b><p>Le compte de votre entreprise est suspendu. Pour toute question, écrivez à <a>contact@quart.app</a>.</p></div></div>
+          <div class="ntc susp nox" lang="en"><svg class="ic"><use href="#i-ban"/></svg><div><b>Account suspended</b><p>Your company's account is suspended. For any question, write to <a>contact@quart.app</a>.</p></div></div>
+        </div>
+        <div class="cat-r">
+          <div class="kind"><b>Company read-only</b><code>company_read_only</code><ul><li>Not dismissible; clears on reactivation</li><li>Start disabled, pickers hidden</li></ul></div>
+          <div class="ntc ro nox"><svg class="ic"><use href="#i-lock"/></svg><div><b>Entreprise en lecture seule</b><p>Le suivi est en pause et vos heures restent consultables sur le web. Pour réactiver le compte, contactez l'administration de votre entreprise.</p></div></div>
+          <div class="ntc ro nox" lang="en"><svg class="ic"><use href="#i-lock"/></svg><div><b>Company account is read-only</b><p>Tracking is paused and your hours stay visible on the web. To reactivate the account, ask your administrator.</p></div></div>
+        </div>
+        <div class="cat-r">
+          <div class="kind"><b>macOS permissions missing</b><code>mac_permissions</code><ul><li>Not dismissible; clears on focus once granted</li><li>Button opens the right System Settings pane</li><li>Three texts: screen, input, both (both shown)</li></ul></div>
+          <div class="ntc attn nox"><svg class="ic"><use href="#i-alert"/></svg><div><b>Autorisations macOS requises</b><p>Quart a besoin des autorisations Enregistrement de l'écran et Accessibilité pour suivre le temps. Activez-les dans Réglages Système, puis revenez ici.</p><div class="act"><button class="btn pri sm"><svg class="ic"><use href="#i-ext"/></svg>Ouvrir les réglages</button></div></div></div>
+          <div class="ntc attn nox" lang="en"><svg class="ic"><use href="#i-alert"/></svg><div><b>macOS permissions needed</b><p>Quart needs Screen Recording and Accessibility permissions before it can track. Turn them on in System Settings, then come back.</p><div class="act"><button class="btn pri sm"><svg class="ic"><use href="#i-ext"/></svg>Open settings</button></div></div></div>
+        </div>
+        <div class="cat-r">
+          <div class="kind"><b>Stop rejected</b><code>stop_rejected</code><ul><li>Dismissible; clears on next start</li></ul></div>
+          <div class="ntc attn"><svg class="ic"><use href="#i-alert"/></svg><div><b>Heure d'arrêt refusée</b><p>Le serveur n'a pas accepté l'heure d'arrêt de ce minuteur. Vérifiez cette entrée sur le web.</p></div><button class="x" aria-label="Fermer"><svg class="ic"><use href="#i-x"/></svg></button></div>
+          <div class="ntc attn" lang="en"><svg class="ic"><use href="#i-alert"/></svg><div><b>Stop time refused</b><p>The server didn't accept this timer's stop time. Check the entry on the web.</p></div><button class="x" aria-label="Dismiss"><svg class="ic"><use href="#i-x"/></svg></button></div>
+        </div>
+        <div class="cat-r">
+          <div class="kind"><b>Data dropped, with count</b><code>dropped</code><ul><li>Dismissible; the count adds up while shown</li><li>One / many forms</li></ul></div>
+          <div class="ntc attn"><svg class="ic"><use href="#i-alert"/></svg><div><b><span class="n">3</span> modifications refusées</b><p>Le serveur ne les a pas acceptées et elles ne seront pas renvoyées. Vérifiez votre feuille de temps sur le web.</p></div><button class="x" aria-label="Fermer"><svg class="ic"><use href="#i-x"/></svg></button></div>
+          <div class="ntc attn" lang="en"><svg class="ic"><use href="#i-alert"/></svg><div><b><span class="n">1</span> change refused</b><p>The server didn't accept it and it won't be sent again. Check your timesheet on the web.</p></div><button class="x" aria-label="Dismiss"><svg class="ic"><use href="#i-x"/></svg></button></div>
+        </div>
+        <div class="cat-r">
+          <div class="kind"><b>Outbox moved aside</b><code>outbox_corrupt</code><ul><li>Dismissible; shown once at launch</li></ul></div>
+          <div class="ntc attn"><svg class="ic"><use href="#i-alert"/></svg><div><b>Modifications en attente illisibles</b><p>Le fichier des modifications à envoyer était endommagé. Il a été mis de côté sur ce poste et un nouveau a démarré. Vérifiez vos heures récentes sur le web.</p></div><button class="x" aria-label="Fermer"><svg class="ic"><use href="#i-x"/></svg></button></div>
+          <div class="ntc attn" lang="en"><svg class="ic"><use href="#i-alert"/></svg><div><b>Pending changes unreadable</b><p>The file of changes waiting to sync was damaged. It was set aside on this computer and a new one started. Check your recent hours on the web.</p></div><button class="x" aria-label="Dismiss"><svg class="ic"><use href="#i-x"/></svg></button></div>
+        </div>
+        <div class="cat-r">
+          <div class="kind"><b>Capture failed</b><code>capture_failed</code><ul><li>Dismissible; dismissing mutes repeats</li><li>Neutral: the timer keeps counting</li></ul></div>
+          <div class="ntc"><svg class="ic"><use href="#i-image"/></svg><div><b>Capture manquée</b><p>Aucun écran n'a pu être capturé, cette capture a été ignorée. Le minuteur continue.</p></div><button class="x" aria-label="Fermer"><svg class="ic"><use href="#i-x"/></svg></button></div>
+          <div class="ntc" lang="en"><svg class="ic"><use href="#i-image"/></svg><div><b>Screenshot skipped</b><p>No screen could be captured, so this screenshot was skipped. The timer keeps running.</p></div><button class="x" aria-label="Dismiss"><svg class="ic"><use href="#i-x"/></svg></button></div>
+        </div>
+        <div class="cat-r">
+          <div class="kind"><b>Another device is tracking</b><code>other_device</code><ul><li>Dismissible; clears on next start</li></ul></div>
+          <div class="ntc work"><svg class="ic"><use href="#i-devices"/></svg><div><b>Suivi sur un autre appareil</b><p>Votre temps est suivi sur un autre appareil, ce minuteur s'est donc arrêté.</p></div><button class="x" aria-label="Fermer"><svg class="ic"><use href="#i-x"/></svg></button></div>
+          <div class="ntc work" lang="en"><svg class="ic"><use href="#i-devices"/></svg><div><b>Tracking on another device</b><p>Your time is being tracked on another device, so this timer stopped.</p></div><button class="x" aria-label="Dismiss"><svg class="ic"><use href="#i-x"/></svg></button></div>
+        </div>
+        <div class="cat-r">
+          <div class="kind"><b>Logged out by the server</b><code>signed_out</code><ul><li>On the sign-in screen; dismissible</li><li>Clears on log-in</li></ul></div>
+          <div class="ntc"><svg class="ic"><use href="#i-out"/></svg><div><b>Session terminée</b><p>Le serveur a fermé la session de cet appareil. Reconnectez-vous pour reprendre le suivi.</p></div><button class="x" aria-label="Fermer"><svg class="ic"><use href="#i-x"/></svg></button></div>
+          <div class="ntc" lang="en"><svg class="ic"><use href="#i-out"/></svg><div><b>Session ended</b><p>The server ended this device's session. Log in again to keep tracking.</p></div><button class="x" aria-label="Dismiss"><svg class="ic"><use href="#i-x"/></svg></button></div>
+        </div>
+        <div class="cat-r">
+          <div class="kind"><b>Account busy</b><code>account_busy</code><ul><li>Start pressed during a log-in or log-out</li><li>Dismissible; clears on next start</li></ul></div>
+          <div class="ntc"><svg class="ic"><use href="#i-hour"/></svg><div><b>Un instant</b><p>Une connexion ou une déconnexion est en cours. Le minuteur pourra démarrer ensuite.</p></div><button class="x" aria-label="Fermer"><svg class="ic"><use href="#i-x"/></svg></button></div>
+          <div class="ntc" lang="en"><svg class="ic"><use href="#i-hour"/></svg><div><b>One moment</b><p>A log-in or log-out is in progress. You can start the timer once it's done.</p></div><button class="x" aria-label="Dismiss"><svg class="ic"><use href="#i-x"/></svg></button></div>
+        </div>
+        <div class="cat-r">
+          <div class="kind"><b>Screenshot delete refused</b><code>deleteOffline, deleteSyncPending</code><ul><li>Inline under the Delete button, not a notice</li><li>Goes away on the next attempt</li></ul></div>
+          <div class="inline-demo">
+            <p class="w-err"><svg class="ic"><use href="#i-cloud-off"/></svg>Connexion nécessaire pour supprimer une capture.</p>
+            <p class="w-err"><svg class="ic"><use href="#i-sync"/></svg>Synchronisation en cours. Réessayez dans un instant.</p>
+          </div>
+          <div class="inline-demo" lang="en">
+            <p class="w-err"><svg class="ic"><use href="#i-cloud-off"/></svg>You need to be online to delete a screenshot.</p>
+            <p class="w-err"><svg class="ic"><use href="#i-sync"/></svg>Still syncing. Try again in a moment.</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================================================= 4. TRAY ======== -->
+  <section class="shot" id="tray">
+    <div class="rv-cap"><h3>4. Barre des tâches et barre des menus</h3><span>Native menus (the OS draws them; we choose the words and the icon)</span></div>
+    <div class="frame">
+      <div class="tray">
+        <div class="win-col">
+          <p class="cap">Windows 11, suivi en cours<span>Icon: the mark, quarter in cobalt</span></p>
+          <div class="wm-wrap"><ul class="wmenu">
+            <li class="dis">Suivi en cours, 2 h 14</li>
+            <li class="dis">Refonte complète du portail client Atl…</li>
+            <li class="sep"></li>
+            <li class="hov">Arrêter le suivi</li>
+            <li>Ouvrir Quart</li>
+            <li class="sep"></li>
+            <li>Arrêter le suivi et quitter</li>
+          </ul></div>
+          <div class="taskbar"><span class="tb"><svg class="ic"><use href="#i-up"/></svg></span><span class="tb hov"><svg width="16" height="16"><use href="#t16-on"/></svg></span><span class="tb"><svg class="ic"><use href="#i-wifi"/></svg></span><span class="tb"><svg class="ic"><use href="#i-vol"/></svg></span><span class="tb"><svg class="ic"><use href="#i-batt"/></svg></span><span class="tb-clock"><span>14:32</span><span>12/11/2026</span></span></div>
+        </div>
+        <div class="win-col">
+          <p class="cap">Windows 11, à l'arrêt<span>Icon: hollow, no quarter</span></p>
+          <div class="wm-wrap"><ul class="wmenu">
+            <li class="dis">À l'arrêt, 3 h 46 aujourd'hui</li>
+            <li class="sep"></li>
+            <li class="hov">Démarrer : Refonte portail Atlas</li>
+            <li>Ouvrir Quart</li>
+            <li class="sep"></li>
+            <li>Quitter Quart</li>
+          </ul></div>
+          <div class="taskbar"><span class="tb"><svg class="ic"><use href="#i-up"/></svg></span><span class="tb hov"><svg width="16" height="16"><use href="#t16-off"/></svg></span><span class="tb"><svg class="ic"><use href="#i-wifi"/></svg></span><span class="tb"><svg class="ic"><use href="#i-vol"/></svg></span><span class="tb"><svg class="ic"><use href="#i-batt"/></svg></span><span class="tb-clock"><span>12:10</span><span>12/11/2026</span></span></div>
+        </div>
+        <div class="win-col">
+          <p class="cap">Windows 11, déconnecté<span>Icon: hollow</span></p>
+          <div class="wm-wrap"><ul class="wmenu">
+            <li class="dis">Non connecté</li>
+            <li class="sep"></li>
+            <li class="hov">Se connecter…</li>
+            <li class="sep"></li>
+            <li>Quitter Quart</li>
+          </ul></div>
+          <div class="taskbar"><span class="tb"><svg class="ic"><use href="#i-up"/></svg></span><span class="tb hov"><svg width="16" height="16"><use href="#t16-off"/></svg></span><span class="tb"><svg class="ic"><use href="#i-wifi"/></svg></span><span class="tb"><svg class="ic"><use href="#i-vol"/></svg></span><span class="tb"><svg class="ic"><use href="#i-batt"/></svg></span><span class="tb-clock"><span>08:31</span><span>12/11/2026</span></span></div>
+        </div>
+        <div class="win-col" lang="en">
+          <p class="cap">Windows 11, dark taskbar, EN<span>Icon: white mark, lighter cobalt</span></p>
+          <div class="wm-wrap"><ul class="wmenu dk">
+            <li class="dis">Tracking, 2h 14m</li>
+            <li class="dis">Atlas portal redesign</li>
+            <li class="sep"></li>
+            <li class="hov">Stop tracking</li>
+            <li>Open Quart</li>
+            <li class="sep"></li>
+            <li>Stop tracking and quit</li>
+          </ul></div>
+          <div class="taskbar dk"><span class="tb"><svg class="ic"><use href="#i-up"/></svg></span><span class="tb hov"><svg width="16" height="16"><use href="#t16-on-dk"/></svg></span><span class="tb"><svg class="ic"><use href="#i-wifi"/></svg></span><span class="tb"><svg class="ic"><use href="#i-vol"/></svg></span><span class="tb"><svg class="ic"><use href="#i-batt"/></svg></span><span class="tb-clock"><span>14:32</span><span>11/12/2026</span></span></div>
+        </div>
+      </div>
+      <div class="tray">
+        <div class="mac-col">
+          <p class="cap">macOS, suivi en cours<span>Template icon, elapsed time as the item's title</span></p>
+          <div class="mbar"><span class="mb on"><svg width="16" height="16" style="color:#1D1D1F"><use href="#t16-on-tpl"/></svg><span class="t">2 h 14</span></span><span class="mb"><svg class="ic"><use href="#i-wifi"/></svg></span><span class="mb"><svg class="ic"><use href="#i-batt"/></svg></span><span class="mb">jeu. 12 nov. 14:32</span></div>
+          <div class="mm-wrap"><ul class="mmenu">
+            <li class="dis">Suivi en cours, 2 h 14</li>
+            <li class="dis">Refonte complète du portail client…</li>
+            <li class="sep"></li>
+            <li class="hov">Arrêter le suivi</li>
+            <li>Ouvrir Quart</li>
+            <li class="sep"></li>
+            <li>Arrêter le suivi et quitter</li>
+          </ul></div>
+        </div>
+        <div class="mac-col">
+          <p class="cap">macOS, à l'arrêt<span>Hollow template, no title</span></p>
+          <div class="mbar"><span class="mb on"><svg width="16" height="16" style="color:#1D1D1F"><use href="#t16-off-tpl"/></svg></span><span class="mb"><svg class="ic"><use href="#i-wifi"/></svg></span><span class="mb"><svg class="ic"><use href="#i-batt"/></svg></span><span class="mb">jeu. 12 nov. 12:10</span></div>
+          <div class="mm-wrap"><ul class="mmenu">
+            <li class="dis">À l'arrêt, 3 h 46 aujourd'hui</li>
+            <li class="sep"></li>
+            <li class="hov">Démarrer : Refonte portail Atlas</li>
+            <li>Ouvrir Quart</li>
+            <li class="sep"></li>
+            <li>Quitter Quart</li>
+          </ul></div>
+        </div>
+        <div class="mac-col">
+          <p class="cap">macOS, déconnecté</p>
+          <div class="mbar"><span class="mb on"><svg width="16" height="16" style="color:#1D1D1F"><use href="#t16-off-tpl"/></svg></span><span class="mb"><svg class="ic"><use href="#i-wifi"/></svg></span><span class="mb"><svg class="ic"><use href="#i-batt"/></svg></span><span class="mb">jeu. 12 nov. 08:31</span></div>
+          <div class="mm-wrap"><ul class="mmenu">
+            <li class="dis">Non connecté</li>
+            <li class="sep"></li>
+            <li class="hov">Se connecter…</li>
+            <li class="sep"></li>
+            <li>Quitter Quart</li>
+          </ul></div>
+        </div>
+        <div class="mac-col" lang="en">
+          <p class="cap">macOS, dark, EN<span>The OS turns the template white</span></p>
+          <div class="mbar dk"><span class="mb on"><svg width="16" height="16" style="color:#fff"><use href="#t16-on-tpl"/></svg><span class="t">2h 14m</span></span><span class="mb"><svg class="ic"><use href="#i-wifi"/></svg></span><span class="mb"><svg class="ic"><use href="#i-batt"/></svg></span><span class="mb">Thu 12 Nov 14:32</span></div>
+          <div class="mm-wrap"><ul class="mmenu dk">
+            <li class="dis">Tracking, 2h 14m</li>
+            <li class="dis">Atlas portal redesign</li>
+            <li class="sep"></li>
+            <li class="hov">Stop tracking</li>
+            <li>Open Quart</li>
+            <li class="sep"></li>
+            <li>Stop tracking and quit</li>
+          </ul></div>
+        </div>
+      </div>
+      <div class="icons">
+        <h4>Tray icon, two states, drawn on a 16 px grid and a 32 px grid (200 % / Retina)</h4>
+        <div class="ig">
+          <div class="l h">Surface</div><div class="h">Tracking 16</div><div class="h">Tracking 32</div><div class="h">Stopped 16</div><div class="h">Stopped 32</div><div class="h" style="justify-content:flex-start;padding-left:14px">16 px, real pixels, × 3</div>
+          <div class="l">Windows, light taskbar<span>colour icon</span></div>
+          <div class="bg-wl"><svg width="16" height="16"><use href="#t16-on"/></svg></div><div class="bg-wl"><svg width="32" height="32"><use href="#t32-on"/></svg></div><div class="bg-wl"><svg width="16" height="16"><use href="#t16-off"/></svg></div><div class="bg-wl"><svg width="32" height="32"><use href="#t32-off"/></svg></div>
+          <div class="bg-wl zz"><canvas width="16" height="16" data-icon="on" data-bg="#F3F3F3"></canvas><canvas width="16" height="16" data-icon="off" data-bg="#F3F3F3"></canvas><span class="zl">Gaps stay 2 px,<br>so the quarter reads.</span></div>
+          <div class="l">Windows, dark taskbar<span>colour icon, dark variant</span></div>
+          <div class="bg-wd"><svg width="16" height="16"><use href="#t16-on-dk"/></svg></div><div class="bg-wd"><svg width="32" height="32"><use href="#t32-on-dk"/></svg></div><div class="bg-wd"><svg width="16" height="16"><use href="#t16-off-dk"/></svg></div><div class="bg-wd"><svg width="32" height="32"><use href="#t32-off-dk"/></svg></div>
+          <div class="bg-wd zz"><canvas width="16" height="16" data-icon="on-dk" data-bg="#1C1C1C"></canvas><canvas width="16" height="16" data-icon="off-dk" data-bg="#1C1C1C"></canvas><span class="zl">Cobalt lifted to #5C74FF<br>(the dark mark's quarter).</span></div>
+          <div class="l">macOS, light menu bar<span>template image</span></div>
+          <div class="bg-ml" style="color:#1D1D1F"><svg width="16" height="16"><use href="#t16-on-tpl"/></svg></div><div class="bg-ml" style="color:#1D1D1F"><svg width="32" height="32"><use href="#t32-on-tpl"/></svg></div><div class="bg-ml" style="color:#1D1D1F"><svg width="16" height="16"><use href="#t16-off-tpl"/></svg></div><div class="bg-ml" style="color:#1D1D1F"><svg width="32" height="32"><use href="#t32-off-tpl"/></svg></div>
+          <div class="bg-ml zz"><canvas width="16" height="16" data-icon="on-tpl" data-bg="#ECECEE"></canvas><canvas width="16" height="16" data-icon="off-tpl" data-bg="#ECECEE"></canvas><span class="zl">Shape alone carries the state:<br>templates can't be cobalt.</span></div>
+          <div class="l">macOS, dark menu bar<span>same template, tinted by the OS</span></div>
+          <div class="bg-md" style="color:#fff"><svg width="16" height="16"><use href="#t16-on-tpl"/></svg></div><div class="bg-md" style="color:#fff"><svg width="32" height="32"><use href="#t32-on-tpl"/></svg></div><div class="bg-md" style="color:#fff"><svg width="16" height="16"><use href="#t16-off-tpl"/></svg></div><div class="bg-md" style="color:#fff"><svg width="32" height="32"><use href="#t32-off-tpl"/></svg></div>
+          <div class="bg-md zz"><canvas width="16" height="16" data-icon="on-tpl-dk" data-bg="#2A2A2F"></canvas><canvas width="16" height="16" data-icon="off-tpl-dk" data-bg="#2A2A2F"></canvas><span class="zl">One file pair serves<br>light and dark.</span></div>
+        </div>
+        <div class="icon-notes">
+          <p><b>Two signals, never colour alone.</b> Tracking is the full mark: a filled disc with its first quarter lifted out. Stopped is the disc drawn hollow, with no quarter. Fill and the missing quarter both change, so it reads on a grey taskbar, in a screenshot, or for someone who can't tell cobalt from graphite.</p>
+          <p><b>Windows picks light or dark.</b> Windows does not recolour tray icons, so Quart ships both and follows the taskbar's theme (Electron <code>nativeTheme.shouldUseDarkColorsForSystemIntegratedUI</code>), switching when it changes. Tooltip: "Quart : suivi en cours, 2 h 14".</p>
+          <p><b>macOS uses template images.</b> Black with alpha, 16 × 16 and 32 × 32 (@2x), so the system tints them for light, dark and the selected state. While tracking, the elapsed time sits next to the icon as the item's title, with monospaced digits, updated each minute.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script>
+/* real-pixel previews of the 16 px tray icons */
+const ICONS={
+  'on':'<path d="M7 3A6 6 0 1 0 13 9H7z" fill="#131A26"/><path d="M9 7V1a6 6 0 0 1 6 6z" fill="#2340F0"/>',
+  'off':'<path d="M7 3.75A5.25 5.25 0 1 0 12.25 9H7z" fill="none" stroke="#131A26" stroke-width="1.5" stroke-linejoin="round"/>',
+  'on-dk':'<path d="M7 3A6 6 0 1 0 13 9H7z" fill="#FFFFFF"/><path d="M9 7V1a6 6 0 0 1 6 6z" fill="#5C74FF"/>',
+  'off-dk':'<path d="M7 3.75A5.25 5.25 0 1 0 12.25 9H7z" fill="none" stroke="#FFFFFF" stroke-width="1.5" stroke-linejoin="round"/>',
+  'on-tpl':'<path d="M7 3A6 6 0 1 0 13 9H7z" fill="#1D1D1F"/><path d="M9 7V1a6 6 0 0 1 6 6z" fill="#1D1D1F"/>',
+  'off-tpl':'<path d="M7 3.75A5.25 5.25 0 1 0 12.25 9H7z" fill="none" stroke="#1D1D1F" stroke-width="1.5" stroke-linejoin="round"/>',
+  'on-tpl-dk':'<path d="M7 3A6 6 0 1 0 13 9H7z" fill="#FFFFFF"/><path d="M9 7V1a6 6 0 0 1 6 6z" fill="#FFFFFF"/>',
+  'off-tpl-dk':'<path d="M7 3.75A5.25 5.25 0 1 0 12.25 9H7z" fill="none" stroke="#FFFFFF" stroke-width="1.5" stroke-linejoin="round"/>'
+};
+document.querySelectorAll('canvas[data-icon]').forEach(c=>{
+  const ctx=c.getContext('2d');const img=new Image();
+  img.onload=()=>{ctx.fillStyle=c.dataset.bg;ctx.fillRect(0,0,16,16);ctx.drawImage(img,0,0,16,16)};
+  img.src='data:image/svg+xml;utf8,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">'+ICONS[c.dataset.icon]+'</svg>');
+});
+/* screenshot mode: ?shot=signin | stopped | notices | tray */
+const shotId=new URLSearchParams(location.search).get('shot');
+if(shotId){document.documentElement.classList.add('solo');const s=document.getElementById(shotId);if(s)s.classList.add('on')}
+/* macOS menus drop from their status item's left edge, nudged left at the screen edge */
+function alignMacMenus(){
+  document.querySelectorAll('.mac-col').forEach(col=>{
+    const item=col.querySelector('.mb.on'),menu=col.querySelector('.mmenu');
+    if(!item||!menu)return;
+    const c=col.getBoundingClientRect(),i=item.getBoundingClientRect();
+    menu.style.marginLeft=Math.max(8,Math.min(i.left-c.left,c.width-menu.offsetWidth-8))+'px';
+  });
+}
+(document.fonts?document.fonts.ready:Promise.resolve()).then(alignMacMenus);
+</script>
+</body>
+</html>
