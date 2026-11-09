@@ -98,8 +98,13 @@ export function Notices({ view, inline = false }: { view: AppView; inline?: bool
     <div className={cx(s.ntcs, inline && s.inline)}>
       <Notice notice={top} locale={locale} contact={view.sellerContact} />
       {rest.length > 0 && (
-        <button type="button" className={cx(s.ntc, s.min)} aria-expanded={open} aria-label={more} onClick={() => setOpen((o) => !o)}>
-          <span className={s.cnt}>{rest.length}</span>
+        // Its text is its accessible name: "2 autres avis, Capture manquée, Suivi sur…" (the badge is
+        // read through the hidden phrase, the titles as shown).
+        <button type="button" className={cx(s.ntc, s.min)} aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+          <span className={s.cnt} aria-hidden="true">
+            {rest.length}
+          </span>
+          <span className={k.srOnly}>{`${more}, `}</span>
           <b className={s.tx}>{rest.map((n) => n.title).join(', ')}</b>
           <span className={s.ctl}>
             <Icon name={open ? 'up' : 'chev'} />

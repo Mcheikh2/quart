@@ -453,11 +453,16 @@ export const en = {
       alreadySignedIn: 'A session is already open.',
       serverUrl: 'Enter an https address, for example https://quart.example.com.',
       serverWhileSignedIn: 'Log out before changing the server address.',
+      serverChangesWaiting: 'Some changes are still waiting to be sent to this server. Log in to send them before changing the address.',
     },
     window: {
       minimize: 'Minimize',
       close: 'Close',
       language: 'Language',
+    },
+    startFailed: {
+      title: "Quart couldn't start",
+      body: 'Close this window and open Quart again. If it happens again, restart the computer.',
     },
     signIn: {
       lede: 'Use your Quart account. Nothing is recorded while the timer is stopped.',

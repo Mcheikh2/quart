@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events'
 import * as fsp from 'node:fs/promises'
-import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -1292,7 +1292,7 @@ describe('Tracker: what the window and the tray show', () => {
       lastStopByStatus: false,
       lastEmail: 'sara@demo.quart',
       sellerContact: 'contact@quart.app',
-      displays: 1,
+      lastShotDisplays: null,
       company: { name: 'Demo', status: 'active' },
       lastSyncAt: iso('09:00:00'),
     })
@@ -1480,5 +1480,123 @@ describe('Tracker: what the window and the tray show', () => {
     await bridge.windowControl('minimize')
     expect(windowControl).toHaveBeenCalledWith('minimize')
     expect(await bridge.setServerUrl('https://a.example.com')).toMatchObject({ ok: false, code: 'signed_in' })
+  })
+})
+
+describe('Tracker: later fixes', () => {
+  const DEFAULT_URL = 'http://localhost:3000'
+  const FR_CHANGES_WAITING =
+    "Des modifications attendent encore d'être envoyées à ce serveur. Reconnectez-vous pour les envoyer avant de changer d'adresse."
+
+  it('setServerUrl is refused while changes for this server are still queued', async () => {
+    const server = new ServerSetting(DEFAULT_URL)
+    const tr = new Tracker({ ...deps(), server })
+    trackers.push(tr)
+    time.settle = () => tr.settled()
+    await tr.start()
+    expect(await tr.signIn('sara@demo.quart', 'pw')).toEqual({ ok: true })
+    await tr.settled()
+    client.upsertEntry.mockRejectedValue(new QuartNetworkError('offline'))
+    await tr.startTimer(P1, null)
+    await work(MIN)
+    await tr.signOut()
+    expect(tr.view()).toMatchObject({ signedIn: false })
+    expect(tr.view().pending).toBeGreaterThan(0)
+
+    // Another server would get (and acknowledge) changes made for this one.
+    expect(await tr.setServerUrl('https://staging.example.com')).toEqual({
+      ok: false,
+      code: 'changes_waiting',
+      error: FR_CHANGES_WAITING,
+    })
+    expect(server.url).toBe(DEFAULT_URL)
+    // The same address again is no change.
+    expect(await tr.setServerUrl('http://localhost:3000/')).toEqual({ ok: true })
+    expect(await tr.setServerUrl(null)).toEqual({ ok: true })
+    expect(server.url).toBe(DEFAULT_URL)
+  })
+
+  it('setServerUrl is refused while a sign-in is still in flight', async () => {
+    const tr = await boot({ signedOut: true })
+    let release!: () => void
+    const gate = new Promise<void>((r) => {
+      release = r
+    })
+    client.deviceLogin.mockImplementationOnce(async (req: { email: string }) => {
+      await gate
+      return { token: `tok-${req.email}`, me: meOf() }
+    })
+    const signingIn = tr.signIn('sara@demo.quart', 'pw')
+    await vi.waitFor(() => expect(client.deviceLogin).toHaveBeenCalled())
+    expect(await tr.setServerUrl('https://x.example')).toMatchObject({ ok: false, code: 'signed_in' })
+    release()
+    expect(await signingIn).toEqual({ ok: true })
+  })
+
+  for (const status of ['read_only', 'suspended'] as const) {
+    it(`a cached ${status} company stops a running timer at launch, offline`, async () => {
+      const tr = await boot()
+      await tr.startTimer(P1, null)
+      await work(MIN)
+      await tr.settled()
+      tr.dispose()
+
+      // The status changed while this computer was away; only the cached `me` says so.
+      const file = join(dir, 'session.json')
+      const cached = JSON.parse(await readFile(file, 'utf8')) as { me: MeResponse }
+      cached.me.company.status = status
+      await writeFile(file, JSON.stringify(cached))
+      const offline = async (): Promise<never> => {
+        throw new QuartNetworkError('offline')
+      }
+      for (const fn of [client.me, client.running, client.upsertEntry, client.ownSummary, client.heartbeat, client.uploadBlocks]) {
+        fn.mockImplementation(offline as never)
+      }
+      const again = new Tracker(deps())
+      trackers.push(again)
+      time.settle = () => again.settled()
+      await again.start()
+      await again.settled()
+
+      expect(again.view()).toMatchObject({ signedIn: true, online: false, timer: { status: 'stopped' }, lastStopByStatus: true })
+      expect(again.view().notices.map((n) => n.kind)).toEqual([status === 'suspended' ? 'company_suspended' : 'company_read_only'])
+      expect(hook.active).toBe(false)
+      await again.startTimer(P1, null)
+      expect(again.view().timer.status).toBe('stopped')
+    })
+  }
+
+  it('the last screenshot says how many screens it holds, from when this device took it', async () => {
+    const tr = await boot()
+    capturer.captureAll.mockResolvedValueOnce({
+      displays: [
+        { id: '1', bounds: { x: 0, y: 0, width: 1920, height: 1080 }, scaleFactor: 1 },
+        { id: '2', bounds: { x: 1920, y: 0, width: 1920, height: 1080 }, scaleFactor: 1 },
+      ],
+      images: new Map([
+        ['1', Buffer.from('a')],
+        ['2', Buffer.from('b')],
+      ]),
+    })
+    await tr.startTimer(P1, null)
+    await workUntil('09:06:00')
+    const req = client.shotCalls[0]?.req
+    expect(req).toBeDefined()
+    const dto: ScreenshotDto = {
+      id: req!.screenshotId,
+      blockStart: req!.blockStart,
+      takenAt: req!.takenAt,
+      blurred: false,
+      thumbUrl: 'https://store.test/t',
+      deletable: false,
+    }
+    client.listScreenshots.mockResolvedValue([dto])
+    await work(MIN)
+    expect(tr.view()).toMatchObject({ lastShot: { id: dto.id }, lastShotDisplays: 2 })
+
+    // One this device didn't take (another computer, or before a restart): unknown.
+    client.listScreenshots.mockResolvedValue([{ ...dto, id: E9, takenAt: iso('09:06:30') }])
+    await work(MIN)
+    expect(tr.view()).toMatchObject({ lastShot: { id: E9 }, lastShotDisplays: null })
   })
 })

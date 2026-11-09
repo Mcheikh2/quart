@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto'
 import { hostname } from 'node:os'
 import { join } from 'node:path'
-import { app, BrowserWindow, desktopCapturer, ipcMain, powerMonitor, screen, shell, systemPreferences } from 'electron'
+import { app, BrowserWindow, desktopCapturer, ipcMain, powerMonitor, shell, systemPreferences } from 'electron'
 import { MAX_THUMB_BYTES, pickLocale, type Platform } from '@quart/shared'
 import { VIEW_CHANNEL, type WindowAction } from '../shared/bridge'
 import { QuartClient } from './api/client'
+import { fetchImage } from './api/fetch-image'
 import { safeStorageCipher, warmUpSafeStorage } from './auth/safe-storage-cipher'
 import { TokenStore } from './auth/token-store'
 import { ElectronScreenCapturer } from './capture/capture'
@@ -13,10 +14,11 @@ import { registerIpc } from './ipc'
 import { createGetWindowsSampler } from './os/active-window'
 import { createInputHook } from './os/input-hook'
 import { checkMacPermissions } from './os/mac-permissions'
-import { Tracker, trackerBridge, type FetchedImage } from './tracker'
+import { Tracker, trackerBridge } from './tracker'
 import { QuartTray } from './tray'
 import { setupUpdater } from './updater'
 import { systemClock } from './util/clock'
+import { closeBehaviour, fallbackHandlers, quitWhenAllClosed, stopThenQuit } from './windows/lifecycle'
 import { createSecureWindow, isTrustedRendererUrl, loadRenderer } from './windows/secure-window'
 
 const smoke = process.argv.includes('--smoke')
@@ -37,8 +39,9 @@ let askedInput = false
 
 /**
  * The timer window, 380 × 600 as drawn: no system frame (the page draws its own title bar),
- * except the macOS traffic lights, kept native and placed in that bar. Closing it hides it:
- * the tray icon stays and tracking goes on until Quart is quit.
+ * except the macOS traffic lights, kept native and placed in that bar. Closing it hides it to
+ * the tray, where tracking goes on until Quart is quit; with no tray (it, or the tracker, failed
+ * to start) closing it really closes it, and the app quits.
  */
 function createWindow(): BrowserWindow {
   const win = createSecureWindow({
@@ -57,7 +60,7 @@ function createWindow(): BrowserWindow {
   })
   win.once('ready-to-show', () => win.show())
   win.on('close', (event) => {
-    if (quitRequested) return
+    if (closeBehaviour({ quitRequested, hasTray: tray !== null }) === 'close') return
     event.preventDefault()
     win.hide()
   })
@@ -92,14 +95,6 @@ function scheduleEvery(ms: number, fn: () => unknown): () => void {
       .catch((e: unknown) => console.error('Scheduled task failed', e))
   }, ms)
   return () => clearInterval(handle)
-}
-
-/** A screenshot thumbnail from its signed link: main-process only, bounded in time and size. */
-async function fetchImage(url: string): Promise<FetchedImage> {
-  const res = await fetch(url, { signal: AbortSignal.timeout(THUMB_TIMEOUT_MS) })
-  if (!res.ok) throw new Error(`Thumbnail request answered ${res.status}`)
-  if (Number(res.headers.get('content-length') ?? 0) > MAX_THUMB_BYTES) throw new Error('Thumbnail too large')
-  return { contentType: res.headers.get('content-type') ?? '', bytes: new Uint8Array(await res.arrayBuffer()) }
 }
 
 /** Update checks run only in a packaged app with QUART_UPDATE_URL set; otherwise nothing is loaded or fetched. */
@@ -164,8 +159,8 @@ async function startTracker(): Promise<Tracker> {
     openExternal: (url) => shell.openExternal(url),
     server,
     sellerContact: __QUART_SELLER_CONTACT__,
-    fetchImage,
-    displayCount: () => screen.getAllDisplays().length
+    // Main-process only; bounded in time and size while it streams.
+    fetchImage: (url) => fetchImage(url, { maxBytes: MAX_THUMB_BYTES, timeoutMs: THUMB_TIMEOUT_MS })
   })
   await t.start()
   registerIpc(ipcMain, trackerBridge(t, { windowControl }), (event) => isTrustedRendererUrl(event.senderFrame?.url ?? ''))
@@ -184,10 +179,7 @@ function startTray(t: Tracker): void {
       showWindow,
       start: (projectId, taskId) => t.startTimer(projectId, taskId),
       stop: () => t.stop(),
-      stopAndQuit: async () => {
-        await t.stop()
-        app.quit()
-      },
+      stopAndQuit: () => stopThenQuit(() => t.stop(), () => app.quit(), (m, e) => console.error(m, e)),
       quit: () => app.quit()
     })
     tray.update(t.view())
@@ -211,6 +203,12 @@ if (smoke) {
       startTray(tracker)
     } catch (e) {
       console.error('The tracker could not start', e)
+      // The window still needs its own controls: it shows its error state and can be closed.
+      try {
+        registerIpc(ipcMain, fallbackHandlers(windowControl), (event) => isTrustedRendererUrl(event.senderFrame?.url ?? ''))
+      } catch (err) {
+        console.error('The window controls could not be registered', err)
+      }
     }
     mainWindow = createWindow()
     void startUpdater()
@@ -236,6 +234,6 @@ if (smoke) {
       })
   })
   app.on('window-all-closed', () => {
-    if (process.platform !== 'darwin') app.quit()
+    if (quitWhenAllClosed({ platform: process.platform, hasTray: tray !== null })) app.quit()
   })
 }

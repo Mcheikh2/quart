@@ -12,7 +12,10 @@ import { quart } from '../runtime'
  * The window's own title bar (the window has no system frame): the wordmark, the account button
  * once signed in, and minimize / close on Windows. On macOS the system draws the traffic lights.
  */
-export function TitleBar({ view }: { view: AppView }) {
+/** What the title bar reads: also given on its own when the app couldn't start. */
+export type TitleBarView = Pick<AppView, 'locale' | 'platform' | 'signedIn' | 'user' | 'company' | 'timer'>
+
+export function TitleBar({ view }: { view: TitleBarView }) {
   const locale = view.locale
   const mac = view.platform === 'macos'
   const [open, setOpen] = useState(false)

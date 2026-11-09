@@ -29,7 +29,7 @@ export function makeView(over: Partial<AppView> = {}): AppView {
     today: { workedSeconds: 3 * 3600 + 46 * 60, activity: null },
     week: { workedSeconds: 20 * 3600 + 31 * 60 },
     lastShot: null,
-    displays: 1,
+    lastShotDisplays: null,
     idlePrompt: null,
     notices: [],
     online: true,
@@ -57,6 +57,6 @@ export function runningView(over: Partial<AppView> = {}): AppView {
   })
 }
 
-export function notice(kind: NoticeKind, title = kind): AppNotice {
+export function notice(kind: NoticeKind, title: string = kind): AppNotice {
   return { id: kind, kind, title, text: `${kind} body` }
 }

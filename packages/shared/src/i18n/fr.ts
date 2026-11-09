@@ -451,11 +451,17 @@ export const fr: Messages = {
       alreadySignedIn: 'Une session est déjà ouverte.',
       serverUrl: 'Entrez une adresse https, par exemple https://quart.exemple.fr.',
       serverWhileSignedIn: "Déconnectez-vous avant de changer l'adresse du serveur.",
+      serverChangesWaiting:
+        "Des modifications attendent encore d'être envoyées à ce serveur. Reconnectez-vous pour les envoyer avant de changer d'adresse.",
     },
     window: {
       minimize: 'Réduire',
       close: 'Fermer',
       language: 'Langue',
+    },
+    startFailed: {
+      title: "Quart n'a pas pu démarrer",
+      body: "Fermez cette fenêtre et rouvrez Quart. Si cela se reproduit, redémarrez l'ordinateur.",
     },
     signIn: {
       lede: "Utilisez votre compte Quart. Rien n'est enregistré tant que le minuteur est arrêté.",

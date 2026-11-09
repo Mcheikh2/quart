@@ -118,7 +118,7 @@ function fixture(l: Locale): { now: Date; view: AppView } {
     today: { workedSeconds: 3 * H + 46 * M, activity: null },
     week: { workedSeconds: 20 * H + 31 * M },
     lastShot: shot([11, 50], [11, 58]),
-    displays: 1,
+    lastShotDisplays: null,
     idlePrompt: null,
     notices: [],
     online: true,

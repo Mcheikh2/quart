@@ -99,8 +99,6 @@ export interface TrackerDeps {
   sellerContact?: string
   /** Downloads a screenshot thumbnail from its signed link (main process only, never the renderer). */
   fetchImage?: (url: string) => Promise<FetchedImage>
-  /** How many displays a screenshot composites. */
-  displayCount?: () => number
   log?: (message: string, error?: unknown) => void
 }
 
@@ -130,6 +128,8 @@ const SESSION_FILE = 'session.json'
 const CONFIG_FILE = 'config.json'
 const SHOTS_DIR = 'pending-shots'
 const THUMB_TYPES = new Set(['image/webp', 'image/png', 'image/jpeg'])
+/** Display counts kept for this device's latest screenshots. */
+const MAX_REMEMBERED_SHOTS = 50
 
 /** Until the company's settings are known nothing is captured and titles are never read. */
 const SAFE_TRACKING: TrackingSettings = {
@@ -301,6 +301,8 @@ export class Tracker {
   private stoppingForStatus = false
   /** The last thumbnail fetched, as a data: URL. */
   private thumb: { id: string; url: string } | null = null
+  /** Screenshot id → how many displays it composites, for the ones this device took. */
+  private readonly shotDisplays = new Map<string, number>()
 
   constructor(private readonly deps: TrackerDeps) {
     this.fs = deps.fs ?? nodeFs
@@ -551,6 +553,11 @@ export class Tracker {
     if (this.signedIn || this.accountOp) return this.failure('desktop.error.serverWhileSignedIn', 'signed_in')
     const next = url === null ? null : parseServerUrl(url)
     if (url !== null && next === null) return this.failure('desktop.error.serverUrl', 'invalid_url')
+    // Changes still queued belong to this server: another one would take (and acknowledge) them.
+    const changes = (next ?? this.server.defaultUrl) !== this.server.url
+    if (changes && (this.session?.outbox.size() ?? 0) > 0) {
+      return this.failure('desktop.error.serverChangesWaiting', 'changes_waiting')
+    }
     this.server.set(next)
     try {
       await this.saveConfig()
@@ -663,6 +670,7 @@ export class Tracker {
     const timer: TimerState = this.session?.timer.state() ?? { status: 'stopped' }
     const live = this.liveSeconds(now, timer)
     const summary = this.signedIn ? this.summary?.data : undefined
+    const lastShot = this.signedIn ? latestShot(this.screenshots) : null
     return {
       signedIn: this.signedIn,
       locale,
@@ -673,8 +681,8 @@ export class Tracker {
       timer,
       today: { workedSeconds: (summary?.today.workedSeconds ?? 0) + live, activity: this.recentActivity(now) },
       week: { workedSeconds: (summary?.week.workedSeconds ?? 0) + live },
-      lastShot: this.signedIn ? latestShot(this.screenshots) : null,
-      displays: this.displayCount(),
+      lastShot,
+      lastShotDisplays: this.lastShotDisplays(lastShot),
       idlePrompt: this.prompt ? { idleSince: iso(this.prompt.idleSince) } : null,
       notices: this.notices.map((n) => this.noticeView(n, locale)),
       online: this.online,
@@ -758,6 +766,7 @@ export class Tracker {
     this.summary = null
     this.screenshots = []
     this.thumb = null
+    this.shotDisplays.clear()
     this.lastSyncAt = null
     this.notices = []
     this.readOnly = false
@@ -1405,6 +1414,7 @@ export class Tracker {
         await this.removeFiles(files)
         return
       }
+      this.rememberShotDisplays(id, layout.tiles.length)
       item.op = {
         kind: 'screenshot',
         screenshotId: id,
@@ -1772,13 +1782,17 @@ export class Tracker {
     return this.deps.sellerContact?.trim() || DEFAULT_SELLER_CONTACT
   }
 
-  private displayCount(): number {
-    try {
-      const n = this.deps.displayCount?.() ?? 1
-      return Number.isInteger(n) && n > 0 ? n : 1
-    } catch {
-      return 1
+  /** How many displays went into a screenshot this device took (the most recent ones only). */
+  private rememberShotDisplays(id: string, displays: number): void {
+    this.shotDisplays.set(id.toLowerCase(), displays)
+    for (const key of this.shotDisplays.keys()) {
+      if (this.shotDisplays.size <= MAX_REMEMBERED_SHOTS) break
+      this.shotDisplays.delete(key)
     }
+  }
+
+  private lastShotDisplays(shot: ScreenshotDto | null): number | null {
+    return shot ? (this.shotDisplays.get(shot.id.toLowerCase()) ?? null) : null
   }
 
   /** The server answered: with nothing left to send, the device is in sync as of now. */

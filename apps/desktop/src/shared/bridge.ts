@@ -41,6 +41,7 @@ export type BridgeErrorCode =
   | 'offline'
   | 'suspended'
   | 'signed_in'
+  | 'changes_waiting'
   | 'invalid_url'
   | 'sync_pending'
   | 'block_open'
@@ -64,8 +65,8 @@ export interface AppView {
   today: { workedSeconds: number; activity: number | null }
   week: { workedSeconds: number }
   lastShot: ScreenshotDto | null
-  /** How many displays the screenshots composite (1: "main screen"). */
-  displays: number
+  /** How many displays the last screenshot composites, when this device took it; null when unknown. */
+  lastShotDisplays: number | null
   idlePrompt: { idleSince: string } | null
   notices: AppNotice[]
   online: boolean
