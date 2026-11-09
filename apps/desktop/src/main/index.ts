@@ -5,13 +5,14 @@ import { app, BrowserWindow, ipcMain, powerMonitor } from 'electron'
 import { pickLocale, type Platform } from '@quart/shared'
 import { VIEW_CHANNEL } from '../shared/bridge'
 import { QuartClient } from './api/client'
-import { safeStorageCipher } from './auth/safe-storage-cipher'
+import { safeStorageCipher, warmUpSafeStorage } from './auth/safe-storage-cipher'
 import { TokenStore } from './auth/token-store'
 import { ElectronScreenCapturer } from './capture/capture'
 import { registerIpc } from './ipc'
 import { createGetWindowsSampler } from './os/active-window'
 import { createInputHook } from './os/input-hook'
 import { Tracker, trackerBridge } from './tracker'
+import { setupUpdater } from './updater'
 import { systemClock } from './util/clock'
 import { createSecureWindow, isTrustedRendererUrl, loadRenderer } from './windows/secure-window'
 
@@ -42,8 +43,22 @@ function scheduleEvery(ms: number, fn: () => unknown): () => void {
   return () => clearInterval(handle)
 }
 
+/** Update checks run only in a packaged app with QUART_UPDATE_URL set; otherwise nothing is loaded or fetched. */
+async function startUpdater(): Promise<void> {
+  const feedUrl = process.env['QUART_UPDATE_URL']
+  if (!app.isPackaged || !feedUrl?.trim()) return
+  try {
+    const mod = await import('electron-updater')
+    const autoUpdater = (mod.default?.autoUpdater ?? mod.autoUpdater)
+    setupUpdater({ autoUpdater, feedUrl, scheduleEvery })
+  } catch (e) {
+    console.error('The updater could not start', e)
+  }
+}
+
 /** Builds the real adapters around the tracker; all of its logic is tested with fakes. */
 async function startTracker(): Promise<Tracker> {
+  await warmUpSafeStorage()
   const dataDir = app.getPath('userData')
   const tokens = new TokenStore(join(dataDir, 'token.bin'), safeStorageCipher)
   const client = new QuartClient({
@@ -104,6 +119,7 @@ if (smoke) {
       console.error('The tracker could not start', e)
     }
     createWindow()
+    void startUpdater()
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow()
     })

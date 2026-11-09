@@ -25,6 +25,6 @@ export async function runSmoke(): Promise<number> {
       return 1
     }
   }
-  console.log('native ok: uiohook, get-windows, sharp')
+  console.log('native ok: uiohook, get-windows, sharp (node ' + process.versions.node + ', electron ' + process.versions.electron + ')')
   return 0
 }
