@@ -15,6 +15,7 @@ import { registerIpc } from './ipc'
 import { createGetWindowsSampler } from './os/active-window'
 import { createInputHook } from './os/input-hook'
 import { checkMacPermissions } from './os/mac-permissions'
+import { readTaskbarDark } from './os/taskbar-theme'
 import { Tracker, trackerBridge } from './tracker'
 import { QuartTray } from './tray'
 import { setupUpdater } from './updater'
@@ -27,6 +28,7 @@ const smoke = process.argv.includes('--smoke')
 const DEFAULT_API_URL = 'http://localhost:3000'
 const platform: Platform = process.platform === 'darwin' ? 'macos' : 'windows'
 const THUMB_TIMEOUT_MS = 15_000
+const WM_SETTINGCHANGE = 0x001a
 
 let tracker: Tracker | null = null
 let tray: QuartTray | null = null
@@ -77,8 +79,24 @@ function createWindow(): BrowserWindow {
   win.on('closed', () => {
     if (mainWindow === win) mainWindow = null
   })
+  // Windows tells every top-level window, hidden ones too, when a setting such as the taskbar's
+  // light or dark mode changes.
+  if (platform === 'windows') win.hookWindowMessage(WM_SETTINGCHANGE, () => scheduleTaskbarRead())
   loadRenderer(win)
   return win
+}
+
+let taskbarRead: ReturnType<typeof setTimeout> | null = null
+
+/** Re-reads the taskbar mode for the tray icon, once a burst of setting messages is over. */
+function scheduleTaskbarRead(): void {
+  if (taskbarRead) clearTimeout(taskbarRead)
+  taskbarRead = setTimeout(() => {
+    taskbarRead = null
+    void readTaskbarDark().then((dark) => {
+      if (dark !== null) tray?.setTaskbarDark(dark)
+    })
+  }, 300)
 }
 
 function showWindow(): void {
@@ -194,6 +212,7 @@ function startTray(t: Tracker): void {
       quit: () => app.quit()
     })
     tray.update(t.view())
+    if (platform === 'windows') scheduleTaskbarRead()
   } catch (e) {
     console.error('The tray icon could not start', e)
   }
