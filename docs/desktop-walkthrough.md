@@ -41,7 +41,14 @@ The owner's Today page shows all of it. The installer installs per user (the onl
   - false-positive submissions to the big antivirus vendors.
 - **Uninstalling now deletes the app's data on this computer**: the sign-in, changes not sent yet, and screenshots not uploaded yet. Leaving screen captures and a live sign-in behind after removing the app seemed worse than losing unsent changes, which only exist after time offline. An update keeps the data. To keep it on uninstall too, delete the `RMDir /r "$APPDATA\@quart\desktop"` line in `apps/desktop/build/installer.nsh`. electron-builder's own `deleteAppDataOnUninstall` stays off: it would also delete `%APPDATA%\Quart`, which isn't Quart's.
 
-**What's left for the Mac** (now in [desktop-macos-checklist.md](desktop-macos-checklist.md), sections 3.1 and 3.2):
+**Still to check on a Windows test machine** (it shuts the session down). Ending the Windows session now stops the timer (`quitFlow` in `apps/desktop/src/main/windows/lifecycle.ts`). That can't be seen without a real shutdown:
+
+- [ ] Start a timer, work a few minutes, then **Start › Power › Shut down**. Quart may show for a moment on Windows' "apps preventing shutdown" screen. Windows must then go on by itself within about 5 s, without anyone pressing "Shut down anyway". After the next start-up, the web shows the entry stopped at the shutdown time, with its open 10-minute block.
+- [ ] The same with **Restart**, and with **Sign out**.
+- [ ] Offline (Wi-Fi off), then shut down: the stop is kept on the computer and is sent at the next launch. Nothing asks about the night.
+- [ ] A forced end (`shutdown /s /f /t 0`): Quart has no time to send anything. At the next launch, either the stop it queued goes out, or the idle question opens at the last sign of life. The night is never counted without asking.
+
+**What's left for the Mac** (now in [desktop-macos-checklist.md](desktop-macos-checklist.md), sections 3.1, 3.2 and 5.6):
 
 - the menu-bar icon and its elapsed time;
 - the Screen Recording and Accessibility permission prompts;

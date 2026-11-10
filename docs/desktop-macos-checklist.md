@@ -167,6 +167,7 @@ The tracking state must always be visible. No tray code exists yet in `apps/desk
 
 - [ ] Closing the window leaves the app running (macOS convention); the timer keeps going.
 - [ ] Quit (Command Q) with the timer running: the time is saved; relaunch shows the entry closed and synced.
+- [ ] **Log Out, Restart and Shut Down** (Apple menu) with the timer running. Quart holds the end for a few seconds to stop the timer and send it (`powerMonitor` 'shutdown', then `before-quit`, in `quitFlow`). Check that **macOS doesn't cancel the log-out** ("Quart canceled log out") and needs no second try. Quart quits within about 5 s. After logging back in, the web shows the entry stopped at that time. If macOS cancels, shorten `SESSION_END_LIMIT_MS` / `QUIT_LIMIT_MS` in `apps/desktop/src/main/windows/lifecycle.ts`, or stop holding `before-quit` while the system is shutting down.
 - [ ] Clicking the dock icon with no window open opens one.
 
 ### 5.7 Updates
