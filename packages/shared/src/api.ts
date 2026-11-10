@@ -78,6 +78,20 @@ export interface DeviceLoginResponse {
  * the switch. The server closes the running entry at that instant, so the time before the switch
  * stays on the old project. Re-labelling the running entry (the same id with another projectId)
  * moves the whole entry, the time before the switch included, to the new project.
+ *
+ * Closed entries are final: a retry of the stop that closed it (or a stale start) returns it
+ * unchanged, and any other change is 409 `entry_closed`. One exception, for entries the server
+ * closed rather than their own device:
+ * - a takeover: a new running entry closes the person's other running entry at its start (the
+ *   person started a timer on another device, or in the extension);
+ * - a status change: from Plan 3, suspending a company or making it read-only closes its
+ *   running entries.
+ * The device may know the person stopped earlier: a stop it queued offline, or the last sign of
+ * life before a sleep, a crash, a shutdown or an idle span nobody answered. So ONE stop of such
+ * an entry from the device (the same start, source, project and task, with `endedAt` after the
+ * start and not later than the stored end) is accepted, also while the company is read-only:
+ * the entry then ends there, and is the device's like any other closed entry. A stop later than
+ * the stored end is `entry_closed`: the server never extends an entry this way.
  */
 export interface EntryUpsert {
   projectId: string;

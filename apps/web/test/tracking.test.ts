@@ -599,6 +599,90 @@ describe('tracking', () => {
       expect(await upsertEntry(db, viewer, a, entry(span), NOW)).toEqual(stored);
     });
 
+    describe('an entry the server closed (another device started, or the company status)', () => {
+      /** The laptop's entry runs from 08:00; the office PC starts one at 10:00, closing it. */
+      async function takenOver() {
+        const w = await world();
+        const laptop = randomUUID();
+        const start = w.entry({ startedAt: '2026-11-05T08:00:00Z' });
+        await upsertEntry(db, w.viewer, laptop, start, NOW);
+        await upsertEntry(db, w.viewer, randomUUID(), w.entry({ startedAt: '2026-11-05T10:00:00Z' }), NOW);
+        return { ...w, laptop, start };
+      }
+
+      it('records why it was closed: takeover, device, and nothing for older rows', async () => {
+        const { viewer, laptop, entry } = await takenOver();
+        expect(await entryRow(laptop)).toMatchObject({
+          endedAt: new Date('2026-11-05T10:00:00Z'),
+          closedReason: 'takeover',
+        });
+        const own = randomUUID();
+        await upsertEntry(db, viewer, own, entry({ startedAt: '2026-11-05T06:00:00Z', endedAt: '2026-11-05T07:00:00Z' }), NOW);
+        expect((await entryRow(own))!.closedReason).toBe('device');
+        const running = (await getRunningEntry(db, viewer))!;
+        expect((await entryRow(running.id))!.closedReason).toBeNull();
+        await upsertEntry(db, viewer, running.id, entry({ startedAt: running.startedAt, endedAt: '2026-11-05T11:00:00Z' }), NOW);
+        expect((await entryRow(running.id))!.closedReason).toBe('device');
+      });
+
+      it("accepts the device's own earlier stop once: it shortens the entry, then the entry is the device's", async () => {
+        // The laptop stopped at 09:30 while offline; its queued stop arrives after the takeover.
+        const { viewer, laptop, start } = await takenOver();
+        const stopped = await upsertEntry(db, viewer, laptop, { ...start, endedAt: '2026-11-05T09:30:00Z' }, NOW);
+        expect(stopped).toMatchObject({ id: laptop, endedAt: '2026-11-05T09:30:00.000Z' });
+        expect(await entryRow(laptop)).toMatchObject({ endedAt: new Date('2026-11-05T09:30:00Z'), closedReason: 'device' });
+        // A retry of that stop is the same answer; anything else is closed for good.
+        expect(await upsertEntry(db, viewer, laptop, { ...start, endedAt: '2026-11-05T09:30:00Z' }, NOW)).toEqual(stopped);
+        await expectCode(upsertEntry(db, viewer, laptop, { ...start, endedAt: '2026-11-05T09:00:00Z' }, NOW), 'entry_closed', 409);
+        expect((await entryRow(laptop))!.endedAt).toEqual(new Date('2026-11-05T09:30:00Z'));
+      });
+
+      it('never extends it, nor moves anything but the end', async () => {
+        const { company, viewer, laptop, start } = await takenOver();
+        const other = await addProject(company.id, 'Mobile');
+        const before = await entryRow(laptop);
+        for (const over of [
+          { endedAt: '2026-11-05T10:30:00Z' }, // later than the takeover
+          { endedAt: '2026-11-05T09:30:00Z', projectId: other.project.id, taskId: other.task.id },
+          { endedAt: '2026-11-05T09:30:00Z', taskId: null },
+          { endedAt: '2026-11-05T09:30:00Z', source: 'extension' as const },
+          { endedAt: '2026-11-05T09:30:00Z', startedAt: '2026-11-05T08:10:00Z' },
+        ]) {
+          await expectCode(upsertEntry(db, viewer, laptop, { ...start, ...over }, NOW), 'entry_closed', 409);
+        }
+        // Not after its start.
+        await expectCode(upsertEntry(db, viewer, laptop, { ...start, endedAt: start.startedAt }, NOW), 'validation', 422);
+        expect(await entryRow(laptop)).toEqual(before);
+        // The stop at the stored end is a plain retry.
+        expect(await upsertEntry(db, viewer, laptop, { ...start, endedAt: '2026-11-05T10:00:00Z' }, NOW)).toMatchObject({
+          endedAt: '2026-11-05T10:00:00.000Z',
+        });
+      });
+
+      it('an entry closed for the company status takes the stop too, read-only included; others stay immutable', async () => {
+        const { company, viewer, entry } = await world();
+        const forced = randomUUID();
+        const old = randomUUID();
+        const own = randomUUID();
+        const span = (s: string, e: string) => entry({ startedAt: s, endedAt: e });
+        await upsertEntry(db, viewer, forced, span('2026-11-05T06:00:00Z', '2026-11-05T07:00:00Z'), NOW);
+        await upsertEntry(db, viewer, old, span('2026-11-05T07:00:00Z', '2026-11-05T08:00:00Z'), NOW);
+        await upsertEntry(db, viewer, own, span('2026-11-05T08:00:00Z', '2026-11-05T09:00:00Z'), NOW);
+        // What Plan 3 writes when the seller suspends the company, and a row from before the column.
+        await db.update(timeEntries).set({ closedReason: 'status' }).where(eq(timeEntries.id, forced));
+        await db.update(timeEntries).set({ closedReason: null }).where(eq(timeEntries.id, old));
+        await db.update(companies).set({ status: 'read_only' }).where(eq(companies.id, company.id));
+        const ro = { ...viewer, companyStatus: 'read_only' as const };
+
+        expect(await upsertEntry(db, ro, forced, span('2026-11-05T06:00:00Z', '2026-11-05T06:40:00Z'), NOW)).toMatchObject({
+          endedAt: '2026-11-05T06:40:00.000Z',
+        });
+        expect((await entryRow(forced))!.closedReason).toBe('device');
+        await expectCode(upsertEntry(db, ro, old, span('2026-11-05T07:00:00Z', '2026-11-05T07:30:00Z'), NOW), 'entry_closed', 409);
+        await expectCode(upsertEntry(db, ro, own, span('2026-11-05T08:00:00Z', '2026-11-05T08:30:00Z'), NOW), 'entry_closed', 409);
+      });
+    });
+
     it("a manual entry can't be modified or re-sourced through the device API", async () => {
       const { viewer, project, entry } = await world();
       const [manual] = await db
