@@ -428,7 +428,7 @@ describe('Sheet and Table', () => {
     expect(tags(out, 'td').map((td) => attr(td, 'data-align'))).toEqual(['end', 'end']);
   });
 
-  it('scrolls sideways in a named region the keyboard can reach, its ring drawn over the cells', () => {
+  it('arrives from the server as a plain captioned table: the scroller is a stop only once it overflows', () => {
     const out = html(
       <Table label="Personnes" className="wide">
         <Table.Row>
@@ -436,9 +436,13 @@ describe('Sheet and Table', () => {
         </Table.Row>
       </Table>,
     );
-    const [region] = tags(out, 'div').filter((d) => attr(d, 'role') === 'region');
-    expect(attr(region!, 'aria-label')).toBe('Personnes');
-    expect(attr(region!, 'tabindex')).toBe('0');
+    // nothing is measured on the server, so no region and no tab stop yet (table.dom.test.tsx
+    // covers the browser); the caption, with an id the region can point at, is there already
+    expect(tags(out, 'div').filter((d) => attr(d, 'role') === 'region')).toEqual([]);
+    expect(out).not.toMatch(/tabindex=/);
+    const [caption] = tags(out, 'caption');
+    expect(attr(caption!, 'id')).toBeTruthy();
+    expect(out).toMatch(/<caption[^>]*>Personnes<\/caption>/);
     expect(attr(tags(out, 'table')[0]!, 'class')).toMatch(/\bwide\b/);
     // the scroller sits in a frame that draws the same 2 px cobalt ring above the cells (a row's
     // wash would paint over the scroller's own outline), as Today's time card does

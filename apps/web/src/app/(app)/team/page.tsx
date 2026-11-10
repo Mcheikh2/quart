@@ -136,7 +136,7 @@ export default async function TeamPage({
         <div className={cx(ui.body, ui.bodyWide)}>
           <div className={ui.main}>
             <Table
-              label={t(locale, 'nav.team')}
+              label={t(locale, 'team.people')}
               className={s.people}
               head={
                 <Table.Row>

@@ -223,6 +223,8 @@ export const en = {
       teams: 'Teams',
       status: 'Status',
     },
+    /** The people table's name, for assistive tech. */
+    people: 'People',
     you: 'You',
     noTeam: 'No team',
     status: {

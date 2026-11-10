@@ -123,7 +123,6 @@ export function InvitePanel({ locale }: { locale: Locale }) {
               name="role"
               value={role}
               onChange={(r) => setRole(r as InviteRole)}
-              full
               items={ROLE_OPTIONS.map((r) => ({ value: r, label: t(locale, `role.${r}`) }))}
             />
             <p className={s.hint}>{t(locale, HINTS[role])}</p>

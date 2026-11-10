@@ -294,9 +294,11 @@
 }
 
 /* ---------- the invite panel ---------- */
+/* the role switch keeps its own width, as in the mockup: the column does not stretch it */
 .group {
   display: flex;
   flex-direction: column;
+  align-items: flex-start;
   gap: 6px;
 }
 .groupLabel {

@@ -4,7 +4,7 @@
   min-width: 0;
   border-radius: var(--r-sheet);
 }
-/* the sheet is the sideways scroller (a named region and a tab stop) */
+/* the sheet is the sideways scroller (a named region and a tab stop while it overflows) */
 .sheet {
   overflow-x: auto;
   border: 1px solid var(--rule);

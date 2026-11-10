@@ -98,9 +98,10 @@ export default async function ProjectsPage({
                             <input type="hidden" name="projectId" value={p.id} />
                             <Button
                               type="submit"
-                              variant="danger"
+                              variant="ghost"
                               size="sm"
                               icon="archive"
+                              className={s.quiet}
                               aria-label={t(locale, 'projects.archiveProjectNamed', { name: p.name })}
                             >
                               {t(locale, 'projects.archiveProject')}

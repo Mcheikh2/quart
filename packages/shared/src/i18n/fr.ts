@@ -225,6 +225,8 @@ export const fr: Messages = {
       teams: 'Équipes',
       status: 'Statut',
     },
+    // the people table's name, for assistive tech
+    people: 'Personnes',
     you: 'Vous',
     noTeam: 'Sans équipe',
     status: {

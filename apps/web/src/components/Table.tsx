@@ -1,5 +1,6 @@
 import type { HTMLAttributes, ReactNode, TdHTMLAttributes } from 'react';
 import { cx } from './cx';
+import { TableScroller } from './TableScroller';
 import s from './Table.module.css';
 
 export interface TableProps {
@@ -27,21 +28,16 @@ export interface TableCellProps extends Omit<TdHTMLAttributes<HTMLTableCellEleme
 
 /**
  * A table on a sheet, as in the super-admin mockup: 56 px rows split by 1 px rules, steel column
- * heads. On a narrow screen it scrolls sideways inside its sheet. The scroller is a region named
- * `label` and a tab stop, so a keyboard can scroll it (Safari never focuses a scroller by itself),
- * as Today's time card is; its focus ring is drawn inside, above the cells.
+ * heads, its name a visually hidden caption. On a narrow screen it scrolls sideways inside its
+ * sheet; only while it does is the sheet a region (named by the caption) and a tab stop, its focus
+ * ring drawn inside, above the cells (TableScroller, the one client piece; the rows stay server
+ * components).
  */
 export function Table({ label, head, children, className }: TableProps) {
   return (
-    <div className={s.frame}>
-      <div className={s.sheet} role="region" aria-label={label} tabIndex={0}>
-        <table className={cx(s.table, className)}>
-          <caption className={s.caption}>{label}</caption>
-          {head && <thead>{head}</thead>}
-          <tbody>{children}</tbody>
-        </table>
-      </div>
-    </div>
+    <TableScroller label={label} head={head} className={className}>
+      {children}
+    </TableScroller>
   );
 }
 
