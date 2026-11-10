@@ -1348,6 +1348,71 @@ describe('Tracker: accounts', () => {
     })
   })
 
+  it("another person's sign-in sets the queue aside, and its owner's next sign-in sends it", async () => {
+    allowedLogs = [/previous queue was moved/]
+    const tr = await boot()
+    const offline = async (): Promise<never> => {
+      throw new QuartNetworkError('offline')
+    }
+    client.upsertEntry.mockImplementation(offline)
+    client.uploadBlocks.mockImplementation(offline)
+    await tr.startTimer(P1, null)
+    const e1 = (tr.view().timer as { entryId: string }).entryId
+    await workUntil('09:12:00')
+    await tr.signOut()
+    // The sign-in screen says how many changes are kept on this computer.
+    expect(tr.view()).toMatchObject({ signedIn: false })
+    expect(tr.view().pending).toBeGreaterThanOrEqual(3)
+
+    // Noa signs in, online: none of Sara's changes go out under Noa's token.
+    client.upsertEntry.mockImplementation(client.serverUpsert)
+    client.uploadBlocks.mockImplementation(async (blocks) => {
+      client.blockCalls.push({ at: time.now, blocks })
+      return { accepted: blocks.length, rejected: [] }
+    })
+    client.me.mockResolvedValue(meOf(U2))
+    expect(await tr.signIn('noa@demo.quart', 'pw')).toEqual({ ok: true })
+    await tr.settled()
+    expect(tr.view()).toMatchObject({ user: { name: 'Noa' }, pending: 0 })
+    expect(client.entries.has(e1)).toBe(false)
+    expect(client.blockCalls.flatMap((c) => c.blocks).filter((b) => b.entryId === e1)).toEqual([])
+    expect((await readdir(dir)).filter((f) => f.startsWith(`outbox.prev-${U1}-`))).toHaveLength(1)
+    await tr.signOut()
+
+    // Sara signs in again on this computer: her queue goes out first, under her token.
+    client.me.mockResolvedValue(meOf(U1))
+    expect(await tr.signIn('sara@demo.quart', 'pw')).toEqual({ ok: true })
+    await tr.settled()
+    expect(client.entries.get(e1)).toMatchObject({ startedAt: iso('09:00:00'), endedAt: iso('09:12:00') })
+    expect([...lastBlocks().values()].filter((b) => b.entryId === e1).map((b) => b.blockStart)).toEqual([
+      iso('09:00:00'),
+      iso('09:10:00'),
+    ])
+    expect(tr.view()).toMatchObject({ user: { name: 'Sara' }, pending: 0, timer: { status: 'stopped' } })
+    expect((await readdir(dir)).filter((f) => f.startsWith('outbox.prev-'))).toEqual([])
+  })
+
+  it('a queue set aside for another server stays aside', async () => {
+    allowedLogs = [/previous queue was moved/, /set aside for another server/]
+    const tr = await boot()
+    client.upsertEntry.mockRejectedValue(new QuartNetworkError('offline'))
+    await tr.startTimer(P1, null)
+    await work(MIN)
+    await tr.signOut()
+    client.upsertEntry.mockImplementation(client.serverUpsert)
+    client.me.mockResolvedValue(meOf(U2))
+    expect(await tr.signIn('noa@demo.quart', 'pw')).toEqual({ ok: true })
+    await tr.signOut()
+    // Changed while nothing was waiting for this server any more.
+    expect(await tr.setServerUrl('https://other.example.com')).toEqual({ ok: true })
+    client.me.mockResolvedValue(meOf(U1))
+    const sent = client.upsertEntry.mock.calls.length
+    expect(await tr.signIn('sara@demo.quart', 'pw')).toEqual({ ok: true })
+    await tr.settled()
+    expect(client.upsertEntry.mock.calls.length).toBe(sent)
+    expect((await readdir(dir)).filter((f) => f.startsWith(`outbox.prev-${U1}-`))).toHaveLength(1)
+  })
+
   it('a failed sign-in returns a translated error', async () => {
     const tr = await boot({ signedOut: true })
     client.deviceLogin.mockRejectedValue(new QuartApiError(401, 'unauthorized'))

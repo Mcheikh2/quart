@@ -26,7 +26,16 @@ import type { EncodedShot } from './capture/encode'
 import { planShots } from './capture/schedule'
 import type { ActiveWindowSampler } from './os/active-window'
 import type { InputHook, InputKind } from './os/input-hook'
-import { Outbox, readOutboxFile, removeWithRetry, renameWithRetry, type NewOutboxOp, type OutboxFs } from './sync/outbox'
+import {
+  Outbox,
+  outboxFileText,
+  readOutboxFile,
+  removeWithRetry,
+  renameWithRetry,
+  type NewOutboxOp,
+  type OutboxFs,
+  type OutboxOp,
+} from './sync/outbox'
 import { SyncEngine, type SyncClient, type SyncEvent, type TickResult } from './sync/sync-engine'
 import { ActivityAccumulator } from './tracking/activity'
 import { IdleDetector, type IdleResolution } from './tracking/idle'
@@ -479,6 +488,9 @@ export class Tracker {
       const localeFor = this.cache.locale !== null && this.cache.localeFor === null ? userId : this.cache.localeFor
       this.cache = { ...this.cache, userId, me, localeFor }
       this.saveCache()
+      // The outbox is this person's from here on (on disk too), so their set-aside queue may join it.
+      await this.cacheWrite
+      await this.restoreSetAside(userId)
       const { engine, timer } = this.session!
       await timer.load()
       this.signedIn = true
@@ -788,7 +800,12 @@ export class Tracker {
     this.session = { outbox, timer, engine, off }
   }
 
-  /** Another person signs in: the previous person's queue is set aside (never sent or deleted) and everything starts fresh. */
+  /**
+   * Another person signs in: the previous person's queue is set aside and everything starts
+   * fresh. It is never sent under another person's token and never deleted: it waits in
+   * `outbox.prev-<their id>-<time>.json`, with the server it was queued for, until they sign in
+   * on this computer again (`restoreSetAside`).
+   */
   private async switchPerson(previousUserId: string): Promise<void> {
     const old = this.session!
     old.off()
@@ -799,8 +816,14 @@ export class Tracker {
     const file = join(this.deps.dataDir, OUTBOX_FILE)
     if (old.outbox.size() > 0) {
       const stamp = iso(this.nowMs()).replace(/[:.]/g, '-')
-      const aside = join(this.deps.dataDir, `outbox.prev-${previousUserId.replace(/[^\w-]/g, '_')}-${stamp}.json`)
-      await renameWithRetry(this.fs, file, aside)
+      const aside = join(this.deps.dataDir, `${setAsidePrefix(previousUserId)}${stamp}.json`)
+      // Written whole (tmp, flush, rename) before the outbox goes: a crash leaves both, never neither.
+      const text = outboxFileText(old.outbox.list(), old.outbox.acceptedEntryIds(), {
+        userId: previousUserId,
+        serverUrl: this.server.url,
+      })
+      await writeAtomic(this.fs, aside, text)
+      await removeWithRetry(this.fs, file)
       this.log(`Signed in as another person: the previous queue was moved to ${aside}`)
     } else {
       await this.fs.rm(file, { force: true })
@@ -1618,6 +1641,57 @@ export class Tracker {
     await this.removeFiles(gone.map((n) => join(dir, n)))
   }
 
+  /**
+   * The person signs in again on this computer: the queues set aside for them when another
+   * person signed in go back in front of their outbox, oldest first, in one write (an op already
+   * there, after a crash between that write and the clean-up, isn't added twice), and their
+   * files go. Only queues made for this server come back; one that can't be read now stays for
+   * the next sign-in.
+   */
+  private async restoreSetAside(userId: string): Promise<void> {
+    const session = this.session
+    if (!session) return
+    const prefix = setAsidePrefix(userId).toLowerCase()
+    const files = (await this.setAsideFiles()).filter((n) => n.toLowerCase().startsWith(prefix))
+    const ops: OutboxOp[] = []
+    const accepted: string[] = []
+    const restored: string[] = []
+    for (const name of files) {
+      const path = join(this.deps.dataDir, name)
+      let queue: Awaited<ReturnType<typeof readOutboxFile>>
+      try {
+        queue = await readOutboxFile(this.fs, path)
+      } catch (e) {
+        this.log(`A queue set aside for this person can't be read now; it is kept: ${path}`, e)
+        continue
+      }
+      if (!queue) continue
+      const server = queue.raw['serverUrl']
+      if (typeof server === 'string' && parseServerUrl(server) !== this.server.url) {
+        this.log(`A queue set aside for another server is kept: ${path}`)
+        continue
+      }
+      ops.push(...queue.ops)
+      accepted.push(...queue.acceptedEntryIds)
+      restored.push(path)
+    }
+    if (restored.length === 0) return
+    await session.outbox.edit(
+      (current) => {
+        const seen = new Set(current.map((o) => o.id))
+        const front: NewOutboxOp[] = []
+        for (const { nextAttemptAt: _due, ...op } of ops) {
+          if (seen.has(op.id)) continue
+          seen.add(op.id)
+          front.push(op) // due at once again
+        }
+        return [...front, ...current]
+      },
+      { acceptedEntryIds: accepted },
+    )
+    for (const path of restored) await removeWithRetry(this.fs, path).catch((e: unknown) => this.log('Could not remove a restored queue', e))
+  }
+
   /** The queues set aside for people who signed out here before another person signed in. */
   private async setAsideFiles(): Promise<string[]> {
     let names: string[]
@@ -2282,6 +2356,11 @@ function signInError(e: unknown): Extract<BridgeErrorCode, 'offline' | 'invalid_
   // The seller suspended the company: no token (sent by the server from Plan 3 on).
   if (e instanceof QuartApiError && e.status === 403 && e.code === 'company_suspended') return 'suspended'
   return 'generic'
+}
+
+/** `outbox.prev-<user id>-`: the start of the name of a queue set aside for that person. */
+function setAsidePrefix(userId: string): string {
+  return `outbox.prev-${userId.replace(/[^\w-]/g, '_')}-`
 }
 
 function withoutTitles(block: BlockUpload): BlockUpload {

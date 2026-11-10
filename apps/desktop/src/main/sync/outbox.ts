@@ -155,6 +155,11 @@ export class Outbox {
     return this.acceptedSet.has(entryId.toLowerCase())
   }
 
+  /** Every entry id recorded as accepted (lower-case, oldest first). */
+  acceptedEntryIds(): readonly string[] {
+    return this.state.accepted
+  }
+
   /** Counts one more failed attempt and holds the op until `nextAttemptAt`. */
   reschedule(id: string, nextAttemptAt: Date): Promise<void> {
     const at = nextAttemptAt.toISOString()
@@ -262,6 +267,18 @@ async function withRetry(op: () => Promise<unknown>): Promise<void> {
       await new Promise((resolve) => setTimeout(resolve, 15 * 2 ** attempt))
     }
   }
+}
+
+/**
+ * The text of an outbox file holding `ops` (a queue set aside, with `extra` fields such as
+ * its owner), readable by `readOutboxFile` and by `Outbox.open`.
+ */
+export function outboxFileText(
+  ops: readonly OutboxOp[],
+  acceptedEntryIds: readonly string[],
+  extra: Record<string, unknown> = {},
+): string {
+  return JSON.stringify({ ...extra, version: VERSION, ops, acceptedEntryIds })
 }
 
 /**
