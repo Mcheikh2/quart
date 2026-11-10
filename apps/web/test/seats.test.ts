@@ -101,6 +101,36 @@ describe('the seat limit on invites', () => {
     expect(await seatUsage(db, company.id, T0)).toEqual({ used: 3, seats: 3 });
   });
 
+  it('re-issuing a pending invite is never refused, even with seats below use', async () => {
+    const { company, owner } = await companyWith(db, 3, 1);
+    await invite(db, owner, 'a@x.test');
+    // the seller lowers the plan to 2 seats: 2 active + a pending a@x is 3 > 2
+    await db.update(companies).set({ seats: 2 }).where(eq(companies.id, company.id));
+    expect(await seatUsage(db, company.id, T0)).toEqual({ used: 3, seats: 2 });
+
+    // a new link for a@x takes no new seat
+    await invite(db, owner, 'a@x.test', new Date(T0.getTime() + 60_000));
+    expect(await pendingEmails(db, company.id)).toEqual(['a@x.test']);
+    expect(await seatUsage(db, company.id, T0)).toEqual({ used: 3, seats: 2 });
+    // a new address still is refused
+    await expect(invite(db, owner, 'b@x.test')).rejects.toMatchObject({ code: 'seat_limit' });
+  });
+
+  it('re-inviting an address whose invite expired takes a new seat, so it is refused when full', async () => {
+    const { company, owner } = await companyWith(db, 3, 1);
+    // sent 8 days ago, so it expired yesterday
+    await invite(db, owner, 'a@x.test', new Date(T0.getTime() - 8 * DAY));
+    await db.update(companies).set({ seats: 2 }).where(eq(companies.id, company.id));
+    expect(await seatUsage(db, company.id, T0)).toEqual({ used: 2, seats: 2 });
+
+    await expect(invite(db, owner, 'a@x.test')).rejects.toMatchObject({
+      code: 'seat_limit',
+      details: { used: 2, seats: 2 },
+    });
+    // the refusal rolled back the delete: the expired invite is still there, unchanged
+    expect(await pendingEmails(db, company.id)).toEqual(['a@x.test']);
+  });
+
   it('expired invites and deactivated members do not count', async () => {
     const { company, owner } = await companyWith(db, 3, 1);
     await insertMembership(db, company.id, (await insertUser(db)).id, 'employee', 'deactivated');

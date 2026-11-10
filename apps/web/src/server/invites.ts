@@ -61,9 +61,10 @@ export async function createInvite(
           ),
         )
         .returning({ expiresAt: invites.expiresAt });
-      // A replaced invite that hadn't expired already holds its seat: it isn't counted twice.
-      const held = replaced.filter((r) => r.expiresAt > input.now).length;
-      if (usage.seats !== null && usage.used - held >= usage.seats) {
+      // A new link for a still-pending invite takes no new seat, so the limit never refuses it,
+      // even when the seller has set seats below use. An expired one held no seat: it counts.
+      const reissue = replaced.some((r) => r.expiresAt > input.now);
+      if (usage.seats !== null && !reissue && usage.used >= usage.seats) {
         // Thrown inside, so the delete above rolls back and the earlier invite stays as it was.
         throw new AppError('seat_limit', 409, { used: usage.used, seats: usage.seats });
       }
