@@ -48,6 +48,31 @@ describe('setupUpdater', () => {
     expect(f.autoUpdater.checkForUpdatesAndNotify).toHaveBeenCalledTimes(2)
   })
 
+  it('only an https feed is used (plain http only on this computer); anything else is logged and off', () => {
+    // The app is unsigned: an installer fetched over plain http could be swapped on the way.
+    const err = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    for (const feedUrl of [
+      'http://updates.example.com/quart',
+      'ftp://updates.example.com/quart',
+      'file:///C:/updates',
+      'https://user:pw@updates.example.com/quart',
+      'not a url',
+    ]) {
+      const f = fakes()
+      expect(setupUpdater({ autoUpdater: f.autoUpdater, feedUrl, scheduleEvery: f.scheduleEvery })).toEqual({ enabled: false })
+      expect(f.autoUpdater.setFeedURL).not.toHaveBeenCalled()
+      expect(f.autoUpdater.checkForUpdatesAndNotify).not.toHaveBeenCalled()
+      expect(f.scheduleEvery).not.toHaveBeenCalled()
+    }
+    expect(err).toHaveBeenCalledTimes(5)
+    err.mockRestore()
+    for (const feedUrl of ['http://localhost:3100/updates', 'http://127.0.0.1/u', 'http://[::1]:8080/u', ' https://u.example.com/q ']) {
+      const f = fakes()
+      expect(setupUpdater({ autoUpdater: f.autoUpdater, feedUrl, scheduleEvery: f.scheduleEvery })).toEqual({ enabled: true })
+      expect(f.autoUpdater.setFeedURL).toHaveBeenCalledWith({ provider: 'generic', url: feedUrl.trim() })
+    }
+  })
+
   it('a failing check is logged, never thrown', async () => {
     const f = fakes()
     f.autoUpdater.checkForUpdatesAndNotify.mockRejectedValue(new Error('offline'))

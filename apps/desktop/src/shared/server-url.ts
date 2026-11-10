@@ -9,6 +9,26 @@ const MAX_LENGTH = 2048
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]'])
 
 /**
+ * The parsed address when it is https, or http to this computer, with no credentials; null for
+ * anything else (another scheme, plain http to another host, not a URL). Used for every address
+ * the app sends to or downloads from: the server, the update feed.
+ */
+export function secureUrl(input: string): URL | null {
+  let u: URL
+  try {
+    u = new URL(input.trim())
+  } catch {
+    return null
+  }
+  const ok =
+    (u.protocol === 'https:' || (u.protocol === 'http:' && LOCAL_HOSTS.has(u.hostname))) &&
+    u.hostname !== '' &&
+    u.username === '' &&
+    u.password === ''
+  return ok ? u : null
+}
+
+/**
  * An http(s) address, https unless the host is this computer, with no credentials, query or
  * fragment. Parses to the normalised form: lower-case host, no trailing slash.
  */
@@ -18,19 +38,9 @@ export const serverUrlSchema = z
   .min(1)
   .max(MAX_LENGTH)
   .transform((input, ctx) => {
-    let u: URL
-    try {
-      u = new URL(input)
-    } catch {
-      ctx.addIssue({ code: 'custom', message: 'not a URL' })
-      return z.NEVER
-    }
-    const local = LOCAL_HOSTS.has(u.hostname)
+    const u = secureUrl(input)
     const ok =
-      (u.protocol === 'https:' || (u.protocol === 'http:' && local)) &&
-      u.hostname !== '' &&
-      u.username === '' &&
-      u.password === '' &&
+      u !== null &&
       u.search === '' &&
       u.hash === '' &&
       // `new URL` drops an empty "?" or "#"; the text must not have them either.
