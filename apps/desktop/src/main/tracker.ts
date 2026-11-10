@@ -1629,7 +1629,9 @@ export class Tracker {
         // A new id (split) or the same id with a new start (trim): the timer follows the server.
         if (dto || !sameId(runningId, cur.entryId)) {
           adopted = dto ?? (await this.net.running()).entry
-          await timer.onSyncEvent({ type: 'running_adopted', staleEntryId: cur.entryId, entry: adopted })
+          // The cut entry as stored now: its tail starts 10 minutes after it ends.
+          const staleEntry = entries.find((e) => sameId(e.id, cur.entryId)) ?? null
+          await timer.onSyncEvent({ type: 'running_adopted', staleEntryId: cur.entryId, entry: adopted, staleEntry })
           const after = timer.state()
           if (adopted && after.status === 'running' && sameId(after.entryId, adopted.id) && !sameId(adopted.id, cur.entryId)) {
             this.relabelFrom(cur.entryId, adopted.id, slot === null ? Date.parse(adopted.startedAt) : slot + BLOCK_MS)
@@ -1693,8 +1695,13 @@ export class Tracker {
     const cur = session?.timer.state()
     if (!session || cur?.status !== 'running') return
     const { entry } = await this.net.running()
-    if (entry === null || entry === undefined) await session.timer.reconcile()
-    else await session.timer.onSyncEvent({ type: 'running_adopted', staleEntryId: cur.entryId, entry })
+    if (entry === null || entry === undefined) {
+      await session.timer.reconcile()
+      return
+    }
+    // The earlier DELETE cut the running entry: its stored end tells its tail from another machine's timer.
+    const staleEntry = await this.net.getEntry(cur.entryId).catch(() => null)
+    await session.timer.onSyncEvent({ type: 'running_adopted', staleEntryId: cur.entryId, entry, staleEntry })
   }
 
   /* ---------- sync ---------- */

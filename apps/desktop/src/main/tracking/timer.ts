@@ -5,7 +5,7 @@ import type { EntryDto, EntryUpsert, Platform } from '@quart/shared'
 import { QuartApiError, QuartNetworkError } from '../api/errors'
 import type { QuartClient } from '../api/client'
 import { renameWithRetry, type NewOutboxOp, type Outbox, type OutboxFs } from '../sync/outbox'
-import type { SyncEvent } from '../sync/sync-engine'
+import { isSplitTail, type SyncEvent } from '../sync/sync-engine'
 import type { Clock } from '../util/clock'
 
 /**
@@ -70,25 +70,27 @@ const SECOND_MS = 1000
 const lc = (id: string) => id.toLowerCase()
 
 /**
- * The server entry `x` is this device's own tail of `ref`, not another machine's: it has the
- * same id (a trim), or it starts exactly on a 10-minute UTC boundary with the same project and
- * task (a split, see ScreenshotDeleteResponse in api.ts). `before` (a stop's instant) also
- * bounds a split tail: it starts at most at the end of the stop's 10-minute slot (deleting the
- * slot that holds a still-queued stop puts the tail at that slot's end, after the stop).
+ * The running server entry `x` is this device's own continuation of `ref`, not another
+ * machine's timer: the same id (a trim: a screenshot deletion moved its start), or the split
+ * tail of `ref` as the server stores it now (`stale`; `isSplitTail`: a deletion cut a slot out
+ * of it, so it ends exactly 600 s before `x` starts, with the same project, task and source).
+ * Without `stale` only a trim can match.
  */
-export function isOwnTail(
-  x: EntryDto,
-  ref: { entryId: string; projectId: string; taskId: string | null },
-  before?: string,
-): boolean {
+export function isOwnTail(x: EntryDto, ref: { entryId: string }, stale: EntryDto | null | undefined): boolean {
   if (x.source !== 'desktop' || x.endedAt !== null) return false
   if (lc(x.id) === lc(ref.entryId)) return true
-  const start = Date.parse(x.startedAt)
+  return stale !== null && stale !== undefined && lc(stale.id) === lc(ref.entryId) && isSplitTail(x, stale)
+}
+
+/** Could be `ref`'s split tail, so `ref` as stored is worth fetching: a desktop timer on the grid with its project and task. */
+function mayBeTail(x: EntryDto, ref: { entryId: string; projectId: string; taskId: string | null }): boolean {
   return (
-    start % SLOT_MS === 0 &&
-    x.projectId === ref.projectId &&
-    x.taskId === ref.taskId &&
-    (before === undefined || start <= Math.ceil(Date.parse(before) / SLOT_MS) * SLOT_MS)
+    x.source === 'desktop' &&
+    x.endedAt === null &&
+    lc(x.id) !== lc(ref.entryId) &&
+    Date.parse(x.startedAt) % SLOT_MS === 0 &&
+    lc(x.projectId) === lc(ref.projectId) &&
+    lc(x.taskId ?? '') === lc(ref.taskId ?? '')
   )
 }
 
@@ -183,12 +185,24 @@ export class TimerService {
       return this.current
     }
     let closed = false
+    // The entry the local state refers to, as stored, when the answer depends on it: a running
+    // entry the server runs no more, or one whose split tail the server may run now.
+    const ref = snap.status === 'running' ? snap : snap.pendingStop
+    let stale: EntryDto | null = null
+    let staleUnknown = false
     if (snap.status === 'running' && server === null && !queued.has(lc(snap.entryId))) {
       try {
         closed = (await this.deps.client.getEntry(snap.entryId)).endedAt !== null
       } catch (e) {
         // Network error, 404 (not sent yet), 409 overlap (the sync engine resolves it): keep.
         closed = e instanceof QuartApiError && e.status === 409 && e.code === 'entry_closed'
+      }
+    } else if (ref && server && !queued.has(lc(ref.entryId)) && !queued.has(lc(server.id)) && mayBeTail(server, ref)) {
+      try {
+        stale = await this.deps.client.getEntry(ref.entryId)
+      } catch (e) {
+        // Not stored (404): no tail of it. Anything else: decide at the next reconcile.
+        staleUnknown = !(e instanceof QuartApiError && e.status === 404)
       }
     }
     return this.serial(async () => {
@@ -197,7 +211,8 @@ export class TimerService {
       if (cur.status === 'running') {
         if (server === null) return closed ? this.set(STOPPED) : cur
         if (lc(server.id) === lc(cur.entryId) || queued.has(lc(cur.entryId))) return cur
-        if (isOwnTail(server, cur)) return this.set(running(server))
+        if (isOwnTail(server, cur, stale)) return this.set(running(server))
+        if (staleUnknown) return cur
         return this.set({ status: 'stopped', otherDevice: 'stopped_here' })
       }
       const pending = cur.pendingStop
@@ -209,11 +224,11 @@ export class TimerService {
         return this.set(keep ? { status: 'stopped', pendingStop: keep } : STOPPED)
       }
       if (pendingQueued || queued.has(lc(server.id))) return cur
-      if (pending && isOwnTail(server, pending, pending.at)) {
+      if (pending && isOwnTail(server, pending, stale)) {
         const r = await this.reissue(server, pending)
         return r.blocked && cur.stopRejected ? cur : this.set(this.stoppedAfter(r))
       }
-      if (cur.otherDevice) return cur
+      if (cur.otherDevice || staleUnknown) return cur
       return this.set({ status: 'stopped', otherDevice: 'elsewhere', ...(pending ? { pendingStop: pending } : {}) })
     })
   }
@@ -250,7 +265,7 @@ export class TimerService {
       const runRef = cur.status === 'running' && lc(cur.entryId) === stale ? cur : this.closedRemotely.get(stale)
       if (runRef) {
         this.closedRemotely.delete(stale)
-        if (entry && isOwnTail(entry, runRef)) await this.set(running(entry))
+        if (entry && isOwnTail(entry, runRef, e.staleEntry)) await this.set(running(entry))
         else await this.set({ status: 'stopped', otherDevice: 'stopped_here' })
         return
       }
@@ -261,7 +276,7 @@ export class TimerService {
       const ref = this.stops.get(stale) ?? (pend && lc(pend.entryId) === stale ? pend : undefined)
       if (!ref) return
       const ownRunning = cur.status === 'running' && entry !== null && lc(cur.entryId) === lc(entry.id)
-      if (entry && !ownRunning && isOwnTail(entry, ref, ref.at)) {
+      if (entry && !ownRunning && isOwnTail(entry, ref, e.staleEntry)) {
         const r = await this.reissue(entry, ref)
         if (cur.status === 'stopped' && !(r.blocked && cur.stopRejected)) await this.set(this.stoppedAfter(r))
       } else if (cur.status === 'stopped') {

@@ -268,7 +268,7 @@ describe('SyncEngine', () => {
       expect(events).toEqual([
         { type: 'dropped', reason: 'entry_closed', count: 1 },
         { type: 'entry_reconciled', entry: stored },
-        { type: 'running_adopted', staleEntryId: E1, entry: running },
+        { type: 'running_adopted', staleEntryId: E1, entry: running, staleEntry: stored },
       ])
       expect(outbox.size()).toBe(1)
       expect(outbox.head()).toMatchObject({ kind: 'entry', entryId: E3 })
@@ -288,7 +288,7 @@ describe('SyncEngine', () => {
       expect(events).toEqual([
         { type: 'dropped', reason: 'entry_closed', count: 1 },
         { type: 'entry_reconciled', entry: stored },
-        { type: 'running_adopted', staleEntryId: E1, entry: null },
+        { type: 'running_adopted', staleEntryId: E1, entry: null, staleEntry: stored },
       ])
       expect(outbox.size()).toBe(0)
     })
@@ -314,7 +314,7 @@ describe('SyncEngine', () => {
       expect(events).toEqual([
         { type: 'dropped', reason: 'validation', count: 1 },
         { type: 'entry_reconciled', entry: trimmed },
-        { type: 'running_adopted', staleEntryId: E1, entry: trimmed },
+        { type: 'running_adopted', staleEntryId: E1, entry: trimmed, staleEntry: trimmed },
       ])
       expect(outbox.size()).toBe(0)
     })
@@ -326,7 +326,7 @@ describe('SyncEngine', () => {
       expect(await engine.tick()).toBe('progress')
       expect(events).toEqual([
         { type: 'dropped', reason: 'validation', count: 1 },
-        { type: 'running_adopted', staleEntryId: E1, entry: null },
+        { type: 'running_adopted', staleEntryId: E1, entry: null, staleEntry: null },
       ])
     })
 
@@ -433,7 +433,7 @@ describe('SyncEngine', () => {
         { type: 'dropped', reason: 'validation', count: 1 },
         { type: 'dropped', reason: 'block_outside_entry', count: 2 },
         { type: 'dropped', reason: 'not_found', count: 1 },
-        { type: 'running_adopted', staleEntryId: E1, entry: null },
+        { type: 'running_adopted', staleEntryId: E1, entry: null, staleEntry: null },
       ])
       expect(outbox.size()).toBe(0) // acked once the response arrived
     })
@@ -462,7 +462,7 @@ describe('SyncEngine', () => {
 
       expect(events).toEqual([
         { type: 'dropped', reason: 'block_outside_entry', count: 1 }, // the cut slot's own block
-        { type: 'running_adopted', staleEntryId: E1, entry: tail },
+        { type: 'running_adopted', staleEntryId: E1, entry: tail, staleEntry: dto(E1, { endedAt: at('09:30') }) },
       ])
       const [head, second, third] = outbox.list()
       expect(blocksOf(head).map((b) => [b.entryId, b.blockStart])).toEqual([
@@ -500,10 +500,55 @@ describe('SyncEngine', () => {
       expect(await engine.tick()).toBe('progress')
       expect(events).toEqual([
         { type: 'dropped', reason: 'block_outside_entry', count: 3 },
-        { type: 'running_adopted', staleEntryId: E1, entry: other },
+        { type: 'running_adopted', staleEntryId: E1, entry: other, staleEntry: dto(E1, { endedAt: '2026-11-08T09:38:00.000Z' }) },
       ])
       expect(outbox.size()).toBe(0)
       expect(client.uploadBlocks).toHaveBeenCalledTimes(1)
+    })
+
+    it("block_outside_entry: another machine's desktop timer never takes this device's blocks", async () => {
+      t = Date.parse(at('10:45'))
+      // Sara walked to the office PC and started there: at 09:38 (closing E1 at 09:38), or exactly
+      // on a boundary (closing it there), or on the next boundary after E1 stopped, on another task.
+      for (const [otherStart, e1End, over] of [
+        ['2026-11-08T09:38:00.000Z', '2026-11-08T09:38:00.000Z', {}],
+        [at('09:40'), at('09:40'), {}],
+        [at('09:40'), at('09:30'), { taskId: E3 }],
+        [at('09:40'), at('09:30'), { source: 'extension' as const }],
+      ] as const) {
+        const { outbox, client, engine, events } = await setup({ outbox: await Outbox.open(join(dir, `o-${e1End.slice(11, 13)}-${e1End.slice(14, 16)}-${otherStart.slice(14, 16)}-${Object.keys(over).join('')}.json`)) })
+        await outbox.enqueue(blocksOp([block(E1, at('09:40')), block(E1, at('09:50'))], 'A'))
+        await outbox.enqueue(blocksOp([block(E1, at('10:00'))], 'B'))
+        const office = dto(E2, { startedAt: otherStart, ...over })
+        client.uploadBlocks.mockResolvedValueOnce({
+          accepted: 0,
+          rejected: [
+            { index: 0, code: 'block_outside_entry' },
+            { index: 1, code: 'block_outside_entry' },
+          ],
+        })
+        client.running.mockResolvedValueOnce({ entry: office })
+        client.getEntry.mockResolvedValueOnce(dto(E1, { endedAt: e1End }))
+        expect(await engine.tick()).toBe('progress')
+        expect(events).toEqual([
+          { type: 'dropped', reason: 'block_outside_entry', count: 3 },
+          { type: 'running_adopted', staleEntryId: E1, entry: office, staleEntry: dto(E1, { endedAt: e1End }) },
+        ])
+        expect(outbox.size()).toBe(0)
+        expect(client.uploadBlocks).toHaveBeenCalledTimes(1)
+      }
+    })
+
+    it('block_outside_entry: the stale entry must be known before any block moves', async () => {
+      t = Date.parse(at('10:05'))
+      const { outbox, client, engine, events } = await setup()
+      await outbox.enqueue(blocksOp([block(E1, at('09:40'))], 'A'))
+      client.uploadBlocks.mockResolvedValueOnce({ accepted: 0, rejected: [{ index: 0, code: 'block_outside_entry' }] })
+      client.running.mockResolvedValueOnce({ entry: dto(E2, { startedAt: at('09:40') }) })
+      client.getEntry.mockRejectedValueOnce(new QuartNetworkError('offline'))
+      expect(await engine.tick()).toBe('backoff')
+      expect(events).toEqual([])
+      expect(blocksOf(outbox.head()).map((b) => b.entryId)).toEqual([E1])
     })
 
     it('block_outside_entry with no running entry that meets them drops them and later blocks past the stored end', async () => {
@@ -526,7 +571,7 @@ describe('SyncEngine', () => {
       expect(client.getEntry).toHaveBeenCalledWith(E1)
       expect(events).toEqual([
         { type: 'dropped', reason: 'block_outside_entry', count: 4 },
-        { type: 'running_adopted', staleEntryId: E1, entry: null },
+        { type: 'running_adopted', staleEntryId: E1, entry: null, staleEntry: dto(E1, { endedAt: at('09:35') }) },
       ])
       expect(ids(outbox)).toEqual(['B'])
       expect(blocksOf(outbox.head()).map((b) => [b.entryId, b.blockStart])).toEqual([
@@ -546,7 +591,7 @@ describe('SyncEngine', () => {
       expect(await engine.tick()).toBe('progress')
       expect(events).toEqual([
         { type: 'dropped', reason: 'block_outside_entry', count: 1 },
-        { type: 'running_adopted', staleEntryId: E1, entry: trimmed },
+        { type: 'running_adopted', staleEntryId: E1, entry: trimmed, staleEntry: trimmed },
       ])
       expect(outbox.size()).toBe(0)
     })

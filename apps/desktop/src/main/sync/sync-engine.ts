@@ -31,7 +31,9 @@ export type DropReason =
  *   ignored (a closed entry answering a running upsert); this is the entry as the server stores it.
  * - `running_adopted`: the server's running entry (`GET /entries/running`; null when no timer
  *   runs), fetched because `staleEntryId` turned out closed or trimmed on the server: after an
- *   entry recovery above, or before dropping or re-pointing `block_outside_entry` blocks. The
+ *   entry recovery above, or before dropping or re-pointing `block_outside_entry` blocks.
+ *   `staleEntry` is that entry as the server stores it now (null when it has none), so the timer
+ *   can tell this device's own split tail (`isSplitTail`) from another machine's timer. The
  *   timer adopts `entry` only if the entry it runs locally is `staleEntryId`: a timer that has
  *   moved on to an entry still queued must keep it.
  */
@@ -40,7 +42,7 @@ export type SyncEvent =
   | { type: 'company_read_only' }
   | { type: 'dropped'; reason: DropReason; count: number }
   | { type: 'entry_reconciled'; entry: EntryDto }
-  | { type: 'running_adopted'; staleEntryId: string; entry: EntryDto | null }
+  | { type: 'running_adopted'; staleEntryId: string; entry: EntryDto | null; staleEntry: EntryDto | null }
 
 export interface SyncEngineDeps {
   outbox: Outbox
@@ -245,7 +247,7 @@ export class SyncEngine {
     await outbox.ack(op.id, { acceptedEntryIds: heldIds(stored, running) })
     events.push({ type: 'dropped', reason, count: 1 })
     if (stored) events.push({ type: 'entry_reconciled', entry: stored })
-    events.push({ type: 'running_adopted', staleEntryId: op.entryId, entry: running })
+    events.push({ type: 'running_adopted', staleEntryId: op.entryId, entry: running, staleEntry: stored })
     return 'progress'
   }
 
@@ -268,9 +270,12 @@ export class SyncEngine {
 
   /**
    * The op is settled once the answer arrives; each rejected block is handled per api.ts:
-   * - `block_outside_entry`: fetch the running entry. If it is a `desktop` one, blocks it meets
-   *   are re-sent under its id, first in the queue and in order, and so are the later queued
-   *   blocks of the same old entry that it meets. The others are dropped, and so is every later
+   * - `block_outside_entry`: fetch the running entry and the old entry as stored. If the running
+   *   entry is the old entry's own split tail (`isSplitTail`: a screenshot deletion cut it),
+   *   blocks it meets are re-sent under its id, first in the queue and in order, and so are the
+   *   later queued blocks of the same old entry that it meets. Any other running entry (another
+   *   machine's, the extension's) never takes them: the last upload of a slot wins, so it would
+   *   overwrite that device's own activity. The others are dropped, and so is every later
    *   queued block of the old entry that starts at or after its stored end.
    * - `not_found`: if an op creating the entry is still queued, the block moves right behind
    *   it; otherwise it is dropped.
@@ -300,13 +305,15 @@ export class SyncEngine {
       }
     }
     const running = outsideIds.size > 0 ? await this.serverRunning() : null
-    // Only a desktop timer can be this device's own (split) entry; one the extension or the web
-    // started keeps its own blocks, which a re-pointed upload would overwrite (last one wins).
-    const target = running?.source === 'desktop' ? running : null
-    const repoint = (b: BlockUpload): BlockUpload | null =>
-      target && lower(target.id) !== lower(b.entryId) && meets(b, target, nowMs)
-        ? { ...b, entryId: target.id }
+    // Each old entry as stored: where it ends, and whether the running entry is its own tail.
+    const staleStored = new Map<string, EntryDto | null>()
+    for (const [id, sent] of outsideIds) staleStored.set(id, await this.storedEntry(sent))
+    const repoint = (b: BlockUpload): BlockUpload | null => {
+      const stale = staleStored.get(lower(b.entryId))
+      return running && stale && isSplitTail(running, stale) && meets(b, running, nowMs)
+        ? { ...b, entryId: running.id }
         : null
+    }
 
     const resend: BlockUpload[] = [] // stays at the head, in the op's order
     let retryLater = false
@@ -340,7 +347,7 @@ export class SyncEngine {
     // Where the server closed each old entry, so later queued blocks past it can go now.
     const storedEnd = new Map<string, number>()
     for (const id of lostEntries) {
-      const stored = await this.storedEntry(outsideIds.get(id)!)
+      const stored = staleStored.get(id)
       if (stored?.endedAt) storedEnd.set(id, Date.parse(stored.endedAt))
     }
     const fixLater = (b: BlockUpload): BlockUpload | null => {
@@ -391,7 +398,9 @@ export class SyncEngine {
     }, { acceptedEntryIds: heldIds(running) })
 
     for (const [reason, n] of dropped) events.push({ type: 'dropped', reason, count: n })
-    for (const staleEntryId of outsideIds.values()) events.push({ type: 'running_adopted', staleEntryId, entry: running })
+    for (const [id, staleEntryId] of outsideIds) {
+      events.push({ type: 'running_adopted', staleEntryId, entry: running, staleEntry: staleStored.get(id) ?? null })
+    }
     return retryLater ? 'backoff' : 'progress'
   }
 
@@ -491,6 +500,25 @@ const lower = (id: string) => id.toLowerCase()
 
 /** Ids of the entries the server just returned as stored. */
 const heldIds = (...entries: Array<EntryDto | null>) => entries.flatMap((e) => (e ? [e.id] : []))
+
+/**
+ * `tail` is the split tail of `stale`, as a screenshot deletion leaves it (api.ts,
+ * ScreenshotDeleteResponse): `stale` ends at the start of the deleted 10-minute slot and `tail`,
+ * another id, runs from that slot's end, exactly 600 s later, on the grid, with the same
+ * project, task and source. Another machine's timer never matches: starting one closes the
+ * running entry at its own start (no gap), and its blocks are that machine's.
+ */
+export function isSplitTail(tail: EntryDto, stale: EntryDto): boolean {
+  if (tail.endedAt !== null || stale.endedAt === null || lower(tail.id) === lower(stale.id)) return false
+  const start = Date.parse(tail.startedAt)
+  return (
+    start % BLOCK_MS === 0 &&
+    start === Date.parse(stale.endedAt) + BLOCK_MS &&
+    lower(tail.projectId) === lower(stale.projectId) &&
+    lower(tail.taskId ?? '') === lower(stale.taskId ?? '') &&
+    tail.source === stale.source
+  )
+}
 
 /** The server's rule: the block starts before the entry's end (now, while it runs) and ends after its start. */
 function meets(b: BlockUpload, entry: EntryDto, nowMs: number): boolean {

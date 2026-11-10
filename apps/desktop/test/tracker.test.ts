@@ -667,17 +667,18 @@ describe('Tracker: sleep and idle', () => {
 
   it('an adopted tail while the prompt is open keeps the prompt open and sensing off', async () => {
     const tr = await boot()
-    const tail: EntryDto = { id: E9, projectId: P1, taskId: null, startedAt: iso('09:00:00'), endedAt: null, source: 'desktop', workDay: DAY }
+    // A deletion on the web cut [09:10, 09:20) out of the entry: it ends at 09:10, its tail runs from 09:20.
+    const tail: EntryDto = { id: E9, projectId: P1, taskId: null, startedAt: iso('09:20:00'), endedAt: null, source: 'desktop', workDay: DAY }
     client.upsertEntry.mockRejectedValue(new QuartApiError(503, 'unavailable'))
     await tr.startTimer(P1, null)
     await workUntil('09:01:00')
-    await until('09:06:00')
+    await until('09:21:00')
     expect(tr.view().idlePrompt).toEqual({ idleSince: iso('09:01:00') })
-    // The queued start is finally answered "closed elsewhere"; the server's tail is adopted
+    // The queued start is finally answered "closed"; the server's tail is adopted
     // (entry_reconciled + running_adopted in one batch).
-    client.upsertEntry.mockImplementation(async (id, body) => ({ ...body, id, workDay: DAY, endedAt: iso('09:05:00') }))
+    client.upsertEntry.mockImplementation(async (id, body) => ({ ...body, id, workDay: DAY, endedAt: iso('09:10:00') }))
     client.running.mockResolvedValue({ entry: tail })
-    await until('09:12:00')
+    await until('09:28:00')
     expect(tr.view().timer).toMatchObject({ status: 'running', entryId: E9 })
     expect(tr.view().idlePrompt).toEqual({ idleSince: iso('09:01:00') })
     expect(hook.active).toBe(false)
@@ -870,13 +871,14 @@ describe('Tracker: settings', () => {
 describe('Tracker: sync events', () => {
   it('a refused entry and its adoption are applied together, never the stop in between', async () => {
     const tr = await boot()
-    const tail: EntryDto = { id: E9, projectId: P1, taskId: null, startedAt: iso('09:00:00'), endedAt: null, source: 'desktop', workDay: DAY }
-    client.upsertEntry
-      .mockRejectedValueOnce(new QuartApiError(503, 'unavailable'))
-      .mockImplementation(async (id, body) => ({ ...body, id, workDay: DAY, endedAt: iso('09:00:03') }))
-    client.running.mockResolvedValue({ entry: tail })
+    // A deletion on the web cut [09:10, 09:20) out of the entry: it ends at 09:10, its tail runs from 09:20.
+    const tail: EntryDto = { id: E9, projectId: P1, taskId: null, startedAt: iso('09:20:00'), endedAt: null, source: 'desktop', workDay: DAY }
+    client.upsertEntry.mockRejectedValue(new QuartApiError(503, 'unavailable'))
     await tr.startTimer(P1, null)
-    await workUntil('09:00:10') // the retry at 09:00:05 is answered "closed elsewhere"
+    await workUntil('09:21:00')
+    client.upsertEntry.mockImplementation(async (id, body) => ({ ...body, id, workDay: DAY, endedAt: iso('09:10:00') }))
+    client.running.mockResolvedValue({ entry: tail })
+    await workUntil('09:28:00') // the next retry is answered "closed"
 
     // entry_reconciled stops the timer, running_adopted adopts the tail: one change for the tracker.
     expect(tr.view().timer).toMatchObject({ status: 'running', entryId: E9 })

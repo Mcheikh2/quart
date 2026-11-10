@@ -185,11 +185,19 @@ describe('TimerService', () => {
 })
 
 describe('TimerService.onSyncEvent', () => {
-  const adopted = (entry: EntryDto | null): SyncEvent => ({ type: 'running_adopted', staleEntryId: E1, entry })
+  /** The engine's event: the server's running entry, and the stale one (E1) as the server stores it. */
+  const adopted = (entry: EntryDto | null, staleEntry: EntryDto | null = null): SyncEvent => ({
+    type: 'running_adopted',
+    staleEntryId: E1,
+    entry,
+    staleEntry,
+  })
+  /** E1 as a screenshot deletion of the slot [end, end + 10 min) leaves it. */
+  const cutAt = (end: string) => dto(E1, { endedAt: end })
 
   it('adopts the split tail (boundary start, same project and task) replacing the stale running id', async () => {
     const t = await make(RUNNING)
-    await t.onSyncEvent(adopted(dto(E2, { startedAt: '2026-11-08T09:20:00.000Z' })))
+    await t.onSyncEvent(adopted(dto(E2, { startedAt: '2026-11-08T09:20:00.000Z' }), cutAt('2026-11-08T09:10:00.000Z')))
     expect(t.state()).toEqual({
       status: 'running', entryId: E2, projectId: P1, taskId: null, startedAt: '2026-11-08T09:20:00.000Z',
     })
@@ -202,18 +210,24 @@ describe('TimerService.onSyncEvent', () => {
       type: 'running_adopted',
       staleEntryId: E1.toUpperCase(),
       entry: dto(E1, { startedAt: '2026-11-08T09:07:00.000Z' }),
+      staleEntry: null,
     })
     expect(t.state()).toMatchObject({ status: 'running', entryId: E1, startedAt: '2026-11-08T09:07:00.000Z' })
   })
 
   it("never adopts another machine's entry", async () => {
-    for (const other of [
-      dto(E2, { startedAt: '2026-11-08T09:17:00.000Z' }), // not on the grid
-      dto(E2, { startedAt: '2026-11-08T09:20:00.000Z', projectId: P2 }), // other project
-      dto(E2, { startedAt: '2026-11-08T09:20:00.000Z', taskId: 'x' }), // other task
-    ]) {
+    const cut = cutAt('2026-11-08T09:10:00.000Z')
+    for (const [other, stale] of [
+      [dto(E2, { startedAt: '2026-11-08T09:17:00.000Z' }), cut], // not on the grid
+      [dto(E2, { startedAt: '2026-11-08T09:20:00.000Z', projectId: P2 }), cut], // other project
+      [dto(E2, { startedAt: '2026-11-08T09:20:00.000Z', taskId: 'x' }), cut], // other task
+      // Started on the grid elsewhere, which closed E1 right there (no deleted slot in between).
+      [dto(E2, { startedAt: '2026-11-08T09:20:00.000Z' }), cutAt('2026-11-08T09:20:00.000Z')],
+      [dto(E2, { startedAt: '2026-11-08T09:30:00.000Z' }), cut], // two slots after E1's end
+      [dto(E2, { startedAt: '2026-11-08T09:20:00.000Z' }), null], // E1 as stored unknown
+    ] as const) {
       const t = await make(RUNNING)
-      await t.onSyncEvent(adopted(other))
+      await t.onSyncEvent(adopted(other, stale))
       expect(t.state()).toEqual({ status: 'stopped', otherDevice: 'stopped_here' })
     }
   })
@@ -233,9 +247,9 @@ describe('TimerService.onSyncEvent', () => {
     await t.start(P1, null)
     now = new Date('2026-11-08T09:30:00.000Z')
     await t.stop()
-    await t.onSyncEvent(adopted(dto(E2, { startedAt: '2026-11-08T09:10:00.000Z' })))
+    await t.onSyncEvent(adopted(dto(E2, { startedAt: '2026-11-08T09:20:00.000Z' }), cutAt('2026-11-08T09:10:00.000Z')))
     expect(bodies().at(-1)).toMatchObject({
-      id: E2, startedAt: '2026-11-08T09:10:00.000Z', endedAt: '2026-11-08T09:30:00.000Z',
+      id: E2, startedAt: '2026-11-08T09:20:00.000Z', endedAt: '2026-11-08T09:30:00.000Z',
     })
     expect(t.state()).toMatchObject({ status: 'stopped' })
   })
@@ -246,7 +260,7 @@ describe('TimerService.onSyncEvent', () => {
     await t.stop(new Date('2026-11-08T09:30:00.000Z'))
     const t2 = await make(saved.at(-1)) // restart: in-memory stops are gone
     now = new Date('2026-11-08T12:00:00.000Z')
-    await t2.onSyncEvent(adopted(dto(E2, { startedAt: '2026-11-08T09:10:00.000Z' })))
+    await t2.onSyncEvent(adopted(dto(E2, { startedAt: '2026-11-08T09:20:00.000Z' }), cutAt('2026-11-08T09:10:00.000Z')))
     expect(bodies().at(-1)).toMatchObject({ id: E2, endedAt: '2026-11-08T09:30:00.000Z' })
   })
 
@@ -280,7 +294,7 @@ describe('TimerService.onSyncEvent', () => {
       dto(E3, { startedAt: '2026-11-08T09:10:00.000Z', projectId: P2 }), // other project
     ]) {
       const t = await make({ status: 'stopped', pendingStop: PEND(E1, '2026-11-08T10:00:00.000Z') })
-      await t.onSyncEvent(adopted(other))
+      await t.onSyncEvent(adopted(other, cutAt('2026-11-08T10:00:00.000Z')))
       expect(entryOps()).toHaveLength(0)
       // The person had stopped this timer: the other device didn't stop it.
       expect(t.state()).toEqual({ status: 'stopped', otherDevice: 'elsewhere' })
@@ -288,11 +302,12 @@ describe('TimerService.onSyncEvent', () => {
   })
 
   describe('the real event pair (entry_reconciled, then running_adopted)', () => {
-    const closed = dto(E1, { endedAt: '2026-11-08T09:20:00.000Z' })
+    // A deletion cut the slot [09:10, 09:20) out of E1: E1 ends at 09:10, its tail E3 runs from 09:20.
+    const closed = dto(E1, { endedAt: '2026-11-08T09:10:00.000Z' })
     const tail = dto(E3, { startedAt: '2026-11-08T09:20:00.000Z' })
     const pair = async (t: TimerService, tailEntry: EntryDto | null) => {
       await t.onSyncEvent({ type: 'entry_reconciled', entry: closed })
-      await t.onSyncEvent(adopted(tailEntry))
+      await t.onSyncEvent(adopted(tailEntry, closed))
     }
 
     it('stopped, after a restart: the tail is stopped at the persisted instant', async () => {
@@ -326,6 +341,7 @@ describe('TimerService.onSyncEvent', () => {
     it('stopped: a launch reconcile stops the own tail at the persisted instant', async () => {
       const t = await make({ status: 'stopped', pendingStop: PEND(E1, '2026-11-08T09:30:00.000Z') })
       client.running.mockResolvedValue({ entry: tail })
+      client.getEntry.mockResolvedValue(closed)
       const s = await t.reconcile()
       expect(bodies().at(-1)).toMatchObject({ id: E3, endedAt: '2026-11-08T09:30:00.000Z' })
       expect(s).toMatchObject({ status: 'stopped', pendingStop: { entryId: E3 } })
@@ -357,7 +373,21 @@ describe('TimerService.onSyncEvent', () => {
     it('running, launch reconcile: the own split tail is adopted', async () => {
       const t = await make(RUNNING)
       client.running.mockResolvedValue({ entry: tail })
+      client.getEntry.mockResolvedValue(closed)
       expect(await t.reconcile()).toMatchObject({ status: 'running', entryId: E3 })
+    })
+
+    it("running, launch reconcile: another machine's timer started on the grid is never taken for the tail", async () => {
+      const t = await make(RUNNING)
+      // The office PC started at exactly 09:20, closing E1 there.
+      client.running.mockResolvedValue({ entry: tail })
+      client.getEntry.mockResolvedValue(dto(E1, { endedAt: '2026-11-08T09:20:00.000Z' }))
+      expect(await t.reconcile()).toEqual({ status: 'stopped', otherDevice: 'stopped_here' })
+      expect(client.getEntry).toHaveBeenCalledWith(E1)
+      // E1 as stored can't be read: nothing is decided yet.
+      const u = await make(RUNNING)
+      client.getEntry.mockRejectedValue(new QuartNetworkError('offline'))
+      expect(await u.reconcile()).toEqual(RUNNING)
     })
 
     it('running: the pair after a switch re-stops the old tail at the switch instant', async () => {
@@ -366,7 +396,7 @@ describe('TimerService.onSyncEvent', () => {
       now = new Date('2026-11-08T09:30:00.000Z')
       await t.switchTo(P2, null)
       await t.onSyncEvent({ type: 'entry_reconciled', entry: closed })
-      await t.onSyncEvent(adopted(tail))
+      await t.onSyncEvent(adopted(tail, closed))
       expect(bodies().at(-1)).toMatchObject({ id: E3, endedAt: '2026-11-08T09:30:00.000Z' })
       expect(t.state()).toMatchObject({ status: 'running', entryId: E2 })
     })
@@ -489,7 +519,12 @@ describe('TimerService persistence', () => {
 
 describe('TimerService: queued ops, split entries and re-issued stops', () => {
   const tailB = dto(E2, { startedAt: '2026-11-08T10:40:00.000Z' })
-  const adopted = (entry: EntryDto | null): SyncEvent => ({ type: 'running_adopted', staleEntryId: E1, entry })
+  const adopted = (entry: EntryDto | null, staleEntry: EntryDto | null = null): SyncEvent => ({
+    type: 'running_adopted',
+    staleEntryId: E1,
+    entry,
+    staleEntry,
+  })
 
   it('load(): a queued start with no later op for its id wins over a re-issued tail stop behind it', async () => {
     // switch A -> C, stop A refused, tail B re-stopped: queue [start C, stop B]
@@ -512,7 +547,7 @@ describe('TimerService: queued ops, split entries and re-issued stops', () => {
   it('re-stops the tail of a split made by deleting the slot that holds the queued stop', async () => {
     // stop at 10:35 still queued; slot [10:30,10:40) deleted: A is cut, tail B starts at 10:40
     const t = await make({ status: 'stopped', pendingStop: PEND(E1, '2026-11-08T10:35:00.000Z') })
-    await t.onSyncEvent(adopted(tailB))
+    await t.onSyncEvent(adopted(tailB, dto(E1, { endedAt: '2026-11-08T10:30:00.000Z' })))
     expect(bodies().at(-1)).toMatchObject({ id: E2, endedAt: '2026-11-08T10:40:01.000Z' })
     expect(t.state()).toMatchObject({ status: 'stopped', pendingStop: { entryId: E2 } })
     expect(t.state()).not.toHaveProperty('otherDevice')
@@ -520,7 +555,8 @@ describe('TimerService: queued ops, split entries and re-issued stops', () => {
 
   it('a stop exactly on a boundary still matches its tail', async () => {
     const t = await make({ status: 'stopped', pendingStop: PEND(E1, '2026-11-08T10:30:00.000Z') })
-    await t.onSyncEvent(adopted(dto(E2, { startedAt: '2026-11-08T10:30:00.000Z' })))
+    // The slot [10:20, 10:30) was deleted while the stop at 10:30 was still queued.
+    await t.onSyncEvent(adopted(dto(E2, { startedAt: '2026-11-08T10:30:00.000Z' }), dto(E1, { endedAt: '2026-11-08T10:20:00.000Z' })))
     expect(bodies().at(-1)).toMatchObject({ id: E2 })
   })
 
