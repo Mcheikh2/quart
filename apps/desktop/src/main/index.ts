@@ -21,7 +21,7 @@ import { Tracker, trackerBridge } from './tracker'
 import { QuartTray } from './tray'
 import { setupUpdater } from './updater'
 import { systemClock } from './util/clock'
-import { closeBehaviour, fallbackHandlers, quitWhenAllClosed, stopThenQuit } from './windows/lifecycle'
+import { closeBehaviour, fallbackHandlers, quitFlow, quitWhenAllClosed, stopThenQuit } from './windows/lifecycle'
 import { createSecureWindow, isTrustedRendererUrl, loadRenderer } from './windows/secure-window'
 
 const smoke = process.argv.includes('--smoke')
@@ -43,8 +43,8 @@ let tray: QuartTray | null = null
 let mainWindow: BrowserWindow | null = null
 /** A quit was asked for: windows may really close from now on. */
 let quitRequested = false
-let shuttingDown = false
-let shutdownDone = false
+/** How the app ends once the tracker runs: the timer is stopped first, whichever way (lifecycle.ts). */
+let quitting: ReturnType<typeof quitFlow> | null = null
 let askedScreen = false
 let askedInput = false
 let menuLocale: Locale | null = null
@@ -87,9 +87,20 @@ function createWindow(): BrowserWindow {
   win.on('closed', () => {
     if (mainWindow === win) mainWindow = null
   })
-  // Windows tells every top-level window, hidden ones too, when a setting such as the taskbar's
-  // light or dark mode changes.
-  if (platform === 'windows') win.hookWindowMessage(WM_SETTINGCHANGE, () => scheduleTaskbarRead())
+  if (platform === 'windows') {
+    // Windows tells every top-level window, hidden ones too, when a setting such as the taskbar's
+    // light or dark mode changes.
+    win.hookWindowMessage(WM_SETTINGCHANGE, () => scheduleTaskbarRead())
+    // A shutdown, restart or log-off never emits before-quit on Windows: stop the timer here.
+    win.on('query-session-end', (event) => {
+      quitRequested = true
+      quitting?.querySessionEnd(event)
+    })
+    win.on('session-end', () => {
+      quitRequested = true
+      quitting?.sessionEnd()
+    })
+  }
   loadRenderer(win)
   return win
 }
@@ -238,9 +249,25 @@ if (smoke) {
   void app.whenReady().then(async () => {
     applyAppMenu(pickLocale(app.getLocale()))
     try {
-      tracker = await startTracker()
-      applyAppMenu(tracker.view().locale)
-      startTray(tracker)
+      const t = await startTracker()
+      tracker = t
+      quitting = quitFlow({
+        shutdown: (opts) => t.shutdown(opts),
+        wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+        quit: () => app.quit(),
+        done: () => {
+          tray?.destroy()
+          tray = null
+        },
+        log: (message, error) => console.error(message, error ?? '')
+      })
+      // macOS is about to shut down or restart (on Windows the window's session events do this).
+      powerMonitor.on('shutdown', ((event?: Electron.Event) => {
+        quitRequested = true
+        quitting?.systemShutdown(event)
+      }) as () => void)
+      applyAppMenu(t.view().locale)
+      startTray(t)
     } catch (e) {
       console.error('The tracker could not start', e)
       // The window still needs its own controls: it shows its error state and can be closed.
@@ -259,19 +286,7 @@ if (smoke) {
   // Quitting stops the timer and queues what was counted before the process ends.
   app.on('before-quit', (event) => {
     quitRequested = true
-    if (shutdownDone || !tracker) return
-    event.preventDefault()
-    if (shuttingDown) return
-    shuttingDown = true
-    void tracker
-      .shutdown()
-      .catch((e: unknown) => console.error('Tracker shutdown failed', e))
-      .finally(() => {
-        shutdownDone = true
-        tray?.destroy()
-        tray = null
-        app.quit()
-      })
+    quitting?.beforeQuit(event)
   })
   app.on('window-all-closed', () => {
     if (quitWhenAllClosed({ platform: process.platform, hasTray: tray !== null })) app.quit()

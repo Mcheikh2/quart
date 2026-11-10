@@ -311,6 +311,7 @@ export class Tracker {
   private batching = 0
   private dirty = false
   private disposed = false
+  private shuttingDown: Promise<void> | null = null
   private readonly powerListeners: Array<[PowerEvent, () => void]> = []
   /** The sign-in or sign-out running now; the next one waits for it, the same one joins it. */
   private accountOp: { kind: 'signIn' | 'signOut'; done: Promise<unknown> } | null = null
@@ -386,13 +387,22 @@ export class Tracker {
     this.viewListeners.clear()
   }
 
-  /** Quitting: stop the timer, queue what was counted, try to send it for a moment, then dispose. */
-  async shutdown(): Promise<void> {
+  /**
+   * The app ends (a quit, or the OS ending the session): stop the timer at this instant, queue
+   * what was counted, try to send it for `drainMs` (0 when the session ends without waiting),
+   * then dispose. Called again while it runs, it returns the same run.
+   */
+  shutdown(opts: { drainMs?: number } = {}): Promise<void> {
+    this.shuttingDown ??= this.doShutdown(opts.drainMs ?? SHUTDOWN_DRAIN_MS)
+    return this.shuttingDown
+  }
+
+  private async doShutdown(drainMs: number): Promise<void> {
     if (this.signedIn && !this.disposed) {
       try {
         await this.stopTimer()
         await this.settleBlocks(true)
-        await this.drain(SHUTDOWN_DRAIN_MS)
+        if (drainMs > 0) await this.drain(drainMs)
       } catch (e) {
         this.log('Shutdown flush failed', e)
       }

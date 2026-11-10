@@ -714,6 +714,32 @@ describe('Tracker: sleep and idle', () => {
     })
   }
 
+  it('a session end (Windows shutting down) queues the stop at that instant and the open block, once', async () => {
+    const tr = await boot()
+    await tr.startTimer(P1, null)
+    const e1 = (tr.view().timer as { entryId: string }).entryId
+    await workUntil('09:07:30')
+    // The network hangs: a session that ends now can't wait for it, the queue must hold it all.
+    let release!: () => void
+    const hang = new Promise<never>((_, reject) => {
+      release = () => reject(new QuartNetworkError('offline'))
+    })
+    client.upsertEntry.mockImplementation(() => hang)
+    client.uploadBlocks.mockImplementation(() => hang)
+    // Windows asks, then ends the session while the first shutdown still runs.
+    const first = tr.shutdown({ drainMs: 0 })
+    expect(tr.shutdown({ drainMs: 0 })).toBe(first)
+    await first
+    release()
+    expect(await queuedEntries()).toEqual([expect.objectContaining({ id: e1, endedAt: iso('09:07:30') })])
+    const { ops } = JSON.parse(await readFile(join(dir, 'outbox.json'), 'utf8')) as { ops: Array<{ kind: string; blocks?: BlockUpload[] }> }
+    expect(ops.filter((o) => o.kind === 'blocks').flatMap((o) => o.blocks!).map((b) => [b.blockStart, b.trackedSeconds])).toEqual([
+      [iso('09:00:00'), 450],
+    ])
+    expect(hook.active).toBe(false)
+    expect(time.active()).toBe(0)
+  })
+
   it('nothing is recorded after the Stop press, even while the stop is being written', async () => {
     const tr = await boot()
     await tr.startTimer(P1, null)
