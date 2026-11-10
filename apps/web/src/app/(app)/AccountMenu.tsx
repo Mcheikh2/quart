@@ -44,10 +44,15 @@ export function AccountMenu({ initials, name, company, label, logout }: Props) {
         {initials}
       </summary>
       <div className={s.menu}>
-        <p className={s.id}>
-          <b>{name}</b>
-          <span>{company}</span>
-        </p>
+        <div className={s.id}>
+          <span className={s.avatar} aria-hidden="true">
+            {initials}
+          </span>
+          <p>
+            <b>{name}</b>
+            <span>{company}</span>
+          </p>
+        </div>
         <form action={logoutAction}>
           <button type="submit" className={s.item}>
             {logout}

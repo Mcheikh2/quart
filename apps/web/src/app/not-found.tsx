@@ -1,11 +1,11 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { t } from '@quart/shared';
+import { buttonClass } from '@/components/Button';
 import { getRequestLocale } from '@/server/locale';
 import { getWebViewer } from '@/server/web-session';
 import { LangSwitch } from './(auth)/LangSwitch';
 import { StatusPage } from './StatusPage';
-import s from './status.module.css';
 
 export async function generateMetadata(): Promise<Metadata> {
   return { title: t(await getRequestLocale(), 'notFound.title') };
@@ -20,18 +20,17 @@ export default async function NotFound() {
   const signedIn = (await getWebViewer()) !== null;
   return (
     <StatusPage
-      tag="404"
       code={t(locale, 'notFound.code')}
       title={t(locale, 'notFound.title')}
       body={t(locale, 'notFound.body')}
-      topRight={<LangSwitch locale={locale} />}
+      footer={<LangSwitch locale={locale} />}
       actions={
         signedIn ? (
-          <Link className={s.btn} href="/today">
+          <Link className={buttonClass('primary')} href="/today">
             {t(locale, 'notFound.toToday')}
           </Link>
         ) : (
-          <Link className={s.btn} href="/login">
+          <Link className={buttonClass('primary')} href="/login">
             {t(locale, 'notFound.toLogin')}
           </Link>
         )

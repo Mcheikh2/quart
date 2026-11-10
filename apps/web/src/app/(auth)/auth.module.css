@@ -1,266 +1,163 @@
-/* Ported from docs/design/plan1-screens.html (direction A, auth screens). */
-.shell {
-  --rule-2: rgba(27, 36, 48, 0.26);
+/* The sign-in family (docs/design/admin-screens.html, "signin"): a centred 400 px sheet on frost,
+   the wordmark above it, the way to the other form and FR / EN under it. */
+.page {
   min-height: 100vh;
-  background: var(--enamel);
-  color: var(--ink);
-  font-size: 14px;
-  line-height: 1.45;
-  display: flow-root;
-}
-:where(.shell) button,
-:where(.shell) input,
-:where(.shell) select {
-  font: inherit;
-  color: inherit;
-}
-.shell :where(:focus-visible) {
-  outline: 2px solid var(--ink);
-  outline-offset: 2px;
-}
-
-/* top bar */
-.top {
   display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 30px;
-  padding: 16px 28px;
-  border-bottom: 1px solid var(--rule);
-}
-.logo {
-  font-stretch: 125%;
-  font-weight: 850;
-  font-size: 21px;
-  letter-spacing: -0.01em;
-  color: inherit;
-  text-decoration: none;
-}
-.sp {
-  flex: 1;
-}
-.lang {
-  margin: 0;
-  padding: 0 2px;
-  color: var(--pencil);
-  font-size: 13px;
-}
-.langBtn {
-  background: none;
-  border: 0;
-  padding: 4px 0;
-  cursor: pointer;
-  color: var(--pencil);
-  font-size: 13px;
-}
-.langBtn[aria-pressed='true'] {
-  color: var(--ink);
-  font-weight: 700;
+  padding: 64px var(--gutter) 48px;
+  background: var(--frost);
 }
 
-/* one centred column */
-.col {
+.brand {
+  display: flex;
+  margin: 0 0 22px;
+  border-radius: var(--r-tag);
+}
+
+.main {
   width: 400px;
-  max-width: calc(100% - 48px);
-  margin: 60px auto 72px;
+  max-width: 100%;
+}
+
+.lang {
+  margin-top: 16px;
+}
+
+/* the sheet: title, lede, then the form */
+.sheet {
+  padding: 28px 28px 26px;
 }
 .title {
-  font-stretch: 125%;
-  font-weight: 820;
-  font-size: 36px;
-  line-height: 1;
-  margin: 0 0 12px;
+  margin: 0;
+  font-size: 20px;
+  line-height: 24px;
+  font-weight: 600;
   letter-spacing: -0.015em;
 }
 .lede {
-  color: var(--pencil);
-  margin: 0 0 30px;
+  margin: 6px 0 0;
+  color: var(--steel);
+  font-size: 13px;
+  line-height: 19px;
 }
 .lede b {
   color: var(--ink);
   font-weight: 600;
 }
-.ledeTight {
-  margin-bottom: 26px;
-}
 
-.field {
-  display: block;
-}
-.field + .field {
-  margin-top: 16px;
-}
-.lbl {
+/* Fields are 36 px and the submit 44 px here, as on the seller's sign-in. */
+.form {
+  --ctl: 36px;
   display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  gap: 12px;
-  font-size: 13px;
-  font-weight: 600;
-  margin-bottom: 6px;
+  flex-direction: column;
+  gap: 16px;
+  margin-top: 22px;
 }
-.inp {
-  display: block;
+.wide {
   width: 100%;
-  height: 40px;
-  padding: 0 12px;
-  border: 1px solid var(--rule-2);
-  border-radius: 6px;
-  background: var(--card);
-  font-variant-numeric: tabular-nums;
 }
-.inp::placeholder {
-  color: var(--pencil);
-  opacity: 1;
-}
-.inp:focus {
-  outline: none;
-  border-color: var(--ink);
-  box-shadow: 0 0 0 1px var(--ink);
-}
-select.inp {
-  appearance: none;
-  -webkit-appearance: none;
-  padding-right: 32px;
-  cursor: pointer;
-  background: var(--card)
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%231B2430' stroke-width='1.5'/%3E%3C/svg%3E")
-    no-repeat right 12px center;
-}
-.hint {
-  display: block;
-  margin: 6px 0 0;
-  color: var(--pencil);
-  font-size: 12.5px;
-}
-.hint b {
-  color: var(--ink);
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-.err {
-  margin: 10px 0 0;
-  color: var(--red);
-  font-weight: 600;
-  font-size: 13px;
-  border-left: 2px solid var(--red);
-  padding: 2px 0 2px 10px;
+.form .submit {
+  --ctl: 44px;
+  width: 100%;
+  margin-top: 4px;
+  font-size: 15px;
 }
 
-/* language choice: a segmented switch of radios, working without JS */
-.switch {
-  display: inline-flex;
-  border: 1px solid var(--ink);
-  border-radius: 6px;
-  overflow: hidden;
-  font-size: 13px;
-}
-.opt {
-  position: relative;
-  display: block;
-  cursor: pointer;
-}
-.opt input {
-  position: absolute;
-  inset: 0;
-  opacity: 0;
-  margin: 0;
-  cursor: pointer;
-}
-.opt span {
-  display: block;
-  padding: 6px 14px;
-  white-space: nowrap;
-  text-align: center;
-}
-.opt input:checked + span {
-  background: var(--ink);
-  color: var(--enamel);
-}
-.opt input:focus-visible + span {
-  outline: 2px solid var(--ink);
-  outline-offset: 2px;
-}
+/* the language choice: a visible name over the segmented control */
 .group {
-  margin-top: 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+.groupLabel {
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 16px;
 }
 
-.submit {
-  display: block;
-  width: 100%;
-  margin-top: 26px;
-  height: 42px;
-  padding: 0 18px;
-  font-size: 14px;
-  font-weight: 600;
-  border-radius: 6px;
-  border: 1px solid var(--ink);
-  background: var(--ink);
-  color: var(--card);
-  cursor: pointer;
-  white-space: nowrap;
+/* a problem with the whole form or the link (on its own, under the lede: .notice) */
+.notice {
+  margin-top: 20px;
 }
-.submit:disabled {
-  opacity: 0.7;
-  cursor: progress;
+.problem {
+  display: grid;
+  grid-template-columns: 10px minmax(0, 1fr);
+  align-items: baseline;
+  gap: 8px;
+  margin: 0;
+  padding: 9px 12px;
+  border-radius: var(--r-ctl);
+  background: var(--verm-w);
+  color: var(--pill-late-fg);
+  font-size: 13px;
+  line-height: 19px;
+}
+.problemMark {
+  align-self: start;
+  margin-top: 5px;
 }
 
-.alt {
+/* the invitation: who is invited, as what */
+.facts {
   margin: 20px 0 0;
-  color: var(--pencil);
+  border-top: 1px solid var(--rule);
 }
-.altLoose {
-  margin-top: 30px;
-}
-.link {
-  color: var(--ink);
-  font-weight: 600;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-  text-decoration-thickness: 1px;
-  cursor: pointer;
-}
-.trust {
-  margin: 22px 0 0;
-  color: var(--pencil);
-  font-size: 12.5px;
-}
-
-/* invitation: read-only email and role */
-.ros {
-  margin-bottom: 20px;
-}
-.ro {
+.facts > div {
   display: flex;
   justify-content: space-between;
   gap: 12px;
-  padding: 11px 0;
-  border-top: 1px solid var(--rule);
+  padding: 10px 0;
   border-bottom: 1px solid var(--rule);
 }
-.ro + .ro {
-  margin-top: -1px;
+.facts dt {
+  color: var(--steel);
 }
-.ro span {
-  color: var(--pencil);
-}
-.ro b {
+.facts dd {
+  margin: 0;
   font-weight: 600;
-  overflow-wrap: anywhere;
   text-align: right;
+  overflow-wrap: anywhere;
 }
 
-/* invitation expired, used or unknown */
-.ledeCompact {
-  margin-bottom: 22px;
+/* small print at the foot of a sheet */
+.fine {
+  margin: 18px 0 0;
+  color: var(--steel);
+  font-size: 12px;
+  line-height: 16px;
 }
-.gone {
-  margin: 4px 0 0;
-  color: var(--red);
+.after {
+  margin: 12px 0 0;
+  color: var(--steel);
+}
+
+/* the line under the sheet: the other form */
+.alt {
+  margin: 18px 0 0;
+  color: var(--steel);
+  font-size: 13px;
+  line-height: 19px;
+  text-align: center;
+}
+.link {
+  border-radius: var(--r-tag);
+  color: var(--cobalt);
   font-weight: 600;
-  border-left: 2px solid var(--red);
-  padding: 2px 0 2px 10px;
+  text-decoration: none;
 }
-.goneNote {
-  color: var(--pencil);
-  margin: 10px 0 0;
+.link:hover {
+  color: var(--cobalt-d);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+@media (max-width: 480px) {
+  .page {
+    padding: 40px 16px 32px;
+  }
+  .sheet {
+    padding: 22px 20px 20px;
+  }
 }

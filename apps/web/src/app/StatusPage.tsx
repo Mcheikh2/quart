@@ -1,52 +1,48 @@
 import type { ReactNode } from 'react';
+import { Sheet } from '@/components/Sheet';
+import { MarkMono } from '@/components/Wordmark';
 import s from './status.module.css';
 
 /**
- * The frame of the not-found and error pages, direction A: the top bar, then one card under a
- * strip of the time card with its red now-line, whose tag carries the code ("404").
- * No hooks, so server and client pages can both use it.
+ * The frame of the not-found and error pages: the sign-in pages' sheet on frost, under the mark in
+ * one colour (mark-mono, 32 px) instead of the wordmark, a quieter brand for a page that went
+ * wrong. No hooks, so server and client pages can both use it.
  */
 export function StatusPage({
-  tag,
   code,
   title,
   body,
   actions,
   note,
-  topRight,
+  footer,
 }: {
-  /** Shown in the now-line's tag. */
-  tag?: string;
+  /** A small line above the title ("Erreur 404"). */
   code?: string;
   title: string;
   body: string;
   actions: ReactNode;
+  /** Small print at the sheet's foot (the error reference). */
   note?: string;
-  topRight?: ReactNode;
+  /** Under the sheet (FR / EN). */
+  footer?: ReactNode;
 }) {
   return (
-    <div className={s.shell}>
-      <header className={s.top}>
-        {/* a plain link: the error pages may render without the router */}
-        {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
-        <a className={s.logo} href="/">
-          Quart
-        </a>
-        <span className={s.sp} />
-        {topRight}
-      </header>
-      <main className={s.col}>
-        <div className={s.card}>
-          <div className={s.strip} aria-hidden="true">
-            <span className={s.now}>{tag && <em>{tag}</em>}</span>
-          </div>
+    <div className={s.page}>
+      {/* a plain link: the error pages may render without the router */}
+      {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
+      <a className={s.home} href="/">
+        <MarkMono size={32} />
+      </a>
+      <main className={s.main}>
+        <Sheet as="div" className={s.sheet}>
           {code && <p className={s.code}>{code}</p>}
           <h1 className={s.title}>{title}</h1>
           <p className={s.lede}>{body}</p>
           <div className={s.acts}>{actions}</div>
           {note && <p className={s.note}>{note}</p>}
-        </div>
+        </Sheet>
       </main>
+      {footer && <div className={s.foot}>{footer}</div>}
     </div>
   );
 }

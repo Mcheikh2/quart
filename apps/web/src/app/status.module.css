@@ -1,147 +1,78 @@
-/* Not-found and error pages, direction A: the auth shell's top bar and one time-card strip. */
-.shell {
+/* Not-found and error pages: the sign-in pages' 400 px sheet on frost (auth.module.css), under the
+   mark in one colour. */
+.page {
   min-height: 100vh;
-  background: var(--enamel);
-  color: var(--ink);
-  font-size: 14px;
-  line-height: 1.45;
-  display: flow-root;
-}
-:where(.shell) button {
-  font: inherit;
-  color: inherit;
-}
-.shell :where(:focus-visible) {
-  outline: 2px solid var(--ink);
-  outline-offset: 2px;
-}
-
-.top {
   display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 30px;
-  padding: 16px 28px;
-  border-bottom: 1px solid var(--rule);
-}
-.logo {
-  font-stretch: 125%;
-  font-weight: 850;
-  font-size: 21px;
-  letter-spacing: -0.01em;
-  color: inherit;
-  text-decoration: none;
-}
-.sp {
-  flex: 1;
+  padding: 64px var(--gutter) 48px;
+  background: var(--frost);
 }
 
-.col {
-  width: 520px;
-  max-width: calc(100% - 32px);
-  margin: 72px auto;
-}
-.card {
-  padding: 24px 28px 28px;
-  border-radius: 8px;
-  background: var(--card);
+.home {
+  display: flex;
+  margin: 0 0 20px;
+  border-radius: var(--r-tag);
 }
 
-/* twelve hour lines and the now-line, as on Today */
-.strip {
-  position: relative;
-  height: 34px;
-  margin: 0 0 24px;
-  border-bottom: 1px solid var(--rule);
-  background-image: linear-gradient(to right, var(--rule) 1px, transparent 1px);
-  background-size: calc(100% / 12) 100%;
-}
-.now {
-  position: absolute;
-  top: 6px;
-  bottom: -1px;
-  left: 62.5%;
-  width: 2px;
-  margin-left: -1px;
-  background: var(--red);
-}
-.now em {
-  position: absolute;
-  top: -6px;
-  left: 50%;
-  transform: translateX(-50%);
-  padding: 2px 6px;
-  border-radius: 3px;
-  background: var(--red);
-  color: #fff;
-  font-style: normal;
-  font-weight: 700;
-  font-size: 11.5px;
-  line-height: 16px;
-  font-variant-numeric: tabular-nums;
+.main {
+  width: 400px;
+  max-width: 100%;
 }
 
+.sheet {
+  padding: 28px 28px 26px;
+}
 .code {
-  margin: 0 0 8px;
-  color: var(--pencil);
-  font-size: 13px;
-  font-variant-numeric: tabular-nums;
+  margin: 0 0 6px;
+  color: var(--steel);
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
 }
 .title {
-  margin: 0 0 10px;
-  font-stretch: 125%;
-  font-weight: 820;
-  font-size: 34px;
-  line-height: 1.05;
+  margin: 0;
+  font-size: 20px;
+  line-height: 24px;
+  font-weight: 600;
   letter-spacing: -0.015em;
 }
 .lede {
-  max-width: 46ch;
-  margin: 0 0 22px;
-  color: var(--pencil);
+  margin: 6px 0 0;
+  color: var(--steel);
+  font-size: 13px;
+  line-height: 19px;
 }
+
+/* the way out: 36 px buttons, as the sign-in sheet's fields */
 .acts {
+  --ctl: 36px;
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+  margin-top: 22px;
 }
-.btn {
-  display: inline-flex;
-  align-items: center;
-  height: 42px;
-  padding: 0 18px;
-  border: 1px solid var(--ink);
-  border-radius: 6px;
-  background: var(--ink);
-  color: var(--card);
-  font-size: 14px;
-  font-weight: 600;
-  text-decoration: none;
-  white-space: nowrap;
-  cursor: pointer;
-}
-.ghost {
-  background: transparent;
-  color: var(--ink);
-}
+
 .note {
-  margin: 18px 0 0;
-  color: var(--pencil);
-  font-size: 12.5px;
+  margin: 20px 0 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--rule);
+  color: var(--steel);
+  font-size: 12px;
+  line-height: 16px;
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
 
-@media (max-width: 720px) {
-  .top {
-    padding: 14px 16px;
+.foot {
+  margin-top: 16px;
+}
+
+@media (max-width: 480px) {
+  .page {
+    padding: 40px 16px 32px;
   }
-  .col {
-    margin: 40px auto;
-  }
-  .card {
-    padding: 20px 18px 22px;
-  }
-  .title {
-    font-size: 28px;
+  .sheet {
+    padding: 22px 20px 20px;
   }
 }

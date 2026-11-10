@@ -2,7 +2,9 @@
 
 import { useActionState } from 'react';
 import { t, type Locale } from '@quart/shared';
-import { Field, describe, fieldError, formError } from '../../fields';
+import { Button } from '@/components/Button';
+import { Field } from '@/components/Field';
+import { Problem, fieldError, formError } from '../../fields';
 import type { FormState } from '../../form-state';
 import s from '../../auth.module.css';
 
@@ -22,41 +24,30 @@ export function InviteForm({
   const topError = formError(state, ['name', 'password']);
 
   return (
-    <form action={action} noValidate>
-      <Field id="name" label={t(locale, 'auth.invite.name')} error={nameError}>
-        <input
-          id="name"
-          name="name"
-          className={s.inp}
-          autoComplete="name"
-          placeholder={t(locale, 'auth.invite.namePlaceholder')}
-          defaultValue={state.values?.name}
-          {...describe('name', nameError)}
-        />
-      </Field>
+    <form className={s.form} action={action} noValidate>
+      <Field
+        id="name"
+        name="name"
+        label={t(locale, 'auth.invite.name')}
+        autoComplete="name"
+        placeholder={t(locale, 'auth.invite.namePlaceholder')}
+        defaultValue={state.values?.name}
+        error={nameError}
+      />
       <Field
         id="password"
+        name="password"
+        type="password"
         label={t(locale, 'auth.invite.password')}
+        autoComplete="new-password"
+        // the rule or what broke it, not both: they say the same thing
+        hint={passwordError ? undefined : t(locale, 'auth.signup.passwordHint')}
         error={passwordError}
-        hint={t(locale, 'auth.signup.passwordHint')}
-      >
-        <input
-          id="password"
-          name="password"
-          type="password"
-          className={s.inp}
-          autoComplete="new-password"
-          {...describe('password', passwordError, true)}
-        />
-      </Field>
-      {topError ? (
-        <p className={s.err} role="alert">
-          {topError}
-        </p>
-      ) : null}
-      <button className={s.submit} type="submit" disabled={pending}>
+      />
+      {topError ? <Problem alert>{topError}</Problem> : null}
+      <Button className={s.submit} variant="primary" type="submit" disabled={pending}>
         {t(locale, 'auth.invite.submit', { company })}
-      </button>
+      </Button>
     </form>
   );
 }

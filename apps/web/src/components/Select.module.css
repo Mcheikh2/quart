@@ -40,6 +40,10 @@
 .select:hover {
   border-color: var(--steel);
 }
+.select[aria-invalid='true'] {
+  border-color: var(--verm);
+}
+/* after hover and invalid on purpose: same specificity, so focus wins */
 .select:focus-visible {
   border-color: var(--cobalt);
   outline: 2px solid var(--cobalt);
@@ -57,4 +61,29 @@
   right: 10px;
   color: var(--steel);
   pointer-events: none;
+}
+
+/* hint and error, as in Field */
+.hint,
+.error {
+  margin: 0;
+  font-size: 12px;
+  line-height: 16px;
+}
+.hint {
+  color: var(--steel);
+}
+.hint b {
+  color: var(--ink);
+  font-weight: 600;
+}
+.error {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  color: var(--verm);
+  font-weight: 500;
+}
+.errorMark {
+  align-self: center;
 }

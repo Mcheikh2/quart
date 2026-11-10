@@ -1,11 +1,12 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { t, type Locale, type MessageKey } from '@quart/shared';
+import { Sheet } from '@/components/Sheet';
 import { getDb } from '@/server/db/client';
 import { previewInvite } from '@/server/invites';
 import { getRequestLocale } from '@/server/locale';
 import { acceptInviteAction } from '../../actions';
-import { bold } from '../../fields';
+import { Problem, bold } from '../../fields';
 import { InviteForm } from './InviteForm';
 import s from '../../auth.module.css';
 
@@ -22,9 +23,10 @@ export async function generateMetadata(): Promise<Metadata> {
 function longDate(at: Date, timeZone: string, locale: Locale): string {
   return new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'long', timeZone })
     .format(at)
-    .replace(/\s/g, ' ');
+    .replace(/\s/g, ' ');
 }
 
+/** Under the sheet: the way to the log-in page. */
 function LoginLine({ locale }: { locale: Locale }) {
   return (
     <p className={s.alt}>
@@ -44,28 +46,22 @@ export default async function InvitePage({ params }: { params: Promise<{ token: 
   if (invite.state === 'valid') {
     const lede = t(locale, 'auth.invite.lede', { inviter: '{inviter}', company: '{company}' });
     return (
-      <>
+      <Sheet as="div" className={s.sheet}>
         <h1 className={s.title}>{t(locale, 'auth.invite.title')}</h1>
-        <p className={s.lede}>
-          {bold(lede, { inviter: invite.inviterName, company: invite.companyName })}
-        </p>
-        <div className={s.ros}>
-          <div className={s.ro}>
-            <span>{t(locale, 'auth.invite.email')}</span>
-            <b>{invite.email}</b>
+        <p className={s.lede}>{bold(lede, { inviter: invite.inviterName, company: invite.companyName })}</p>
+        <dl className={s.facts}>
+          <div>
+            <dt>{t(locale, 'auth.invite.email')}</dt>
+            <dd>{invite.email}</dd>
           </div>
-          <div className={s.ro}>
-            <span>{t(locale, 'auth.invite.role')}</span>
-            <b>{t(locale, `role.${invite.role}` as MessageKey)}</b>
+          <div>
+            <dt>{t(locale, 'auth.invite.role')}</dt>
+            <dd>{t(locale, `role.${invite.role}` as MessageKey)}</dd>
           </div>
-        </div>
-        <InviteForm
-          locale={locale}
-          company={invite.companyName}
-          action={acceptInviteAction.bind(null, token)}
-        />
-        <p className={s.trust}>{t(locale, 'auth.invite.trust')}</p>
-      </>
+        </dl>
+        <InviteForm locale={locale} company={invite.companyName} action={acceptInviteAction.bind(null, token)} />
+        <p className={s.fine}>{t(locale, 'auth.invite.trust')}</p>
+      </Sheet>
     );
   }
 
@@ -73,19 +69,17 @@ export default async function InvitePage({ params }: { params: Promise<{ token: 
     const ledeTemplate = t(locale, 'auth.invite.expiredLede', { company: '{company}' });
     return (
       <>
-        <h1 className={s.title}>{t(locale, 'auth.invite.expiredTitle')}</h1>
-        <p className={`${s.lede} ${s.ledeCompact}`}>
-          {bold(ledeTemplate, { company: invite.companyName })}
-        </p>
-        <p className={s.gone}>
-          {t(locale, 'auth.invite.expiredOn', {
-            date: longDate(invite.expiresAt, invite.timezone, locale),
-          })}
-        </p>
-        <p className={s.goneNote}>{t(locale, 'auth.invite.askNew', { inviter: invite.inviterName })}</p>
-        <div className={s.altLoose}>
-          <LoginLine locale={locale} />
-        </div>
+        <Sheet as="div" className={s.sheet}>
+          <h1 className={s.title}>{t(locale, 'auth.invite.expiredTitle')}</h1>
+          <p className={s.lede}>{bold(ledeTemplate, { company: invite.companyName })}</p>
+          <div className={s.notice}>
+            <Problem>
+              {t(locale, 'auth.invite.expiredOn', { date: longDate(invite.expiresAt, invite.timezone, locale) })}
+            </Problem>
+          </div>
+          <p className={s.after}>{t(locale, 'auth.invite.askNew', { inviter: invite.inviterName })}</p>
+        </Sheet>
+        <LoginLine locale={locale} />
       </>
     );
   }
@@ -94,25 +88,27 @@ export default async function InvitePage({ params }: { params: Promise<{ token: 
     const ledeTemplate = t(locale, 'auth.invite.usedLede', { company: '{company}' });
     return (
       <>
-        <h1 className={s.title}>{t(locale, 'auth.invite.usedTitle')}</h1>
-        <p className={`${s.lede} ${s.ledeCompact}`}>
-          {bold(ledeTemplate, { company: invite.companyName })}
-        </p>
-        <p className={s.gone}>{t(locale, 'auth.invite.usedNote')}</p>
-        <div className={s.altLoose}>
-          <LoginLine locale={locale} />
-        </div>
+        <Sheet as="div" className={s.sheet}>
+          <h1 className={s.title}>{t(locale, 'auth.invite.usedTitle')}</h1>
+          <p className={s.lede}>{bold(ledeTemplate, { company: invite.companyName })}</p>
+          <div className={s.notice}>
+            <Problem>{t(locale, 'auth.invite.usedNote')}</Problem>
+          </div>
+        </Sheet>
+        <LoginLine locale={locale} />
       </>
     );
   }
 
   return (
     <>
-      <h1 className={s.title}>{t(locale, 'auth.invite.missingTitle')}</h1>
-      <p className={s.gone}>{t(locale, 'auth.invite.missingNote')}</p>
-      <div className={s.altLoose}>
-        <LoginLine locale={locale} />
-      </div>
+      <Sheet as="div" className={s.sheet}>
+        <h1 className={s.title}>{t(locale, 'auth.invite.missingTitle')}</h1>
+        <div className={s.notice}>
+          <Problem>{t(locale, 'auth.invite.missingNote')}</Problem>
+        </div>
+      </Sheet>
+      <LoginLine locale={locale} />
     </>
   );
 }

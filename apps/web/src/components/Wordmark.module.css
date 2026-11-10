@@ -1,0 +1,16 @@
+/* The brand drawings take the text colour (graphite unless a parent says otherwise); only the
+   colour wordmark's quarter is cobalt. */
+.svg {
+  display: block;
+  flex: none;
+  color: var(--ink);
+}
+.line {
+  stroke: currentColor;
+}
+.ink {
+  fill: currentColor;
+}
+.quarter {
+  fill: var(--cobalt);
+}

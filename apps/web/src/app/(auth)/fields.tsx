@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { Icon } from '@/components/Icon';
 import type { FieldName } from '@/server/auth-flows';
 import type { FormState } from './form-state';
 import s from './auth.module.css';
@@ -13,44 +14,17 @@ export function formError(state: FormState, rendered: FieldName[]): string | und
   return !state.field || !rendered.includes(state.field) ? state.error : undefined;
 }
 
-export function Field({
-  id,
-  label,
-  error,
-  hint,
-  children,
-}: {
-  id: string;
-  label: ReactNode;
-  error?: string;
-  hint?: ReactNode;
-  children: ReactNode;
-}) {
+/**
+ * A problem with the whole form or the link: a vermilion wash with the triangle. `alert` makes it
+ * a live region, for an error that appears after a submit.
+ */
+export function Problem({ children, alert = false }: { children: ReactNode; alert?: boolean }) {
   return (
-    <div className={s.field}>
-      <label className={s.lbl} htmlFor={id}>
-        {label}
-      </label>
-      {children}
-      {error ? (
-        <p className={s.err} id={`${id}-msg`} role="alert">
-          {error}
-        </p>
-      ) : hint ? (
-        <span className={s.hint} id={`${id}-msg`}>
-          {hint}
-        </span>
-      ) : null}
-    </div>
+    <p className={s.problem} role={alert ? 'alert' : undefined}>
+      <Icon name="triangle" className={s.problemMark} />
+      <span>{children}</span>
+    </p>
   );
-}
-
-/** aria wiring shared by every input that can show a message under it. */
-export function describe(id: string, error: string | undefined, hasHint = false) {
-  return {
-    'aria-invalid': error ? (true as const) : undefined,
-    'aria-describedby': error || hasHint ? `${id}-msg` : undefined,
-  };
 }
 
 /** Splits a translated template and wraps the named placeholders in <b>. */

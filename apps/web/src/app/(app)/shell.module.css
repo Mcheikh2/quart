@@ -1,132 +1,145 @@
-/* The signed-in shell, ported from direction A (docs/design/dashboard-directions.html, .A .top). */
+/* The signed-in shell (docs/design/rebrand/a-today.png): a 56 px paper top bar on a 1 px rule,
+   the page below on frost. */
 .app {
   min-height: 100vh;
-  background: var(--enamel);
-  color: var(--ink);
-  font-size: 14px;
-  line-height: 1.45;
   display: flow-root;
+  background: var(--frost);
 }
-:where(.app) button,
-:where(.app) input,
-:where(.app) select {
+/* Pages not restyled yet keep their controls in the page's font. */
+:where(.app) :where(button, input, select, textarea) {
   font: inherit;
   color: inherit;
-}
-.app :where(:focus-visible) {
-  outline: 2px solid var(--ink);
-  outline-offset: 2px;
 }
 
 .top {
   display: flex;
   align-items: center;
-  gap: 30px;
-  padding: 16px 28px;
+  gap: var(--gutter);
+  height: 56px;
+  padding: 0 var(--gutter);
   border-bottom: 1px solid var(--rule);
+  background: var(--paper);
 }
+
 .logo {
-  font-stretch: 125%;
-  font-weight: 850;
-  font-size: 21px;
-  letter-spacing: -0.01em;
-  color: inherit;
-  text-decoration: none;
+  display: flex;
+  flex: none;
+  border-radius: var(--r-tag);
 }
+
+/* The tabs fill the bar's height, so the current tab's underline sits on the bar's rule. */
 .nav {
   display: flex;
-  gap: 22px;
+  align-self: stretch;
   flex: 1;
   min-width: 0;
 }
-.link {
-  color: var(--pencil);
-  text-decoration: none;
-  padding: 4px 0;
-  white-space: nowrap;
-}
-.link:hover {
-  color: var(--ink);
-}
-.on {
-  color: var(--ink);
-  font-weight: 600;
-  box-shadow: inset 0 -2px 0 var(--ink);
-}
 
-/* initials, opening a small account menu (a <details>, so it also works without JS) */
+/* the initials, opening a small account menu (a <details>, so it also works without JS) */
 .account {
   position: relative;
   flex: none;
 }
-.me {
-  list-style: none;
+.me,
+.avatar {
+  display: grid;
+  place-items: center;
   width: 30px;
   height: 30px;
   border-radius: 50%;
   background: var(--ink);
-  color: var(--enamel);
-  display: grid;
-  place-items: center;
+  color: var(--paper);
   font-size: 12px;
   font-weight: 600;
-  cursor: pointer;
+  line-height: 1;
   user-select: none;
+}
+.me {
+  list-style: none;
+  cursor: pointer;
 }
 .me::-webkit-details-marker {
   display: none;
 }
+
+/* the menu floats: a sheet with the float shadow */
 .menu {
   position: absolute;
   right: 0;
-  top: calc(100% + 10px);
-  z-index: 10;
-  width: 240px;
+  top: calc(100% + 13px);
+  z-index: 30;
+  width: 280px;
   padding: 6px;
-  background: var(--card);
-  border-radius: 8px;
-  box-shadow:
-    0 0 0 1px var(--rule),
-    0 12px 32px rgba(27, 36, 48, 0.14);
+  border-radius: var(--r-sheet);
+  background: var(--paper);
+  box-shadow: var(--shadow-sheet);
+  font-size: 13px;
 }
 .id {
-  margin: 0 0 6px;
-  padding: 8px 10px 10px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 -6px 6px;
+  padding: 8px 16px 12px;
   border-bottom: 1px solid var(--rule);
+}
+.id p {
+  margin: 0;
+  min-width: 0;
 }
 .id b {
   display: block;
+  font-size: 14px;
   font-weight: 600;
   overflow-wrap: anywhere;
 }
-.id span {
+.id p span {
   display: block;
-  color: var(--pencil);
-  font-size: 12.5px;
+  color: var(--steel);
+  font-size: 12px;
+  line-height: 16px;
   overflow-wrap: anywhere;
 }
 .item {
-  display: block;
+  display: flex;
+  align-items: center;
   width: 100%;
-  padding: 7px 10px;
+  min-height: 34px;
+  padding: 0 10px;
   border: 0;
-  border-radius: 5px;
+  border-radius: var(--r-ctl);
   background: none;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
   text-align: left;
-  font-size: 13.5px;
   cursor: pointer;
 }
 .item:hover {
-  background: rgba(27, 36, 48, 0.06);
+  background: var(--frost);
 }
 
+/* Narrow screens: the wordmark, FR / EN and the avatar on one row, the tabs on a second one that
+   scrolls sideways. The tabs' strip reaches over the bar's rule so the underline still sits on it. */
 @media (max-width: 720px) {
   .top {
-    gap: 18px;
-    padding: 14px 16px;
+    flex-wrap: wrap;
+    height: auto;
+    column-gap: 16px;
+    row-gap: 0;
+    padding: 0 16px;
+  }
+  .logo {
+    align-self: center;
+    margin: 14px auto 14px 0;
   }
   .nav {
+    order: 1;
+    flex-basis: 100%;
+    height: 44px;
+    margin: 0 -16px -1px;
+    padding: 0 6px 1px;
     overflow-x: auto;
-    gap: 16px;
+    scrollbar-width: none;
   }
 }

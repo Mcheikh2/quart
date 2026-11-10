@@ -1,7 +1,7 @@
 'use client';
 
-import { useState, useSyncExternalStore, type ReactNode } from 'react';
-import { Field, describe } from '../fields';
+import { useState, useSyncExternalStore } from 'react';
+import { Select } from '@/components/Select';
 import { CURATED_ZONES, cityOf, clockIn, zoneLabel } from './timezones';
 import s from '../auth.module.css';
 
@@ -28,7 +28,7 @@ export function TimezoneField({
   defaultZone,
   nowIso,
 }: {
-  label: ReactNode;
+  label: string;
   /** Translated hint with {time} and {city} left in place. */
   hintTemplate: string;
   error?: string;
@@ -61,21 +61,16 @@ export function TimezoneField({
     : undefined;
 
   return (
-    <Field id="timezone" label={label} error={error} hint={hint}>
-      <select
-        id="timezone"
-        name="timezone"
-        className={s.inp}
-        value={zone}
-        onChange={(e) => setPicked(e.target.value)}
-        {...describe('timezone', error, Boolean(hint))}
-      >
-        {zones.map((z) => (
-          <option key={z} value={z}>
-            {zoneLabel(z, at)}
-          </option>
-        ))}
-      </select>
-    </Field>
+    <Select
+      id="timezone"
+      name="timezone"
+      className={s.wide}
+      label={label}
+      value={zone}
+      onChange={(e) => setPicked(e.target.value)}
+      options={zones.map((z) => ({ value: z, label: zoneLabel(z, at) }))}
+      hint={hint}
+      error={error}
+    />
   );
 }

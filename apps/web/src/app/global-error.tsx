@@ -1,9 +1,9 @@
 'use client';
 
 import { t } from '@quart/shared';
+import { Button, buttonClass } from '@/components/Button';
 import { useDocumentLocale } from './document-locale';
 import { StatusPage, errorDigest } from './StatusPage';
-import s from './status.module.css';
 import '@quart/ui-tokens/fonts.css';
 import '@quart/ui-tokens/tokens.css';
 import './globals.css';
@@ -25,12 +25,12 @@ export default function GlobalError({ error, retry }: { error: unknown; retry: (
           note={digest ? t(locale, 'errorPage.reference', { id: digest }) : undefined}
           actions={
             <>
-              <button type="button" className={s.btn} onClick={() => retry()}>
+              <Button variant="primary" onClick={() => retry()}>
                 {t(locale, 'errorPage.retry')}
-              </button>
+              </Button>
               {/* a plain link, a full reload: the root layout itself failed */}
               {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
-              <a className={`${s.btn} ${s.ghost}`} href="/">
+              <a className={buttonClass('secondary')} href="/">
                 {t(locale, 'errorPage.home')}
               </a>
             </>

@@ -9,6 +9,7 @@ import { tokens } from '@quart/ui-tokens';
 import wordmark from '@quart/ui-tokens/brand/wordmark.svg';
 import {
   Button,
+  buttonClass,
   CompanyStatusPill,
   type CompanyDisplayStatus,
   Field,
@@ -26,7 +27,6 @@ import type { BoardStatus } from '@/server/board';
 import { getRequestLocale } from '@/server/locale';
 import { LangSwitch } from '../(auth)/LangSwitch';
 import { StatusPage } from '../StatusPage';
-import status from '../status.module.css';
 import { DialogChoiceDemo, DialogDemo, ToastDemo, ToastSpecimen } from './demos';
 import { kitEnabled } from './enabled';
 import s from './kit.module.css';
@@ -578,18 +578,18 @@ export default async function Kit() {
       </header>
       <div className={s.pageFrame} id="status-404">
         <StatusPage
-          tag="404"
           code={t(locale, 'notFound.code')}
           title={t(locale, 'notFound.title')}
           body={t(locale, 'notFound.body')}
-          topRight={<LangSwitch locale={locale} />}
+          footer={<LangSwitch locale={locale} />}
           actions={
-            <Link className={status.btn} href="/login">
+            <Link className={buttonClass('primary')} href="/login">
               {t(locale, 'notFound.toLogin')}
             </Link>
           }
         />
       </div>
+      {/* the error page has no safe trigger in production: this frame is how it is checked */}
       <div className={s.pageFrame} id="status-error">
         <StatusPage
           title={t(locale, 'errorPage.title')}
@@ -597,10 +597,8 @@ export default async function Kit() {
           note={t(locale, 'errorPage.reference', { id: '3141592653' })}
           actions={
             <>
-              <button type="button" className={status.btn}>
-                {t(locale, 'errorPage.retry')}
-              </button>
-              <Link className={`${status.btn} ${status.ghost}`} href="/">
+              <Button variant="primary">{t(locale, 'errorPage.retry')}</Button>
+              <Link className={buttonClass('secondary')} href="/">
                 {t(locale, 'errorPage.home')}
               </Link>
             </>

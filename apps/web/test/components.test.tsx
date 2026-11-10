@@ -179,6 +179,43 @@ describe('Select', () => {
     expect(tags(out, 'option').map((o) => attr(o, 'value'))).toEqual(['a', 'b']);
     expect(tags(out, 'option')[1]).toContain('selected');
   });
+
+  it('ties a hint and an error to the select, like Field (the hint may hold markup)', () => {
+    const out = html(
+      <Select
+        label="Fuseau horaire"
+        id="tz"
+        options={[{ value: 'Africa/Tunis', label: 'Tunis' }]}
+        hint={
+          <>
+            Il est <b>14:32</b> à Tunis.
+          </>
+        }
+        error="Choisissez un fuseau horaire dans la liste."
+      />,
+    );
+    const [select] = tags(out, 'select');
+    expect(attr(select!, 'aria-invalid')).toBe('true');
+    expect(attr(select!, 'aria-describedby')).toBe('tz-hint tz-error');
+    expect(textOf(out, 'tz-hint')).toBe('Il est 14:32 à Tunis.');
+    expect(out).toMatch(/id="tz-hint"[^>]*>Il est <b>14:32<\/b> à Tunis\.</);
+    expect(textOf(out, 'tz-error')).toBe('Choisissez un fuseau horaire dans la liste.');
+    expect(out).toMatch(/<p id="tz-error"[^>]*role="alert"/);
+    // the error carries the triangle mark, as in Field
+    expect(out).toMatch(/id="tz-error"[^>]*><svg[^>]*data-icon="triangle"/);
+
+    const [plain] = tags(html(<Select label="Équipe" options={[]} />), 'select');
+    expect(attr(plain!, 'aria-invalid')).toBeUndefined();
+    expect(attr(plain!, 'aria-describedby')).toBeUndefined();
+  });
+
+  it('an invalid Select turns vermilion, and focus still wins', () => {
+    const all = rules(componentCss('Select.module.css'));
+    const invalid = all.findIndex((r) => r.selector.includes('[aria-invalid') && /border-color:\s*var\(--verm\)/.test(r.body));
+    const focus = all.findIndex((r) => r.selector.includes(':focus-visible'));
+    expect(invalid, 'an invalid rule').toBeGreaterThanOrEqual(0);
+    expect(invalid).toBeLessThan(focus);
+  });
 });
 
 describe('focus ring on Field and Select', () => {

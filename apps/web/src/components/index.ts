@@ -15,3 +15,4 @@ export { PERSON_PILL, StatusPill } from './StatusPill';
 export { Table, type TableCellProps, type TableProps, type TableRowProps } from './Table';
 export { Tabs, type TabItem } from './Tabs';
 export { Toast, type ToastProps } from './Toast';
+export { MarkMono, Wordmark } from './Wordmark';

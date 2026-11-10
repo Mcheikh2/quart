@@ -1,54 +1,12 @@
 import { and, eq, inArray } from 'drizzle-orm';
 import type { Viewer } from '@/server/auth/viewer';
 import type { Db } from '@/server/db/client';
-import { memberships, teamManagers, teamMembers, type Role } from '@/server/db/schema';
+import { memberships, teamManagers, teamMembers } from '@/server/db/schema';
 import { AppError } from '@/server/errors';
+import { RULES, roleCan, type Action } from '@/server/role-rules';
 
-export type Action =
-  | 'board.view'
-  | 'member.viewData'
-  | 'time.edit'
-  | 'approvals.decide'
-  | 'projects.manage'
-  | 'people.manage'
-  | 'settings.manage'
-  | 'billing.manage';
-
-/**
- * How a target membership is checked when one is given:
- * - visible: must be in visibleMembershipIds (self, managed team, or whole company)
- * - managedOrAll: owner/admin may act on anyone in the company; a manager only on
- *   members of their own teams (never themselves, even if they sit in their own team)
- * Role-only actions (no rule.target) still require a given target to be in the viewer's company.
- */
-type TargetRule = 'visible' | 'managedOrAll';
-
-interface Rule {
-  roles: readonly Role[];
-  target?: TargetRule;
-}
-
-const ALL: readonly Role[] = ['owner', 'admin', 'manager', 'employee'];
-
-/** Spec section 5, as data. */
-const RULES: Record<Action, Rule> = {
-  'board.view': { roles: ALL },
-  'member.viewData': { roles: ALL, target: 'visible' },
-  'time.edit': { roles: ['owner', 'admin'], target: 'visible' },
-  'approvals.decide': { roles: ['owner', 'admin', 'manager'], target: 'managedOrAll' },
-  'projects.manage': { roles: ['owner', 'admin', 'manager'] },
-  'people.manage': { roles: ['owner', 'admin'] },
-  'settings.manage': { roles: ['owner', 'admin'] },
-  'billing.manage': { roles: ['owner'] },
-};
-
-/**
- * Whether a role may take an action at all: no target, no I/O. For showing or hiding UI only;
- * the server still checks every request with assertCan.
- */
-export function roleCan(role: Role, action: Action): boolean {
-  return RULES[action].roles.includes(role);
-}
+// The role table lives in role-rules.ts (no I/O, so the browser's navigation can use it too).
+export { roleCan, type Action };
 
 /** Members (active or deactivated) of teams the viewer manages. Empty unless role is manager. */
 export async function managedMembershipIds(db: Db, viewer: Viewer): Promise<Set<string>> {
