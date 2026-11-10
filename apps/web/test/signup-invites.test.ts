@@ -71,10 +71,17 @@ describe('sign-up and invites', () => {
     expect(normalizeEmail('  Foo@Example.COM ')).toBe('foo@example.com');
   });
 
-  it('sign-up creates trial company', async () => {
+  it('sign-up creates an active company on the trial plan ending in 14 days', async () => {
     const res = await signUpCompany(db, { ...signUpInput, email: '  Owner@Example.com ' });
     const [company] = await db.select().from(companies).where(eq(companies.id, res.companyId));
-    expect(company!.status).toBe('trial');
+    expect(company).toMatchObject({
+      status: 'active',
+      plan: 'trial',
+      // unlimited during the trial; nothing billed yet
+      seats: null,
+      billingPeriod: null,
+      statusChangedAt: null,
+    });
     expect(company!.trialEndsAt!.getTime()).toBe(T0.getTime() + 14 * DAY);
     const [m] = await db.select().from(memberships).where(eq(memberships.id, res.membershipId));
     expect(m!.role).toBe('owner');

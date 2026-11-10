@@ -132,7 +132,8 @@ export async function getMe(db: Db, viewer: Viewer): Promise<MeResponse> {
       id: row.companyId,
       name: row.companyName,
       timezone: row.timezone,
-      status: row.status,
+      // never 'trial' any more: the trial is the plan, which `me` doesn't carry
+      status: row.status satisfies Exclude<MeResponse['company']['status'], 'trial'>,
       tracking: {
         // the table's CHECK keeps this within 0-3
         screenshotsPer10Min: row.screenshotsPer10Min as TrackingSettings['screenshotsPer10Min'],

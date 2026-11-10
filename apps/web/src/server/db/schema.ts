@@ -21,7 +21,14 @@ import type { IsoWeekday } from '@quart/shared';
 /* ---------- enums ---------- */
 
 export const ROLES = ['owner', 'admin', 'manager', 'employee'] as const;
-export const COMPANY_STATUSES = ['trial', 'active', 'read_only', 'suspended'] as const;
+/**
+ * What the seller lets the company do. Read-only and suspended companies can't track. The trial
+ * is no longer a status (migration 0002): it is the plan, so a company on trial is `active`.
+ */
+export const COMPANY_STATUSES = ['active', 'read_only', 'suspended'] as const;
+/** What the company is on. `paid` and `billing_period` are only stored until billing (Plan 5). */
+export const COMPANY_PLANS = ['trial', 'paid', 'free'] as const;
+export const BILLING_PERIODS = ['monthly', 'yearly'] as const;
 export const ENTRY_SOURCES = ['desktop', 'extension', 'manual'] as const;
 export const MEMBERSHIP_STATUSES = ['active', 'deactivated'] as const;
 export const SCHEDULE_SCOPES = ['company', 'team', 'member'] as const;
@@ -37,6 +44,8 @@ export const ENTRY_CLOSE_REASONS = ['device', 'takeover', 'status'] as const;
 
 export type Role = (typeof ROLES)[number];
 export type CompanyStatus = (typeof COMPANY_STATUSES)[number];
+export type CompanyPlan = (typeof COMPANY_PLANS)[number];
+export type BillingPeriod = (typeof BILLING_PERIODS)[number];
 export type EntrySource = (typeof ENTRY_SOURCES)[number];
 export type MembershipStatus = (typeof MEMBERSHIP_STATUSES)[number];
 export type ScheduleScope = (typeof SCHEDULE_SCOPES)[number];
@@ -46,6 +55,8 @@ export type EntryCloseReason = (typeof ENTRY_CLOSE_REASONS)[number];
 
 export const roleEnum = pgEnum('role', ROLES);
 export const companyStatusEnum = pgEnum('company_status', COMPANY_STATUSES);
+export const companyPlanEnum = pgEnum('company_plan', COMPANY_PLANS);
+export const billingPeriodEnum = pgEnum('billing_period', BILLING_PERIODS);
 export const entrySourceEnum = pgEnum('entry_source', ENTRY_SOURCES);
 export const membershipStatusEnum = pgEnum('membership_status', MEMBERSHIP_STATUSES);
 export const scheduleScopeEnum = pgEnum('schedule_scope', SCHEDULE_SCOPES);
@@ -68,8 +79,16 @@ export const companies = pgTable(
     id: id(),
     name: text('name').notNull(),
     timezone: text('timezone').notNull().default('Europe/Paris'),
-    status: companyStatusEnum('status').notNull().default('trial'),
+    status: companyStatusEnum('status').notNull().default('active'),
+    /** When the seller last changed `status`; null until then. Work ending by then still counts. */
+    statusChangedAt: ts('status_changed_at'),
+    plan: companyPlanEnum('plan').notNull().default('trial'),
+    /** Set at sign-up; for older companies, backfilled as created + 14 days (migration 0002). */
     trialEndsAt: ts('trial_ends_at'),
+    /** The cap on active members plus pending invites. Null is unlimited (the trial's default). */
+    seats: integer('seats'),
+    /** Monthly or yearly, stored only until billing (Plan 5). */
+    billingPeriod: billingPeriodEnum('billing_period'),
     screenshotsPer10Min: integer('screenshots_per_10_min').notNull().default(1),
     blurScreenshots: boolean('blur_screenshots').notNull().default(false),
     idleMinutes: integer('idle_minutes').notNull().default(5),
@@ -85,6 +104,9 @@ export const companies = pgTable(
       'companies_screenshot_retention_days_range',
       sql`${t.screenshotRetentionDays} between 7 and 730`,
     ),
+    check('companies_seats_positive', sql`${t.seats} is null or ${t.seats} >= 1`),
+    // the free plan always has a seller-set number of seats
+    check('companies_free_has_seats', sql`${t.plan} <> 'free' or ${t.seats} is not null`),
   ],
 );
 

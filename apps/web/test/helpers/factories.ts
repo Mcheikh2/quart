@@ -3,6 +3,7 @@ import type { Viewer } from '@/server/auth/viewer';
 import type { Db } from '@/server/db/client';
 import type { Role } from '@/server/db/schema';
 
+/** A company with the database defaults unless overridden: `active`, on the trial plan, no seat cap. */
 export async function insertCompany(
   db: Db,
   over: Partial<typeof companies.$inferInsert> = {},

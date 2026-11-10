@@ -117,7 +117,7 @@ describe('api routes', () => {
     expect(me).toMatchObject({
       user: { id: user.id, name: 'Sara', email: 'sara@example.com', locale: 'fr' },
       membership: { id: membership.id, role: 'employee' },
-      company: { id: company.id, name: 'Atlas', status: 'trial' },
+      company: { id: company.id, name: 'Atlas', status: 'active' },
       projects: [{ id: project.id, name: 'Website', tasks: [] }],
     });
     const [session] = await db.select().from(sessions);

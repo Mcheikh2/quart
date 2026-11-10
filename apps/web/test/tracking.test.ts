@@ -309,8 +309,8 @@ describe('tracking', () => {
         );
       }
       expect(await db.select().from(timeEntries)).toHaveLength(0);
-      // trial and active companies track
-      await upsertEntry(db, { ...viewer, companyStatus: 'trial' }, randomUUID(), entry(), NOW);
+      // an active company tracks, on any plan: the trial is a plan now, not a status
+      await upsertEntry(db, { ...viewer, companyStatus: 'active' }, randomUUID(), entry(), NOW);
     });
 
     it('a read-only or suspended company can still stop a running timer, and only that', async () => {
@@ -1184,7 +1184,7 @@ describe('tracking', () => {
           id: company.id,
           name: 'Atlas',
           timezone: 'Europe/Paris',
-          status: 'trial',
+          status: 'active',
           tracking: {
             screenshotsPer10Min: 1,
             blurScreenshots: false,

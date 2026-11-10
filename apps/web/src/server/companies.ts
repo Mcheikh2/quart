@@ -53,7 +53,9 @@ export async function signUpCompany(
       .values({
         name: companyName,
         timezone: input.timezone,
-        status: 'trial',
+        // the trial is the plan; seats stay null (unlimited) until the seller sets a cap
+        status: 'active',
+        plan: 'trial',
         trialEndsAt: new Date(input.now.getTime() + TRIAL_DAYS * DAY_MS),
       })
       .returning({ id: companies.id });

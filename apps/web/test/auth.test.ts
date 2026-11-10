@@ -77,7 +77,7 @@ describe('auth', () => {
       membershipId: membership.id,
       companyId: company.id,
       role: 'manager',
-      companyStatus: 'trial',
+      companyStatus: 'active',
     });
   });
 

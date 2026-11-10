@@ -1,8 +1,9 @@
+import type { CompanyDisplayStatus } from '@/server/company-status';
 import type { IconName } from './Icon';
 import { Pill, type PillTone } from './Pill';
 
-/** What the seller sees of a company's state. Lives here until the company status module exists. */
-export type CompanyDisplayStatus = 'trial' | 'active' | 'read_only' | 'suspended';
+/** What the seller sees of a company's state: `displayStatus()` derives it from status and plan. */
+export type { CompanyDisplayStatus };
 
 /** A company's status as a shape and a tint (spec §3.4). */
 export const COMPANY_PILL: Record<CompanyDisplayStatus, { icon: IconName; tone: PillTone }> = {

@@ -15,6 +15,13 @@
       "when": 1794321530021,
       "tag": "0001_entry_closed_reason",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1794342967361,
+      "tag": "0002_company_plan_seats",
+      "breakpoints": true
     }
   ]
 }

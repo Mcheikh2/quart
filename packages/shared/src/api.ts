@@ -50,6 +50,12 @@ export interface MeResponse {
     id: string;
     name: string;
     timezone: string;
+    /**
+     * Whether the company may track: `read_only` and `suspended` can't. The server no longer
+     * sends `'trial'` (Plan 3): the trial is now the company's plan, so a company on trial is
+     * `'active'`. The member stays because desktops built before Plan 3 know it and handle it as
+     * a company that tracks, so clients keep accepting it.
+     */
     status: 'trial' | 'active' | 'read_only' | 'suspended';
     tracking: TrackingSettings;
   };

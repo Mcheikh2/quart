@@ -1,4 +1,4 @@
-import { getTableColumns, getTableName, is } from 'drizzle-orm';
+import { eq, getTableColumns, getTableName, is } from 'drizzle-orm';
 import { PgTable } from 'drizzle-orm/pg-core';
 import { afterEach, describe, expect, it } from 'vitest';
 import { closeDb, type Db } from '@/server/db/client';
@@ -110,6 +110,26 @@ describe('data model', () => {
     const { db } = await seed();
     expect(
       await pgCode(db.insert(schema.companies).values({ name: 'X', screenshotsPer10Min: 4 })),
+    ).toBe('23514');
+  });
+
+  it('CHECK: seats must be >= 1 and a free plan needs seats', async () => {
+    const { db } = await seed();
+    const insert = (over: Partial<typeof schema.companies.$inferInsert>) =>
+      pgCode(db.insert(schema.companies).values({ name: 'X', ...over }));
+    expect(await insert({ seats: 0 })).toBe('23514');
+    expect(await insert({ seats: -2 })).toBe('23514');
+    expect(await insert({ plan: 'free' })).toBe('23514');
+    expect(await insert({ plan: 'free', seats: 0 })).toBe('23514');
+    // null seats is unlimited on a trial or paid plan; the free plan always has a number
+    expect(await insert({ plan: 'trial', seats: null })).toBeUndefined();
+    expect(await insert({ plan: 'paid', billingPeriod: 'yearly' })).toBeUndefined();
+    expect(await insert({ plan: 'paid', seats: 1 })).toBeUndefined();
+    expect(await insert({ plan: 'free', seats: 5 })).toBeUndefined();
+    // and an update can't take a free company's seats away
+    const [free] = await db.insert(schema.companies).values({ name: 'F', plan: 'free', seats: 3 }).returning();
+    expect(
+      await pgCode(db.update(schema.companies).set({ seats: null }).where(eq(schema.companies.id, free!.id))),
     ).toBe('23514');
   });
 
