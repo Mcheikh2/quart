@@ -1343,6 +1343,9 @@ export class Tracker {
       } catch (e) {
         this.onRequestError(e, 'Heartbeat failed')
       }
+      // "Starting one elsewhere stops this one" (spec 4.1): learnt within a minute, not at the
+      // next refused block. One GET while a timer runs here and the server answers.
+      if (this.online) await session.timer.reconcile().catch((e: unknown) => this.log('Reconcile failed', e))
     }
     await this.refreshSummary()
   }

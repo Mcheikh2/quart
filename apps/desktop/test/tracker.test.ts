@@ -941,6 +941,41 @@ describe('Tracker: sync events', () => {
     expect(hook.active).toBe(false)
   })
 
+  it('a timer started on another device stops this one within a minute, the idle prompt open or not', async () => {
+    const office = (start: string): EntryDto => ({ id: E9, projectId: P2, taskId: null, startedAt: iso(start), endedAt: null, source: 'desktop', workDay: DAY })
+    const takeOver = (entryId: string, start: string) => {
+      client.entries.set(entryId, { ...client.entries.get(entryId)!, endedAt: iso(start) })
+      client.entries.set(E9, office(start))
+    }
+    const tr = await boot()
+    await tr.startTimer(P1, null)
+    const e1 = (tr.view().timer as { entryId: string }).entryId
+    await workUntil('09:02:10')
+    takeOver(e1, '09:02:10')
+    const runningCalls = client.running.mock.calls.length
+    await workUntil('09:03:05') // the minute tick at 09:03
+    expect(client.running.mock.calls.length).toBeGreaterThan(runningCalls)
+    expect(tr.view().timer.status).toBe('stopped')
+    expect(tr.view().notices.map((n) => n.kind)).toEqual(['other_device'])
+    expect(hook.active).toBe(false)
+    // No reconcile while stopped: one GET a minute only while a timer runs here.
+    const stoppedCalls = client.running.mock.calls.length
+    await until('09:10:00')
+    expect(client.running.mock.calls.length).toBe(stoppedCalls)
+
+    // With the idle prompt open: it closes as discarded, the stop at its start.
+    client.entries.delete(E9)
+    await tr.startTimer(P1, null)
+    const e2 = (tr.view().timer as { entryId: string }).entryId
+    await workUntil('09:11:00')
+    await until('09:17:00')
+    expect(tr.view().idlePrompt).toEqual({ idleSince: iso('09:11:00') })
+    takeOver(e2, '09:17:00')
+    await until('09:18:30')
+    expect(tr.view()).toMatchObject({ timer: { status: 'stopped' }, idlePrompt: null })
+    expect(upserts().filter((u) => u.id === e2).map((u) => u.endedAt)).toEqual([null, iso('09:11:00')])
+  })
+
   it('company_read_only event stops the timer and shows a notice', async () => {
     const tr = await boot()
     await tr.startTimer(P1, null)
@@ -1009,18 +1044,18 @@ describe('Tracker: screenshot deletion', () => {
     await until('09:31:00') // a quiet minute and a half: the 09:20 block still waits
     expect(lastBlocks().has(iso('09:20:00'))).toBe(false)
     expect(tr.view().lastShot?.id).toBe(S1)
-    client.deleteScreenshot.mockResolvedValue({
-      removedSeconds: 600,
-      entries: [
-        { id: e1, projectId: P1, taskId: null, startedAt: iso('09:00:00'), endedAt: iso('09:10:00'), source: 'desktop', workDay: DAY },
-        { id: E9, projectId: P1, taskId: null, startedAt: iso('09:20:00'), endedAt: null, source: 'desktop', workDay: DAY },
-      ],
-      deletedEntryIds: [],
-      runningEntryId: E9,
+    const head: EntryDto = { id: e1, projectId: P1, taskId: null, startedAt: iso('09:00:00'), endedAt: iso('09:10:00'), source: 'desktop', workDay: DAY }
+    const tail: EntryDto = { id: E9, projectId: P1, taskId: null, startedAt: iso('09:20:00'), endedAt: null, source: 'desktop', workDay: DAY }
+    client.deleteScreenshot.mockImplementation(async () => {
+      // Like the server: the slot [09:10, 09:20) is cut out, E1 ends at 09:10, E9 runs from 09:20.
+      client.entries.set(e1, head)
+      client.entries.set(E9, tail)
+      return { removedSeconds: 600, entries: [head, tail], deletedEntryIds: [], runningEntryId: E9 }
     })
     const upsertsBefore = client.upsertEntry.mock.calls.length
     const blockCallsBefore = client.blockCalls.length
-    const runningCalls = client.running.mock.calls.length
+    // A repair by the engine fetches the old entry as stored (the minute's reconcile doesn't, here).
+    const getEntryCalls = client.getEntry.mock.calls.length
 
     expect(await tr.deleteScreenshot(S1)).toEqual({ ok: true })
     expect(client.deleteScreenshot).toHaveBeenCalledWith(S1)
@@ -1032,7 +1067,7 @@ describe('Tracker: screenshot deletion', () => {
     // The block that waited goes to the new entry the first time: nothing for the engine to repair.
     const sent20 = client.blockCalls.flatMap((c) => c.blocks).filter((b) => b.blockStart === iso('09:20:00'))
     expect(sent20).toEqual([expect.objectContaining({ entryId: E9, trackedSeconds: 600 })])
-    expect(client.running).toHaveBeenCalledTimes(runningCalls)
+    expect(client.getEntry).toHaveBeenCalledTimes(getEntryCalls)
     expect(upserts().at(-1)).toMatchObject({ id: E9, startedAt: iso('09:20:00'), endedAt: iso('09:32:00') })
     // Nothing more was sent for the old entry or the deleted slot.
     expect(upserts().slice(upsertsBefore).filter((u) => u.id === e1)).toEqual([])
