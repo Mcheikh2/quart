@@ -74,6 +74,7 @@ export class Outbox {
   private state: OutboxState
   private acceptedSet: ReadonlySet<string>
   private pending: Promise<void> = Promise.resolve()
+  private closed = false
 
   private constructor(
     private readonly file: string,
@@ -176,12 +177,25 @@ export class Outbox {
     }, opts.acceptedEntryIds)
   }
 
+  /**
+   * Lets the changes already asked for finish, then refuses every later one (they reject). For
+   * a queue whose file is about to be set aside or replaced: nothing writes it again.
+   */
+  close(): Promise<void> {
+    const done = this.pending.then(() => {
+      this.closed = true
+    })
+    this.pending = done
+    return done
+  }
+
   /** Runs one change after the previous ones; memory follows the disk only once the write is done. */
   private commit(
     change: (ops: readonly OutboxOp[]) => readonly OutboxOp[] | null,
     acceptedEntryIds: readonly string[] = [],
   ): Promise<void> {
     const run = async () => {
+      if (this.closed) throw new Error('Outbox: closed')
       const changed = change(this.ops)
       if (changed === null && acceptedEntryIds.length === 0) return
       const accepted = remember(this.state.accepted, acceptedEntryIds)

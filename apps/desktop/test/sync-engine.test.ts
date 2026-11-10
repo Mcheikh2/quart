@@ -253,6 +253,29 @@ describe('SyncEngine', () => {
     expect(client.upsertEntry).toHaveBeenCalledTimes(1)
   })
 
+  it('a 401 or read-only answer to a request sent before resume() does not pause the engine again', async () => {
+    for (const refusal of [new QuartApiError(401, 'unauthorized'), new QuartApiError(403, 'company_read_only')]) {
+      const { outbox, client, engine, events } = await setup({ outbox: await Outbox.open(join(dir, `${refusal.status}.json`)) })
+      await outbox.enqueue(entryOp(E1))
+      let answer!: () => void
+      client.upsertEntry.mockImplementationOnce(
+        () =>
+          new Promise((_, reject) => {
+            answer = () => reject(refusal)
+          }),
+      )
+      const sent = engine.tick() // under the session that is ending
+      await vi.waitFor(() => expect(client.upsertEntry).toHaveBeenCalled())
+      engine.resume() // a new sign-in (or the company can write again)
+      answer()
+      expect(await sent).toBe('backoff')
+      expect(events).toEqual([])
+      // Still running: the op goes out again at once, under the new session.
+      expect(await engine.tick()).toBe('progress')
+      expect(outbox.size()).toBe(0)
+    }
+  })
+
   describe('entry ops', () => {
     it('entry_closed drops op and reconciles', async () => {
       const { outbox, client, engine, events } = await setup()

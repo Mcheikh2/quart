@@ -176,6 +176,21 @@ describe('TimerService', () => {
     expect((await r.reconcile()).status).toBe('running')
   })
 
+  it('detach(): the previous session’s service changes nothing any more', async () => {
+    const t = await make(RUNNING)
+    const seen: TimerState[] = []
+    t.onChange((s) => seen.push(s))
+    let answer!: (r: RunningEntryResponse) => void
+    client.running.mockReturnValue(new Promise((res) => (answer = res)))
+    const late = t.reconcile() // in flight when another person signs in
+    t.detach()
+    answer({ entry: dto(E2, { source: 'extension' }) })
+    await late
+    expect(saved).toEqual([]) // timer.json is the next person's now
+    expect(seen).toEqual([])
+    expect(t.state()).toEqual(RUNNING)
+  })
+
   it('heartbeat posts only while running and ignores network errors', async () => {
     const t = await make()
     await t.heartbeat()

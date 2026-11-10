@@ -1259,6 +1259,95 @@ describe('Tracker: accounts', () => {
     expect(tr.view().locale).toBe('fr')
   })
 
+  describe('answers to a finished session (session epoch)', () => {
+    const gate = <T,>() => {
+      let open!: (v: T) => void
+      const p = new Promise<T>((r) => {
+        open = r
+      })
+      return { p, open }
+    }
+    const summaryOf = (worked: number): OwnSummary => ({ today: { workDay: DAY, workedSeconds: worked, activity: 0.5 }, week: { workedSeconds: worked } })
+    const sarasShot: ScreenshotDto = {
+      id: S1,
+      blockStart: iso('09:00:00'),
+      takenAt: iso('09:05:00'),
+      blurred: false,
+      thumbUrl: 'https://store.test/sara',
+      deletable: true,
+    }
+
+    it("Sara's late me, summary and screenshot list never reach Noa's session", async () => {
+      allowedLogs = [/previous queue was moved/]
+      const tr = await boot()
+      await tr.startTimer(P1, null)
+      await work(MIN)
+      const lateMe = gate<MeResponse>()
+      const lateSummary = gate<OwnSummary>()
+      client.me.mockImplementationOnce(() => lateMe.p)
+      client.ownSummary.mockImplementationOnce(() => lateSummary.p)
+      power.emit('suspend')
+      power.emit('resume') // refreshes `me`: in flight
+      const summaries = client.ownSummary.mock.calls.length
+      await tr.stop() // fetches the summary after the stop: in flight
+      await vi.waitFor(() => expect(client.ownSummary.mock.calls.length).toBe(summaries + 1))
+      await tr.signOut()
+
+      client.me.mockResolvedValue(meOf(U2))
+      client.ownSummary.mockResolvedValue(summaryOf(1200))
+      expect(await tr.signIn('noa@demo.quart', 'pw')).toEqual({ ok: true })
+      await vi.waitFor(() => expect(tr.view().today.workedSeconds).toBe(1200))
+      // Sara's answers land now, under Noa.
+      client.listScreenshots.mockResolvedValue([sarasShot])
+      lateMe.open({ ...meOf(U1), company: { ...meOf(U1).company, name: 'Sara Co' } })
+      lateSummary.open(summaryOf(9999))
+      await tr.settled()
+      expect(tr.view()).toMatchObject({ user: { name: 'Noa' }, company: { name: 'Demo' }, lastShot: null })
+      expect(tr.view().today.workedSeconds).toBe(1200)
+    })
+
+    it("a late 401 for the previous token neither signs the next session out nor deletes its token", async () => {
+      const tr = await boot()
+      await tr.startTimer(P1, null)
+      await work(MIN)
+      const late = gate<void>()
+      client.heartbeat.mockImplementationOnce(async () => {
+        await late.p
+        throw new QuartApiError(401, 'unauthorized')
+      })
+      const minute = time.fire(MIN) // the heartbeat is in flight
+      await vi.waitFor(() => expect(client.heartbeat).toHaveBeenCalled())
+      await tr.signOut()
+      expect(await tr.signIn('sara@demo.quart', 'pw')).toEqual({ ok: true })
+      late.open()
+      await minute
+      await tr.settled()
+      expect(tr.view().signedIn).toBe(true)
+      expect(tokens.value).toBe('tok-sara@demo.quart')
+      expect(tr.view().notices.map((n) => n.kind)).not.toContain('signed_out')
+    })
+
+    it("the previous person's timer never writes over the next person's timer.json", async () => {
+      allowedLogs = [/previous queue was moved/]
+      const tr = await boot()
+      const late = gate<{ entry: EntryDto | null }>()
+      client.running.mockImplementationOnce(() => late.p)
+      power.emit('suspend')
+      power.emit('resume') // Sara's reconcile: in flight
+      await vi.waitFor(() => expect(client.running).toHaveBeenCalled())
+      await tr.signOut()
+      client.me.mockResolvedValue(meOf(U2))
+      expect(await tr.signIn('noa@demo.quart', 'pw')).toEqual({ ok: true })
+      await tr.startTimer(P1, null)
+      // Sara's answer: her timer runs on another computer.
+      late.open({ entry: { id: E9, projectId: P1, taskId: null, startedAt: iso('08:00:00'), endedAt: null, source: 'extension', workDay: DAY } })
+      await tr.settled()
+      expect(JSON.parse(await readFile(join(dir, 'timer.json'), 'utf8'))).toMatchObject({ status: 'running', projectId: P1 })
+      expect(tr.view().timer.status).toBe('running')
+      expect(tr.view().notices).toEqual([])
+    })
+  })
+
   it('a failed sign-in returns a translated error', async () => {
     const tr = await boot({ signedOut: true })
     client.deviceLogin.mockRejectedValue(new QuartApiError(401, 'unauthorized'))

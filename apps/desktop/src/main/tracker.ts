@@ -257,6 +257,12 @@ export class Tracker {
   private cacheWrite: Promise<void> = Promise.resolve()
   private session: Session | null = null
   private signedIn = false
+  /**
+   * The session epoch: it moves on at every sign-out and sign-in. Every request path takes it
+   * before it awaits and drops the answer, or the error (a 401 included), once it has moved: a
+   * late answer for the previous person (or the previous token) never acts on the next session.
+   */
+  private epoch = 0
   private readOnly = false
   private online = true
   /** The company's settings as last fetched. */
@@ -453,6 +459,8 @@ export class Tracker {
       if (code === 'invalid_credentials') return this.failure('auth.invalid', code)
       return this.failure('auth.generic', code)
     }
+    // A new session: answers to anything asked before this point are ignored from now on.
+    this.epoch++
     try {
       // Writes still in flight must land before the outbox may be moved aside. Not `settled()`:
       // a server sign-out queued behind this sign-in is one of the background tasks.
@@ -542,14 +550,17 @@ export class Tracker {
   async deleteScreenshot(id: string): Promise<BridgeResult> {
     const session = this.session
     if (!this.signedIn || !session) return this.failure('auth.generic', 'generic')
+    const epoch = this.epoch
     session.engine.wake()
     await this.pumpSync()
+    if (epoch !== this.epoch) return this.failure('auth.generic', 'generic')
     if (session.outbox.size() > 0) {
       return this.online
         ? this.failure('desktop.error.deleteSyncPending', 'sync_pending')
         : this.failure('desktop.error.deleteOffline', 'offline')
     }
     const slot = await this.slotOf(id)
+    if (epoch !== this.epoch) return this.failure('auth.generic', 'generic')
     const provisional = slot !== null && !this.deletedSlots.has(slot)
     // Held from now on: a block of the slot flushed while the request runs must not be sent.
     if (slot !== null) this.deletedSlots.add(slot)
@@ -559,8 +570,10 @@ export class Tracker {
       if (!res || typeof res !== 'object') throw new QuartNetworkError('Unexpected answer from the server')
     } catch (e) {
       if (provisional) this.deletedSlots.delete(slot)
-      return this.deleteFailure(e)
+      return this.deleteFailure(e, epoch)
     }
+    // The session ended meanwhile: the next one learns the deletion from the server itself.
+    if (epoch !== this.epoch) return this.failure('auth.generic', 'generic')
     try {
       await this.applyDeletion(res, slot)
     } catch (e) {
@@ -633,14 +646,17 @@ export class Tracker {
     const shot = this.screenshots.find((s) => sameId(s.id, id))
     if (!shot) return null
     if (this.thumb && sameId(this.thumb.id, shot.id)) return this.thumb.url
+    const epoch = this.epoch
     try {
       const link = new URL(shot.thumbUrl)
       if (link.protocol !== 'https:' && link.protocol !== 'http:') return null
       const { contentType, bytes } = await fetchImage(link.href)
+      // Asked for by the previous session: never shown to the next person.
+      if (epoch !== this.epoch || !this.signedIn) return null
       const type = contentType.split(';')[0]!.trim().toLowerCase()
       if (!THUMB_TYPES.has(type) || bytes.byteLength === 0 || bytes.byteLength > MAX_THUMB_BYTES) return null
       const url = `data:${type};base64,${Buffer.from(bytes).toString('base64')}`
-      if (this.signedIn) this.thumb = { id: shot.id, url }
+      this.thumb = { id: shot.id, url }
       return url
     } catch {
       // A missing thumbnail only leaves the drawn placeholder in the window.
@@ -761,7 +777,10 @@ export class Tracker {
       outbox,
       client: this.net,
       clock,
-      onEvent: (e) => void this.syncEvents.push(e),
+      // Only this session's engine reports to the tracker (a previous person's never does).
+      onEvent: (e) => {
+        if (this.session?.engine === engine) this.syncEvents.push(e)
+      },
       readFile: (p) => this.fs.readFile(p),
       removeFile: (p) => removeWithRetry(this.fs, p),
     })
@@ -773,6 +792,10 @@ export class Tracker {
   private async switchPerson(previousUserId: string): Promise<void> {
     const old = this.session!
     old.off()
+    // A reconcile of the previous person's timer still in flight must not write timer.json (the
+    // next person's now), nor the outbox file once it is set aside.
+    old.timer.detach()
+    await old.outbox.close()
     const file = join(this.deps.dataDir, OUTBOX_FILE)
     if (old.outbox.size() > 0) {
       const stamp = iso(this.nowMs()).replace(/[:.]/g, '-')
@@ -823,6 +846,8 @@ export class Tracker {
 
   /** Signed out: stop the timer (queued), keep the queue, stop every loop, forget the token. */
   private async endSession(drain: boolean): Promise<void> {
+    // Answers to the session's requests still in flight (me, the summary, a heartbeat) are ignored.
+    this.epoch++
     await this.stopTimer()
     await this.settleBlocks(true)
     if (drain) await this.drain(SIGN_OUT_DRAIN_MS)
@@ -1336,16 +1361,19 @@ export class Tracker {
   private async minuteTick(): Promise<void> {
     const session = this.session
     if (!this.signedIn || !session) return
+    const epoch = this.epoch
     if (session.timer.state().status === 'running' && this.suspendedAt === null) {
       this.markAlive(this.prompt ? this.prompt.idleSince : this.nowMs())
       try {
         await session.timer.heartbeat()
       } catch (e) {
-        this.onRequestError(e, 'Heartbeat failed')
+        this.onRequestError(e, 'Heartbeat failed', epoch)
       }
+      if (epoch !== this.epoch) return
       // "Starting one elsewhere stops this one" (spec 4.1): learnt within a minute, not at the
       // next refused block. One GET while a timer runs here and the server answers.
       if (this.online) await session.timer.reconcile().catch((e: unknown) => this.log('Reconcile failed', e))
+      if (epoch !== this.epoch) return
     }
     await this.refreshSummary()
   }
@@ -1606,8 +1634,10 @@ export class Tracker {
   private async slotOf(id: string): Promise<number | null> {
     let shot = this.screenshots.find((s) => sameId(s.id, id))
     if (!shot && this.summary) {
+      const epoch = this.epoch
       try {
         const list = await this.net.listScreenshots(this.summary.data.today.workDay)
+        if (epoch !== this.epoch) return null
         if (Array.isArray(list)) this.screenshots = list
         shot = this.screenshots.find((s) => sameId(s.id, id))
       } catch {
@@ -1676,18 +1706,20 @@ export class Tracker {
     await this.removeFiles(removed)
   }
 
-  private deleteFailure(e: unknown): BridgeResult {
+  private deleteFailure(e: unknown, epoch: number): BridgeResult {
+    // An answer to the previous session acts on nothing.
+    if (epoch !== this.epoch) return this.failure('auth.generic', 'generic')
     if (e instanceof QuartNetworkError) return this.failure('desktop.error.deleteOffline', 'offline')
     if (e instanceof QuartApiError) {
       if (e.status === 401) {
-        this.bg(this.onSignedOutByServer())
+        this.bg(this.onSignedOutByServer(epoch))
         return this.failure('desktop.notice.signedOut.body', 'generic')
       }
       if (e.code === 'screenshot_block_open') return this.failure('desktop.error.deleteBlockOpen', 'block_open')
       if (e.code === 'screenshot_locked') return this.failure('desktop.error.deleteLocked', 'locked')
       if (e.status === 404) {
         // Maybe this device's own earlier DELETE whose answer was lost: adopt the server's timer (api.ts).
-        this.bg(this.adoptServerRunning())
+        this.bg(this.adoptServerRunning(epoch))
         return this.failure('desktop.error.deleteNotFound', 'not_found')
       }
     }
@@ -1695,17 +1727,19 @@ export class Tracker {
     return this.failure('auth.generic', 'generic')
   }
 
-  private async adoptServerRunning(): Promise<void> {
+  private async adoptServerRunning(epoch: number): Promise<void> {
     const session = this.session
     const cur = session?.timer.state()
     if (!session || cur?.status !== 'running') return
     const { entry } = await this.net.running()
+    if (epoch !== this.epoch) return
     if (entry === null || entry === undefined) {
       await session.timer.reconcile()
       return
     }
     // The earlier DELETE cut the running entry: its stored end tells its tail from another machine's timer.
     const staleEntry = await this.net.getEntry(cur.entryId).catch(() => null)
+    if (epoch !== this.epoch) return
     await session.timer.onSyncEvent({ type: 'running_adopted', staleEntryId: cur.entryId, entry, staleEntry })
   }
 
@@ -1727,6 +1761,7 @@ export class Tracker {
           for (let i = 0; i < MAX_OPS_PER_PUMP; i++) {
             const session = this.session
             if (!this.signedIn || !session || this.disposed) return
+            const epoch = this.epoch
             let result: TickResult
             try {
               result = await session.engine.tick()
@@ -1734,7 +1769,7 @@ export class Tracker {
               this.log('Sync failed', e)
               result = 'backoff'
             }
-            await this.applySyncEvents()
+            await this.applySyncEvents(epoch)
             if (result !== 'progress') break
           }
         } while (this.pumpAgain)
@@ -1757,8 +1792,9 @@ export class Tracker {
   /**
    * Applies what one sync tick reported. Timer events go to the timer as one batch (the
    * transient "stopped" between them is never acted on); the rest run after, outside the pump.
+   * A sign-out or read-only answer to a tick sent under a previous session (`epoch`) is ignored.
    */
-  private async applySyncEvents(): Promise<void> {
+  private async applySyncEvents(epoch: number): Promise<void> {
     const events = this.syncEvents.splice(0)
     if (events.length === 0) return
     const timer = this.session?.timer
@@ -1778,10 +1814,11 @@ export class Tracker {
         this.applyState()
       }
     }
+    const current = epoch === this.epoch
     for (const e of events) {
       if (e.type === 'dropped') this.addNotice('dropped', e.count)
-      else if (e.type === 'company_read_only') this.bg(this.onReadOnly())
-      else if (e.type === 'signed_out') this.bg(this.onSignedOutByServer())
+      else if (e.type === 'company_read_only' && current) this.bg(this.onReadOnly())
+      else if (e.type === 'signed_out' && current) this.bg(this.onSignedOutByServer(epoch))
     }
     this.emitView()
   }
@@ -1809,17 +1846,23 @@ export class Tracker {
     this.addNotice(kind)
   }
 
-  private async onSignedOutByServer(): Promise<void> {
-    if (!this.signedIn) return
+  /** The server closed the session `epoch` (a 401). Never the next one: a late 401 is for the old token. */
+  private async onSignedOutByServer(epoch: number): Promise<void> {
+    if (!this.signedIn || epoch !== this.epoch) return
     this.addNotice('signed_out')
     await this.account('signOut', async () => {
-      if (this.signedIn) await this.endSession(false)
+      // A sign-out or sign-in in between already ended that session.
+      if (this.signedIn && epoch === this.epoch) await this.endSession(false)
     })
   }
 
-  /** 401 anywhere signs out; 403 company_read_only stops; offline is expected; the rest is logged. */
-  private onRequestError(e: unknown, what: string): void {
-    if (e instanceof QuartApiError && e.status === 401) this.bg(this.onSignedOutByServer())
+  /**
+   * 401 anywhere signs out; 403 company_read_only stops; offline is expected; the rest is logged.
+   * An error answered to a previous session (`epoch`) acts on nothing.
+   */
+  private onRequestError(e: unknown, what: string, epoch: number): void {
+    if (epoch !== this.epoch) return
+    if (e instanceof QuartApiError && e.status === 401) this.bg(this.onSignedOutByServer(epoch))
     else if (e instanceof QuartApiError && e.status === 403 && (e.code === 'company_read_only' || e.code === 'company_suspended')) {
       this.bg(this.onReadOnly())
     }
@@ -1842,15 +1885,17 @@ export class Tracker {
 
   private async refreshMe(): Promise<void> {
     if (!this.signedIn) return
+    const epoch = this.epoch
     try {
       const me = await this.net.me()
-      if (!this.signedIn || !me || typeof me !== 'object' || !me.company) return
+      // The previous person's projects and settings never reach the next one.
+      if (epoch !== this.epoch || !this.signedIn || !me || typeof me !== 'object' || !me.company) return
       this.cache = { ...this.cache, me }
       this.saveCache()
       this.applyMe(me)
       if (isReadOnly(me)) await this.onReadOnly()
     } catch (e) {
-      this.onRequestError(e, 'Settings refresh failed')
+      this.onRequestError(e, 'Settings refresh failed', epoch)
     }
   }
 
@@ -1875,17 +1920,21 @@ export class Tracker {
 
   private async refreshSummary(): Promise<void> {
     if (!this.signedIn) return
+    const epoch = this.epoch
+    // The previous person's totals and screenshots (whose thumbnails `shotThumb` would fetch)
+    // never reach the next one.
+    const current = () => epoch === this.epoch && this.signedIn
     try {
       const data = await this.net.ownSummary()
-      if (!this.signedIn) return
+      if (!current()) return
       const at = this.nowMs()
       this.summary = { data, at }
       // Runs over before this summary are in it now.
       this.runs = this.runs.filter((r) => r.until === null || r.until > at)
       const list = await this.net.listScreenshots(data.today.workDay)
-      if (this.signedIn && Array.isArray(list)) this.screenshots = list
+      if (current() && Array.isArray(list)) this.screenshots = list
     } catch (e) {
-      this.onRequestError(e, 'Summary refresh failed')
+      this.onRequestError(e, 'Summary refresh failed', epoch)
     }
     this.emitView()
   }

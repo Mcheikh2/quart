@@ -92,6 +92,8 @@ export class SyncEngine {
   private pausedFor: 'signed_out' | 'company_read_only' | null = null
   private woken = false
   private inFlight: Promise<TickResult> | null = null
+  /** Moves on at each `resume()`: a pause answered to a request sent before it is stale. */
+  private generation = 0
 
   constructor(private readonly deps: SyncEngineDeps) {}
 
@@ -106,9 +108,14 @@ export class SyncEngine {
     return this.inFlight
   }
 
-  /** Restarts a paused engine (after a new sign-in, or when the company can write again). */
+  /**
+   * Restarts a paused engine (after a new sign-in, or when the company can write again). A 401
+   * or read-only answer to a request sent before this call belongs to the previous session: it
+   * never pauses the engine again; its op is simply retried.
+   */
   resume(): void {
     this.pausedFor = null
+    this.generation++
   }
 
   /**
@@ -131,11 +138,13 @@ export class SyncEngine {
     if (!woken && wait > 0 && wait <= BACKOFF_CAP_MS) return 'backoff'
 
     const events: SyncEvent[] = []
+    const generation = this.generation
     let result: TickResult
     try {
       result = await this.process(op, now, events)
     } catch (e) {
       events.length = 0 // nothing of a failed run was committed
+      if (generation !== this.generation && isPause(e)) return 'backoff'
       result = await this.fail(op, e, now, events)
     }
     this.emit(events)
@@ -482,6 +491,10 @@ export class SyncEngine {
     if (failure) throw failure.error
   }
 }
+
+/** An answer that pauses the engine: signed out, or the company can't write. */
+const isPause = (e: unknown) =>
+  e instanceof QuartApiError && (e.status === 401 || (e.status === 403 && e.code === 'company_read_only'))
 
 /** Worth retrying later: the server or the path to it is having trouble. */
 const transient = (status: number) => status >= 500 || status === 408 || status === 429 || status < 400

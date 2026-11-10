@@ -223,6 +223,18 @@ describe('Outbox', () => {
     })
   }
 
+  it('close() lets the writes already asked for finish, then refuses every write', async () => {
+    // Another person signs in: this queue is set aside, and nothing may write the file again.
+    const box = await Outbox.open(file)
+    const first = box.enqueue(entryOp('a'))
+    const closing = box.close()
+    await first
+    await closing
+    await expect(box.enqueue(entryOp('b'))).rejects.toThrow(/closed/)
+    await expect(box.edit((ops) => ops)).rejects.toThrow(/closed/)
+    expect((await Outbox.open(file)).list().map((o) => o.id)).toEqual(['a'])
+  })
+
   it('removeWithRetry retries a delete Windows refuses for a moment (EBUSY/EPERM/EACCES), then gives up', async () => {
     const target = join(dir, 'shot.webp')
     await writeFile(target, 'x')

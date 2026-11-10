@@ -118,8 +118,19 @@ export class TimerService {
   private readonly stops = new Map<string, StopRef>()
   /** Running entries the server answered closed (lower-case id): a `running_adopted` follows. */
   private readonly closedRemotely = new Map<string, Running>()
+  private detached = false
 
   constructor(private readonly deps: TimerDeps) {}
+
+  /**
+   * The session this service belongs to is over (another person signed in): from now on it
+   * changes nothing, neither its state nor the state file (now the next person's) nor its
+   * listeners, whatever answer still arrives.
+   */
+  detach(): void {
+    this.detached = true
+    this.listeners.clear()
+  }
 
   /**
    * Reads the persisted state and reconciles it with the queued entry ops (a crash can fall
@@ -420,6 +431,7 @@ export class TimerService {
    * file from the outbox after a restart. A throwing listener is logged and skipped.
    */
   private async set(s: TimerState): Promise<TimerState> {
+    if (this.detached) return s
     this.current = s
     try {
       await this.deps.store.save(s)
