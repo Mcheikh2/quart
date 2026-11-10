@@ -29,6 +29,8 @@ interface Props {
   now: string | null;
   /** Ruled but empty rows under the people, for a company nobody has joined yet. */
   blankRows?: number;
+  /** The viewer's own day only (an employee): names the scroller after it. */
+  self?: boolean;
 }
 
 const pct = (n: number) => `${n}%`;
@@ -42,79 +44,99 @@ const mark = (n: number) => `calc(${n}% - ${n / 100}px)`;
  * The drawing is hidden from screen readers. They get the time once, then a list with one
  * sentence per person (name, team, status, note, worked time, activity). Rows the filters leave
  * out are hidden (TodayFilter.tsx).
+ *
+ * On a narrow screen the card scrolls sideways inside its sheet. The scroller is a named region
+ * and a tab stop, so a keyboard can scroll it (Safari never focuses a scroller by itself) and a
+ * screen reader knows what it is; its focus ring is drawn inside it, since the sheet clips.
  */
-export function TimeSheetGrid({ board, locale, viewerMembershipId, now, blankRows = 0 }: Props) {
+export function TimeSheetGrid({
+  board,
+  locale,
+  viewerMembershipId,
+  now,
+  blankRows = 0,
+  self = false,
+}: Props) {
   const { axis, timezone } = board;
   const at = nowPct(axis, now);
   const nowClock = at !== null && now !== null ? formatClock(now, timezone) : null;
   const style = { '--hours': axisHours(axis), ...(at !== null && { '--now': pct(at) }) } as CSSProperties;
   return (
-    <div className={s.grid} style={style} data-now={at !== null ? 'true' : undefined}>
-      <div className={s.thead} aria-hidden="true">
-        <div className={s.th}>{t(locale, 'today.columns.person')}</div>
-        <div className={s.ruler} data-ruler>
-          {quarterTicks(axis, timezone).map((tick) => (
-            <i key={tick.pct} className={s.tick} data-tick={tick.kind} style={{ left: mark(tick.pct) }} />
+    <div className={s.frame} data-frame="true">
+      <div
+        className={s.scroll}
+        role="region"
+        aria-label={t(locale, self ? 'today.scroll.self' : 'today.scroll.team')}
+        tabIndex={0}
+      >
+        <div className={s.grid} style={style} data-now={at !== null ? 'true' : undefined}>
+          <div className={s.thead} aria-hidden="true">
+            <div className={s.th}>{t(locale, 'today.columns.person')}</div>
+            <div className={s.ruler} data-ruler>
+              {quarterTicks(axis, timezone).map((tick) => (
+                <i key={tick.pct} className={s.tick} data-tick={tick.kind} style={{ left: mark(tick.pct) }} />
+              ))}
+              {hourTicks(axis, timezone, now).map((tick) => (
+                <span
+                  key={tick.pct}
+                  className={s.hourLabel}
+                  data-label
+                  data-edge={tick.pct === 0 ? 'start' : tick.pct === 100 ? 'end' : undefined}
+                  style={{ left: pct(tick.pct) }}
+                >
+                  {tick.label}
+                </span>
+              ))}
+              {nowClock && (
+                <>
+                  <i className={s.nowMark} />
+                  <span className={s.flag} data-flag>
+                    {nowClock}
+                  </span>
+                </>
+              )}
+            </div>
+            <div className={s.th} data-align="end">
+              {t(locale, 'today.columns.hours')}
+            </div>
+            <div className={s.th} data-align="end">
+              {t(locale, 'today.columns.activity')}
+            </div>
+          </div>
+          {nowClock && <p className={s.srOnly}>{t(locale, 'today.a11y.now', { time: nowClock })}</p>}
+          <ul className={s.rows}>
+            {board.rows.map((row) => {
+              const note = rowNote(row, viewerMembershipId);
+              return (
+                <FilteredRow
+                  key={row.membershipId}
+                  rowId={row.membershipId}
+                  className={s.row}
+                  data-attn={note?.kind === 'late' ? 'true' : undefined}
+                >
+                  <Row
+                    row={row}
+                    note={note}
+                    axis={axis}
+                    timezone={timezone}
+                    locale={locale}
+                    viewerMembershipId={viewerMembershipId}
+                  />
+                </FilteredRow>
+              );
+            })}
+          </ul>
+          <FilterStatus locale={locale} />
+          {Array.from({ length: blankRows }, (_, i) => (
+            <div key={i} className={s.row} aria-hidden="true">
+              <div />
+              <div className={s.track} />
+              <div />
+              <div />
+            </div>
           ))}
-          {hourTicks(axis, timezone, now).map((tick) => (
-            <span
-              key={tick.pct}
-              className={s.hourLabel}
-              data-label
-              data-edge={tick.pct === 0 ? 'start' : tick.pct === 100 ? 'end' : undefined}
-              style={{ left: pct(tick.pct) }}
-            >
-              {tick.label}
-            </span>
-          ))}
-          {nowClock && (
-            <>
-              <i className={s.nowMark} />
-              <span className={s.flag} data-flag>
-                {nowClock}
-              </span>
-            </>
-          )}
-        </div>
-        <div className={s.th} data-align="end">
-          {t(locale, 'today.columns.hours')}
-        </div>
-        <div className={s.th} data-align="end">
-          {t(locale, 'today.columns.activity')}
         </div>
       </div>
-      {nowClock && <p className={s.srOnly}>{t(locale, 'today.a11y.now', { time: nowClock })}</p>}
-      <ul className={s.rows}>
-        {board.rows.map((row) => {
-          const note = rowNote(row, viewerMembershipId);
-          return (
-            <FilteredRow
-              key={row.membershipId}
-              rowId={row.membershipId}
-              className={s.row}
-              data-attn={note?.kind === 'late' ? 'true' : undefined}
-            >
-              <Row
-                row={row}
-                note={note}
-                axis={axis}
-                timezone={timezone}
-                locale={locale}
-                viewerMembershipId={viewerMembershipId}
-              />
-            </FilteredRow>
-          );
-        })}
-      </ul>
-      <FilterStatus locale={locale} />
-      {Array.from({ length: blankRows }, (_, i) => (
-        <div key={i} className={s.row} aria-hidden="true">
-          <div />
-          <div className={s.track} />
-          <div />
-          <div />
-        </div>
-      ))}
     </div>
   );
 }

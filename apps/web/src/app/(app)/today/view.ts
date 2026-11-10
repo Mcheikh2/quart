@@ -213,9 +213,11 @@ export function statusCounts(rows: BoardRow[]): Record<BoardStatus, number> {
 }
 
 /**
- * The rows' totals: the time tracked ("30 h 34"), and their activity averaged over that time, so
- * a long day weighs more than a short one ("72 %"). Rows with no activity yet (nothing tracked,
- * or a timer that has just started) add their time but no weight. Null when no row has any.
+ * The rows' totals: the time tracked ("30 h 34", every entry, manual time included), and their
+ * activity averaged over the time it was measured over (`trackedSeconds`, the activity blocks), so
+ * the result is Σ active / Σ measured of all the rows ("72 %"). Manual time, and tracked time
+ * whose blocks haven't arrived, count in the hours but weigh nothing. Null when nothing was
+ * measured.
  */
 export function daySummary(locale: Locale, rows: BoardRow[]): { hours: string; activity: string | null } {
   let seconds = 0;
@@ -223,9 +225,9 @@ export function daySummary(locale: Locale, rows: BoardRow[]): { hours: string; a
   let active = 0;
   for (const r of rows) {
     seconds += r.workedSeconds;
-    if (r.activity !== null && r.workedSeconds > 0) {
-      weight += r.workedSeconds;
-      active += r.activity * r.workedSeconds;
+    if (r.activity !== null && r.trackedSeconds > 0) {
+      weight += r.trackedSeconds;
+      active += r.activity * r.trackedSeconds;
     }
   }
   return {

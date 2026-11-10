@@ -85,6 +85,16 @@ export const fr: Messages = {
       allTeams: 'Toutes les équipes',
       name: 'Filtrer par nom',
       none: 'Personne ne correspond à ce filtre.',
+      // read out while a filter is set: how many rows it keeps
+      shown: {
+        one: '{count} personne sur {total}',
+        many: '{count} personnes sur {total}',
+      },
+    },
+    // the time card's sideways scroller, on a narrow screen
+    scroll: {
+      team: "Journées de l'équipe, défilement horizontal",
+      self: 'Votre journée, défilement horizontal',
     },
     columns: {
       person: 'Personne',

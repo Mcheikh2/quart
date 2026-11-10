@@ -159,6 +159,7 @@ describe('Today board', () => {
       expect(nour.status).toBe('late');
       expect(nour.segments).toEqual([]);
       expect(nour.workedSeconds).toBe(0);
+      expect(nour.trackedSeconds).toBe(0);
       expect(nour.activity).toBeNull();
       expect(local(nour.expectedStart!)).toBe('09:00');
       expect(board.todo).toContainEqual({
@@ -699,6 +700,8 @@ describe('Today board', () => {
         { start: '2026-11-05T10:00:00.000Z', end: '2026-11-05T10:05:00.000Z', kind: 'work' },
       ]);
       expect(row.workedSeconds).toBe(45 * 60);
+      // activity is measured over the blocks' tracked time, which the row now carries
+      expect(row.trackedSeconds).toBe(1800);
       expect(row.activity).toBeCloseTo(900 / 1800, 10);
       expect(row.status).toBe('working');
     });
@@ -746,8 +749,10 @@ describe('Today board', () => {
         { start: '2026-11-05T09:00:00.000Z', end: '2026-11-05T09:10:00.000Z', kind: 'work' },
         { start: '2026-11-05T09:10:00.000Z', end: '2026-11-05T09:20:00.000Z', kind: 'idle' },
       ]);
-      // manual time is worked time, as before
+      // manual time is worked time, as before, but no activity was measured over it
       expect(row.workedSeconds).toBe(50 * 60);
+      expect(row.trackedSeconds).toBe(600);
+      expect(row.activity).toBe(0);
       expect(row.status).toBe('stopped');
     });
   });

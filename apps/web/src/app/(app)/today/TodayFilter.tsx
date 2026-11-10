@@ -3,8 +3,8 @@
 /**
  * The Today filters' state, in the browser: a team and a name, kept while the page refreshes
  * itself and never sent anywhere (not in the address either). The server draws every row; the
- * rows the filters leave out are hidden here, and the status counts and the day's totals under
- * the date count the rows that are left.
+ * rows the filters leave out are hidden here, the status counts and the day's totals under the
+ * date count the rows that are left, and the result is read out (FilterStatus).
  */
 import { createContext, useContext, useMemo, useState, type LiHTMLAttributes, type ReactNode } from 'react';
 import { t, type Locale, type MessageKey } from '@quart/shared';
@@ -12,6 +12,7 @@ import { Icon } from '@/components/Icon';
 import { PERSON_PILL } from '@/components/StatusPill';
 import type { BoardRow } from '@/server/board';
 import { BOARD_STATUSES, type BoardStatus } from '@/server/board-rules';
+import { plural } from '../plural';
 import { rich } from './rich';
 import { daySummary, filterRows, statusCounts, teamNames } from './view';
 import s from './today.module.css';
@@ -87,12 +88,31 @@ export function FilteredRow({
   );
 }
 
-/** Says so, politely, when the filters leave nobody. Always in the page, so it is announced. */
+/**
+ * The filters' result, read out politely as it changes (WCAG 4.1.3). Always in the page, so it is
+ * announced. While a filter is set, "2 personnes sur 10" for screen readers (sighted people see
+ * the rows go); when it leaves nobody, a visible line says so. Nothing with no filter set. The
+ * counts and totals above the card stay out of it: the page refreshes itself every 45 s, and
+ * their ticking hours must not be read out.
+ */
 export function FilterStatus({ locale }: { locale: Locale }) {
-  const { rows, shown } = useTodayFilter();
+  const { rows, shown, team, query } = useTodayFilter();
+  const filtering = team !== null || query.trim() !== '';
+  let message: ReactNode = null;
+  if (rows.length > 0 && shown.length === 0) {
+    message = <p>{t(locale, 'today.filter.none')}</p>;
+  } else if (filtering) {
+    message = (
+      <span className={s.srOnly}>
+        {plural(locale, shown.length, 'today.filter.shown.one', 'today.filter.shown.many', {
+          total: rows.length,
+        })}
+      </span>
+    );
+  }
   return (
     <div role="status" className={s.filterStatus}>
-      {rows.length > 0 && shown.length === 0 ? <p>{t(locale, 'today.filter.none')}</p> : null}
+      {message}
     </div>
   );
 }

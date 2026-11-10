@@ -68,6 +68,11 @@ export interface BoardRow {
   screenshotTimes: string[];
   /** Sum of the day's entries, kept idle included; a running entry counts up to now. */
   workedSeconds: number;
+  /**
+   * Σ tracked of the day's blocks: the time `activity` is measured over. Less than
+   * `workedSeconds` by any manual time, and by tracked time whose blocks haven't arrived yet.
+   */
+  trackedSeconds: number;
   /** Σ active / Σ tracked of the day's blocks; null when nothing was tracked. */
   activity: number | null;
   /** Start of the member's shift on the day, when the day is one of their work days. */
@@ -353,6 +358,7 @@ export async function getBoard(
         segments: merged.map((s) => ({ start: iso(s.start), end: iso(s.end), kind: s.kind })),
         screenshotTimes: (shotsOf.get(person.id) ?? []).map((s) => s.takenAt.toISOString()),
         workedSeconds: Math.round(workedMs / 1000),
+        trackedSeconds: tracked,
         activity: tracked > 0 ? active / tracked : null,
         expectedStart: shift ? shift.start.toISOString() : null,
         stoppedAt:

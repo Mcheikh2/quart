@@ -83,6 +83,16 @@ export const en = {
       allTeams: 'All teams',
       name: 'Filter by name',
       none: 'No one matches this filter.',
+      /** Read out while a filter is set: how many rows it keeps. */
+      shown: {
+        one: '{count} of {total} people',
+        many: '{count} of {total} people',
+      },
+    },
+    /** The time card's sideways scroller, on a narrow screen. */
+    scroll: {
+      team: "The team's days, scrolls sideways",
+      self: 'Your day, scrolls sideways',
     },
     columns: {
       person: 'Person',

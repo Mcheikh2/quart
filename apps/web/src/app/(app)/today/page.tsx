@@ -102,15 +102,14 @@ export default async function TodayPage({
 
         <div className={cx(s.body, employee && s.solo)}>
           <Sheet as="div" className={s.day}>
-            <div className={s.scroll}>
-              <TimeSheetGrid
-                board={board}
-                locale={locale}
-                viewerMembershipId={viewer.membershipId}
-                now={now.toISOString()}
-                blankRows={alone ? BLANK_ROWS : 0}
-              />
-            </div>
+            <TimeSheetGrid
+              board={board}
+              locale={locale}
+              viewerMembershipId={viewer.membershipId}
+              now={now.toISOString()}
+              blankRows={alone ? BLANK_ROWS : 0}
+              self={employee}
+            />
             {alone && (
               <div className={s.empty}>
                 <p>{t(locale, 'today.empty.body')}</p>

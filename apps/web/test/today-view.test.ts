@@ -56,6 +56,7 @@ function row(over: Partial<BoardRow>): BoardRow {
     segments: [],
     screenshotTimes: [],
     workedSeconds: 0,
+    trackedSeconds: 0,
     activity: null,
     expectedStart: local('09:00'),
     stoppedAt: null,
@@ -177,6 +178,21 @@ describe('quarterTicks', () => {
     expect(ticks[i]!.pct - ticks[i - 1]!.pct).toBeCloseTo(5, 10);
   });
 
+  it('follows the autumn DST change: the repeated hour gets its own marks', () => {
+    // Europe/Paris on 2026-10-25: 03:00 CEST goes back to 02:00 CET. 00:00–03:00 local is 4 real hours.
+    const zone = 'Europe/Paris';
+    const axis = { start: '2026-10-24T22:00:00.000Z', end: '2026-10-25T02:00:00.000Z' };
+    const ticks = quarterTicks(axis, zone);
+    expect(ticks).toHaveLength(17);
+    ticks.forEach((tick, i) => expect(tick.kind, `tick ${i}`).toBe(KINDS[i % 4]));
+    const hours = ticks
+      .filter((t) => t.kind === 'hour')
+      .map((t) => clockAt(axis, t.pct, zone).toFormat('HH:mm ZZ'));
+    expect(hours).toEqual(['00:00 +02:00', '01:00 +02:00', '02:00 +02:00', '02:00 +01:00', '03:00 +01:00']);
+    // every mark has its own place
+    expect(new Set(ticks.map((t) => t.pct)).size).toBe(17);
+  });
+
   it('starts on the first local quarter-hour of an axis that does not', () => {
     // Kathmandu is UTC+5:45: its quarter-hours still fall on the quarter of the UTC hour
     const zone = 'Asia/Kathmandu';
@@ -274,8 +290,8 @@ describe('statusCounts', () => {
 describe('daySummary', () => {
   it('weights activity by tracked time; null when nothing tracked', () => {
     const rows = [
-      row({ membershipId: 'a', workedSeconds: 3600, activity: 0.8 }),
-      row({ membershipId: 'b', workedSeconds: 7200, activity: 0.5 }),
+      row({ membershipId: 'a', workedSeconds: 3600, trackedSeconds: 3600, activity: 0.8 }),
+      row({ membershipId: 'b', workedSeconds: 7200, trackedSeconds: 7200, activity: 0.5 }),
       // nothing tracked yet: no weight
       row({ membershipId: 'c', workedSeconds: 0, activity: null }),
       // a timer just started, no activity block yet: its time counts, its activity can't
@@ -287,6 +303,17 @@ describe('daySummary', () => {
 
     expect(daySummary('fr', [rows[2]!, rows[3]!])).toEqual({ hours: '0 h 10', activity: null });
     expect(daySummary('en', [])).toEqual({ hours: '0h 00m', activity: null });
+  });
+
+  it('weights by the time activity was measured over, not the hours: manual time has none', () => {
+    const rows = [
+      // 8 h added by hand, then half an hour tracked at 20 %
+      row({ membershipId: 'a', workedSeconds: 8.5 * 3600, trackedSeconds: 1800, activity: 0.2 }),
+      // 4 h tracked at 80 %
+      row({ membershipId: 'b', workedSeconds: 4 * 3600, trackedSeconds: 4 * 3600, activity: 0.8 }),
+    ];
+    // (0.5 h × 20 % + 4 h × 80 %) / 4.5 h = 73 %; weighting by the hours would say 39 %
+    expect(daySummary('en', rows)).toEqual({ hours: '12h 30m', activity: '73%' });
   });
 });
 

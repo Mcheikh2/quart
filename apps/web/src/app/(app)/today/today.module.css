@@ -211,8 +211,29 @@
   overflow: hidden;
 }
 /* on a narrow screen the card scrolls sideways inside its sheet, never the page */
+.frame {
+  position: relative;
+  border-radius: inherit;
+}
 .scroll {
   overflow-x: auto;
+  border-radius: inherit;
+}
+/* The scroller fills the sheet, which clips (.day): the global ring (2 px cobalt) is drawn inside
+   it, as the tabs' is. */
+.scroll:focus-visible {
+  outline-offset: -2px;
+}
+/* A scroller's own outline is painted under what it scrolls (the late row's wash, the frost wash
+   after now, the bars), so the frame draws the same ring again, above all of it. */
+.frame:has(> .scroll:focus-visible)::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 2px var(--cobalt);
+  pointer-events: none;
 }
 
 /* ---------- the time card ---------- */

@@ -1,9 +1,12 @@
 // @vitest-environment jsdom
 /**
  * The Today screen's parts in a DOM (jsdom): the name and team filters work on the rows already
- * on the page and the summary follows them; the day controls; the grid's marks (ruler, bars,
- * manual time, screenshot ticks, now flag, low activity); the legend; the low-activity chart.
+ * on the page, the summary follows them and their result is read out; the day controls; the
+ * card's sideways scroller; the grid's marks (ruler, bars, manual time, screenshot ticks, now
+ * flag, low activity); the legend; the low-activity chart.
  */
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -59,6 +62,7 @@ function row(over: Partial<BoardRow>): BoardRow {
     segments: [],
     screenshotTimes: [],
     workedSeconds: 0,
+    trackedSeconds: 0,
     activity: null,
     expectedStart: local('08:00'),
     stoppedAt: null,
@@ -78,6 +82,7 @@ const ROWS: BoardRow[] = [
     ],
     screenshotTimes: [local('08:41'), local('08:52'), local('13:07')],
     workedSeconds: 5 * 3600 + 17 * 60,
+    trackedSeconds: 5 * 3600 + 17 * 60,
     activity: 0.74,
   }),
   row({
@@ -89,6 +94,8 @@ const ROWS: BoardRow[] = [
       { start: local('12:00'), end: local('12:30'), kind: 'manual' },
     ],
     workedSeconds: 3 * 3600 + 10 * 60,
+    // the half hour added by hand has no activity
+    trackedSeconds: 2 * 3600 + 40 * 60,
     activity: 0.69,
   }),
   row({
@@ -99,6 +106,7 @@ const ROWS: BoardRow[] = [
     stoppedAt: local('11:54'),
     segments: [{ start: local('08:00'), end: local('11:54'), kind: 'work' }],
     workedSeconds: 3 * 3600 + 54 * 60,
+    trackedSeconds: 3 * 3600 + 54 * 60,
     activity: 0.58,
   }),
   row({ membershipId: 'nour', name: 'Nour Jaziri', teams: ['Marketing'], status: 'late', expectedStart: local('09:00') }),
@@ -215,12 +223,90 @@ describe('the filters', () => {
     expect(summary()).toContain('0 h 00 suivies');
   });
 
+  it('announces how many people the filters keep, and nothing while none is set', () => {
+    mountBoard();
+    const status = document.querySelector('[role="status"]')!;
+    type(nameInput(), 'eloise');
+    expect(status.textContent).toBe('1 personne sur 4');
+    choose(teamSelect(), 'Support');
+    expect(status.textContent).toBe('1 personne sur 4');
+    type(nameInput(), '');
+    expect(status.textContent).toBe('2 personnes sur 4');
+    choose(teamSelect(), '');
+    expect(status.textContent).toBe('');
+    // a blank name filters nothing, so there is nothing to say
+    type(nameInput(), '   ');
+    expect(status.textContent).toBe('');
+  });
+
+  it('keeps the counts and totals out of any live region: the page refreshes every 45 s', () => {
+    mountBoard();
+    const live = [...document.querySelectorAll('[role="status"], [role="alert"], [aria-live]')];
+    expect(live).toHaveLength(1);
+    expect(live[0]!.contains(document.querySelector('[data-summary]'))).toBe(false);
+  });
+
   it('speaks English too', () => {
     mountBoard('en');
     expect(summary()).toContain('2 working');
     expect(summary()).toContain('12h 21m tracked,');
     expect(document.querySelector('select[aria-label="Team"]')).not.toBeNull();
     expect([...document.querySelectorAll('label')].some((l) => l.textContent === 'Filter by name')).toBe(true);
+    const input = document.getElementById(
+      [...document.querySelectorAll('label')].find((l) => l.textContent === 'Filter by name')!.htmlFor,
+    ) as HTMLInputElement;
+    type(input, 'eloise');
+    expect(document.querySelector('[role="status"]')!.textContent).toBe('1 of 4 people');
+  });
+});
+
+describe("the time card's sideways scroller", () => {
+  it('is a named region the keyboard can reach, so it can be scrolled on a narrow screen', () => {
+    mountBoard();
+    const region = document.querySelector<HTMLElement>('[role="region"]')!;
+    expect(region.getAttribute('aria-label')).toBe("Journées de l'équipe, défilement horizontal");
+    expect(region.tabIndex).toBe(0);
+    expect(region.querySelector('[data-ruler]')).not.toBeNull();
+    expect(region.querySelectorAll('li[data-row]')).toHaveLength(4);
+  });
+
+  it("is named after the viewer's own day on an employee's board", () => {
+    mount(
+      <TodayFilterProvider rows={[ROWS[0]!]} locale="en">
+        <TimeSheetGrid board={{ ...BOARD, rows: [ROWS[0]!] }} locale="en" viewerMembershipId="sara" now={NOW} self />
+      </TodayFilterProvider>,
+    );
+    expect(document.querySelector('[role="region"]')!.getAttribute('aria-label')).toBe('Your day, scrolls sideways');
+  });
+
+  it('keeps its focus ring inside its own box: the card around it clips what overflows', () => {
+    // jsdom's import.meta.url is not a file URL: resolve from this file's folder
+    const css = readFileSync(join(__dirname, '../src/app/(app)/today/today.module.css'), 'utf8');
+    const rules = [...css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => ({
+      selector: m[1]!.trim(),
+      body: m[2]!,
+    }));
+    const focus = rules.find((r) => r.selector === '.scroll:focus-visible');
+    expect(focus, 'a .scroll:focus-visible rule').toBeTruthy();
+    expect(Number(/outline-offset:\s*(-?[\d.]+)px/.exec(focus!.body)?.[1])).toBeLessThan(0);
+    // otherwise the global ring (2 px cobalt): never removed
+    expect(focus!.body).not.toMatch(/outline:\s*none/);
+    // and the card does clip: that is why the ring goes inside
+    expect(rules.find((r) => r.selector === '.day')!.body).toMatch(/overflow:\s*hidden/);
+    // A scroller's own outline is painted under its content (the late row's wash, the frost wash
+    // after now), so the same ring is drawn again above it, on the frame around the scroller.
+    const over = rules.find((r) => r.selector === '.frame:has(> .scroll:focus-visible)::after');
+    expect(over, 'a ring over the contents').toBeTruthy();
+    expect(over!.body).toMatch(/box-shadow:\s*inset 0 0 0 2px var\(--cobalt\)/);
+    expect(over!.body).toMatch(/pointer-events:\s*none/);
+    // above the now-line (z-index 3), the highest thing in the card
+    expect(Number(/z-index:\s*(\d+)/.exec(over!.body)?.[1])).toBeGreaterThan(3);
+  });
+
+  it('sits in a frame, which draws that ring', () => {
+    mountBoard();
+    const region = document.querySelector<HTMLElement>('[role="region"]')!;
+    expect(region.parentElement!.dataset.frame).toBe('true');
   });
 });
 
