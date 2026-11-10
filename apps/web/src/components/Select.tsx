@@ -6,7 +6,8 @@ import s from './Select.module.css';
 export interface SelectProps extends SelectHTMLAttributes<HTMLSelectElement> {
   /** Shown above. Without one, give the select an `aria-label`. */
   label?: string;
-  options: Array<{ value: string; label: string }>;
+  /** The choices. Without them, the children are the select's content (`<optgroup>`s, say). */
+  options?: Array<{ value: string; label: string }>;
   /** Help shown under the select, as in Field. It may hold markup (a time in bold, say). */
   hint?: ReactNode;
   /** What is wrong with the choice; marks the select invalid. */
@@ -18,7 +19,7 @@ export interface SelectProps extends SelectHTMLAttributes<HTMLSelectElement> {
  * (`<id>-hint`, `<id>-error`), as in Field. `className` styles the wrapper (label, box and
  * messages: set its width there); every other prop goes to the `<select>`.
  */
-export function Select({ label, options, hint, error, id, className, ...select }: SelectProps) {
+export function Select({ label, options, hint, error, id, className, children, ...select }: SelectProps) {
   const auto = useId();
   const selectId = id ?? auto;
   const hintId = hint ? `${selectId}-hint` : undefined;
@@ -39,11 +40,13 @@ export function Select({ label, options, hint, error, id, className, ...select }
           aria-invalid={error ? true : select['aria-invalid']}
           aria-describedby={describedBy}
         >
-          {options.map((o) => (
-            <option key={o.value} value={o.value}>
-              {o.label}
-            </option>
-          ))}
+          {options
+            ? options.map((o) => (
+                <option key={o.value} value={o.value}>
+                  {o.label}
+                </option>
+              ))
+            : children}
         </select>
         <Icon name="chevron-down" className={s.chevron} />
       </span>

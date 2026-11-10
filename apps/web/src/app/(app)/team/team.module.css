@@ -1,238 +1,361 @@
-/* Team, ported from docs/design/plan1-screens.html (.tbl, .teams, .confirm, .chip, .newteam, aside .done). */
+/*
+ * Team in Graduation: the customer frame of docs/design/admin-screens.html (Équipe, limite de
+ * sièges) for the people table and the invite panel, with the table rhythm of the Équipe frame in
+ * dashboard-pages.html. Colours are @quart/ui-tokens only.
+ */
 
-.tr {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 124px 160px 140px 92px;
-  gap: 14px;
-  align-items: center;
-  min-height: 56px;
-  border-bottom: 1px solid var(--rule);
+/* ---------- the tables: their columns, and how wide before they scroll ---------- */
+.people {
+  min-width: 900px;
 }
-.tr:last-child {
-  border-bottom: 0;
+.colRole {
+  width: 152px;
 }
-.th {
-  min-height: 36px;
-  color: var(--pencil);
-  font-size: 12px;
+.colTeams {
+  width: 184px;
 }
+.colStatus {
+  width: 184px;
+}
+.colAct {
+  width: 112px;
+}
+.teams {
+  min-width: 760px;
+}
+.colTeam {
+  width: 210px;
+}
+.colManagers {
+  width: 200px;
+}
+
+/* ---------- a person ---------- */
 .who {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   min-width: 0;
 }
-.who b {
+/* the initials: round, as only avatars and status dots are */
+.avatar {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--frost);
+  box-shadow: inset 0 0 0 1px var(--rule2);
+  color: var(--ink);
+  font-size: 11px;
+  font-weight: 650;
+  line-height: 1;
+  letter-spacing: 0.01em;
+}
+/* no account yet: a dashed ring, nothing filled in */
+.avatar[data-pending] {
+  background: var(--paper);
+  box-shadow: none;
+  border: 1px dashed var(--rule2);
+  color: var(--steel);
+}
+.id {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.name {
   display: block;
   font-weight: 600;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
-.who span {
+.sub {
   display: block;
-  color: var(--pencil);
-  font-size: 12.5px;
-  white-space: nowrap;
+  max-width: 280px;
   overflow: hidden;
+  color: var(--steel);
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 400;
+  white-space: nowrap;
   text-overflow: ellipsis;
 }
+/* "Vous": a quiet squared tag */
 .you {
   display: inline-block;
-  font-style: normal;
-  margin-left: 8px;
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: var(--r-tag);
+  box-shadow: inset 0 0 0 1px var(--rule2);
+  color: var(--steel);
   font-size: 11.5px;
   font-weight: 600;
-  color: var(--pencil);
-  border: 1px solid var(--rule-2);
-  border-radius: 4px;
-  padding: 0 5px;
+  line-height: 18px;
   vertical-align: 1px;
 }
-.st {
-  color: var(--pencil);
-  font-size: 13px;
-  line-height: 1.35;
-}
-.st small {
-  display: block;
-  color: var(--pencil);
-  font-size: 12px;
-}
-.pending {
-  color: var(--ink);
-}
-.off .who b,
-.off > div {
-  color: var(--pencil);
-}
-.act {
-  text-align: right;
-}
+
+/* a role that cannot be changed here lines up with the selects' text */
 .plain {
   padding-left: 11px;
 }
-.rowErr {
-  display: block;
-  margin-top: 4px;
-  color: var(--red);
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 1.3;
-}
-.confirming {
-  border-bottom: 0;
+.teamsCell,
+.members {
+  overflow-wrap: anywhere;
 }
 
-.confirm {
-  background: var(--enamel);
-  border-left: 3px solid var(--red);
-  border-radius: 0 6px 6px 0;
-  padding: 13px 16px 14px;
-  margin: 2px 0 12px;
+/* the status: a shape and a label, never colour alone */
+.status {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
 }
-.confirm + .tr {
-  border-top: 1px solid var(--rule);
+.status > svg {
+  color: var(--steel);
+}
+.statusSub {
+  display: block;
+  padding-left: 24px;
+  color: var(--steel);
+  font-size: 12px;
+  line-height: 16px;
+  white-space: nowrap;
+}
+
+/* a row's action: a quiet ghost button, as in the mockup */
+.rowAction {
+  color: var(--steel);
+  font-weight: 500;
+}
+.rowAction:hover {
+  color: var(--ink);
+  background: var(--frost);
+}
+
+/* a deactivated account: the whole row steps back */
+.row[data-off] > * {
+  color: var(--steel);
+}
+.row[data-off] .avatar {
+  color: var(--steel);
+  background: var(--paper);
+}
+
+/* ---------- deactivating: the row and its confirmation read as one block ---------- */
+.row[data-confirming] > *,
+.confirmRow > * {
+  background: var(--frost);
+}
+.row[data-confirming] > * {
+  border-bottom: 0;
+}
+.row[data-confirming] > :first-child,
+.confirmRow > :first-child {
+  box-shadow: inset 3px 0 0 var(--verm);
+}
+.row[data-confirming] .rowAction {
+  color: var(--ink);
+  background: var(--paper);
+}
+.confirm {
+  padding: 0 0 6px 38px;
 }
 .confirm p {
   margin: 0;
   max-width: 74ch;
+  line-height: 20px;
 }
-.confirm p b {
-  font-weight: 700;
+.confirm b {
+  font-weight: 600;
 }
 .acts {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   margin-top: 12px;
 }
 
-/* teams */
-.teams .tr {
-  grid-template-columns: 150px 170px minmax(0, 1fr) 76px;
+/* ---------- the teams table ---------- */
+/* the last row: a new team */
+.footRow > * {
+  background: var(--paper);
 }
-.teams .who span {
-  white-space: normal;
+.newTeam {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
 }
-.teams .who b {
-  white-space: normal;
-  overflow-wrap: anywhere;
+.newTeamName {
+  flex: 0 1 260px;
+}
+.newTeam > p {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+/* a team being edited: one row across the table */
+.editRow > * {
+  background: var(--frost);
+  box-shadow: inset 3px 0 0 var(--cobalt);
 }
 .edit {
-  display: block;
-  background: rgba(27, 36, 48, 0.035);
-  margin: 0 -18px;
-  padding: 14px 18px 16px;
-  border-bottom: 1px solid var(--rule);
-}
-.cols {
-  display: grid;
-  grid-template-columns: 150px 170px minmax(0, 1fr) 76px;
+  display: flex;
+  flex-direction: column;
   gap: 14px;
-  align-items: start;
+  padding: 4px 0 6px;
 }
-.cols .who {
-  padding-top: 4px;
+.editHead {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
 }
+.editCols {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px 24px;
+}
+.pick {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.pickLabel {
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 16px;
+}
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+/* a person in the team: a squared tag with a way to take them out */
 .chip {
   display: inline-flex;
   align-items: center;
   gap: 2px;
   height: 28px;
   padding: 0 2px 0 10px;
-  border: 1px solid var(--rule-2);
-  border-radius: 4px;
+  border: 1px solid var(--rule2);
+  border-radius: var(--r-tag);
+  background: var(--paper);
   font-size: 13px;
-  background: var(--card);
-  margin: 0 6px 6px 0;
   white-space: nowrap;
 }
 .chip button {
-  border: 0;
-  background: none;
-  color: var(--pencil);
-  width: 22px;
+  display: grid;
+  place-items: center;
+  width: 24px;
   height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-tag);
+  background: none;
+  color: var(--steel);
   cursor: pointer;
-  font-size: 15px;
-  line-height: 1;
 }
 .chip button:hover {
+  background: var(--frost);
   color: var(--ink);
+}
+.chip svg {
+  width: 14px;
+  height: 14px;
 }
 .add {
-  width: 100%;
-  max-width: 200px;
+  width: 220px;
+  max-width: 100%;
 }
-.foot {
+.editFoot {
   display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-top: 12px;
-}
-.foot .hint {
-  margin: 0 0 0 10px;
-}
-.newteam {
-  padding: 14px 0 2px;
-}
-.newteam form {
-  display: flex;
-  gap: 8px;
-  align-items: center;
   flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
 }
-.newteam input[name="name"] {
-  flex: 0 1 260px;
+.editHint {
+  margin: 0 0 0 8px;
+  color: var(--steel);
+  font-size: 12px;
+  line-height: 16px;
 }
-.newteam :global(p) {
-  flex-basis: 100%;
-}
-.empty {
+.editFoot + p {
   margin: 0;
-  padding: 14px 0 4px;
-  color: var(--pencil);
 }
 
-/* the invite link, shown once it exists */
-.done {
-  border-left: 3px solid var(--ink);
+/* the role select inside a 56 px row */
+.roleSelect {
+  width: 136px;
 }
-.done p {
-  margin: 0;
-  line-height: 1.45;
-  overflow-wrap: anywhere;
-}
-.done small {
-  display: block;
-  color: var(--pencil);
-  margin-top: 4px;
-  font-size: 12.5px;
-}
-.copy {
+
+/* ---------- the invite panel ---------- */
+.group {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
-  gap: 8px;
-  margin-top: 12px;
+  gap: 6px;
 }
-.copy input {
+.groupLabel {
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 16px;
+}
+.hint {
+  margin: 0;
+  color: var(--steel);
+  font-size: 12px;
+  line-height: 16px;
+}
+/* the panel's field and its one action are 36 px, as in the mockup */
+.inviteForm {
+  --ctl: 36px;
+}
+.send {
   width: 100%;
+}
+/* the link, once it exists */
+.done {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+}
+.doneLine {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  gap: 8px;
+  margin: 0;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+.doneLine > svg {
+  margin-top: 2px;
+  color: var(--cobalt);
+}
+.doneLine b {
+  font-weight: 600;
+}
+.note {
+  margin: 0;
+  color: var(--steel);
+  font-size: 12px;
+  line-height: 16px;
+}
+.link input {
   color: var(--ink);
 }
+/* read-only: the box on frost (the mockups' `.fld.ro`) */
+.link > span {
+  border-color: var(--rule);
+  background: var(--frost);
+}
 
-@media (max-width: 900px) {
-  .tr,
-  .teams .tr,
-  .cols {
+@media (max-width: 1100px) {
+  .editCols {
     grid-template-columns: minmax(0, 1fr);
-    gap: 4px;
-    padding: 10px 0;
-  }
-  .th {
-    display: none;
-  }
-  .act {
-    text-align: left;
-  }
-  .plain {
-    padding-left: 0;
   }
 }

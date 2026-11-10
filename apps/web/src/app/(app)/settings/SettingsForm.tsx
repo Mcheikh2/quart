@@ -2,8 +2,16 @@
 
 import { useActionState, useEffect, useMemo, useState, useTransition, type ReactNode } from 'react';
 import { t, type IsoWeekday, type Locale, type TrackingSettings } from '@quart/shared';
+import { Button } from '@/components/Button';
+import { Field } from '@/components/Field';
+import { Icon } from '@/components/Icon';
+import { Segmented } from '@/components/Segmented';
+import { Select } from '@/components/Select';
+import { Sheet } from '@/components/Sheet';
+import { Toast } from '@/components/Toast';
 import { bold } from '../../(auth)/fields';
 import { cityOf, clockIn } from '../../(auth)/signup/timezones';
+import { FormError, FormProblem } from '../ActionForm';
 import { saveSettingsAction, type SettingsState } from './actions';
 import {
   buildStrip,
@@ -35,47 +43,33 @@ function toNumber(raw: string): number {
   return /^\d{1,4}$/.test(raw.trim()) ? Number(raw) : Number.NaN;
 }
 
-/** A segmented switch of real radios: it submits with the form and works with the keyboard. */
-function Choice({
-  name,
-  value,
-  options,
-  onChange,
-  label,
+/** A sheet of the settings: its title, a line of help, then its controls. */
+function Group({
+  id,
+  title,
+  sub,
+  children,
 }: {
-  name: string;
-  value: string;
-  options: Array<{ value: string; label: string }>;
-  onChange: (value: string) => void;
-  label: string;
+  id: string;
+  title: string;
+  sub?: string;
+  children: ReactNode;
 }) {
   return (
-    <div className={ui.switch} role="radiogroup" aria-label={label}>
-      {options.map((o) => (
-        <label key={o.value}>
-          <input
-            type="radio"
-            name={name}
-            value={o.value}
-            checked={value === o.value}
-            onChange={() => onChange(o.value)}
-          />
-          {o.label}
-        </label>
-      ))}
-    </div>
+    <Sheet aria-labelledby={id}>
+      <header className={ui.sheetHead}>
+        <h2 className={ui.sheetTitle} id={id}>
+          {title}
+        </h2>
+        {sub ? <p className={ui.sheetSub}>{sub}</p> : null}
+      </header>
+      {children}
+    </Sheet>
   );
 }
 
-function Row({
-  title,
-  hint,
-  children,
-}: {
-  title: string;
-  hint: string;
-  children: ReactNode;
-}) {
+/** One tracking setting: what it is and what it means on the left, its control on the right. */
+function Row({ title, hint, children }: { title: string; hint: string; children: ReactNode }) {
   return (
     <div className={s.set}>
       <div>
@@ -87,9 +81,49 @@ function Row({
   );
 }
 
+/** A whole number with its unit after it ("5 min", "183 jours"), in the kit's field box. */
+function Unit({
+  name,
+  value,
+  min,
+  max,
+  unit,
+  label,
+  wide = false,
+  onChange,
+}: {
+  name: string;
+  value: string;
+  min: number;
+  max: number;
+  unit: string;
+  label: string;
+  wide?: boolean;
+  onChange: (value: string) => void;
+}) {
+  const n = toNumber(value);
+  return (
+    <label className={s.unit} data-invalid={n >= min && n <= max ? undefined : 'true'}>
+      <input
+        name={name}
+        type="number"
+        min={min}
+        max={max}
+        value={value}
+        className={wide ? s.wide : undefined}
+        aria-label={label}
+        aria-invalid={n >= min && n <= max ? undefined : true}
+        onChange={(e) => onChange(e.target.value)}
+      />
+      <span>{unit}</span>
+    </label>
+  );
+}
+
 /**
  * The whole Settings screen as one form, so the right-hand summary and the schedule strip can
  * follow what is being typed. Nothing is saved until the button; the server action validates again.
+ * A save is confirmed by the kit's toast; a refused one is said beside the button.
  */
 export function SettingsForm({
   locale,
@@ -120,6 +154,14 @@ export function SettingsForm({
     const id = setInterval(() => setNow(Date.now()), 15_000);
     return () => clearInterval(id);
   }, []);
+
+  // Each save that went through shows the toast again (a new key re-announces it).
+  const [seen, setSeen] = useState(state);
+  const [toast, setToast] = useState(0);
+  if (seen !== state) {
+    setSeen(state);
+    setToast(state.saved ? toast + 1 : 0);
+  }
 
   // The preview follows valid input and holds on the last good values while a field is half typed.
   const startMinute = parseClock(start);
@@ -173,74 +215,60 @@ export function SettingsForm({
   }, [locale, zones]);
 
   return (
-    <form
-      className={ui.body}
-      noValidate
-      // Not <form action>: React would reset the controlled fields to their first values after a save.
-      onSubmit={(e) => {
-        e.preventDefault();
-        const data = new FormData(e.currentTarget);
-        startSave(() => action(data));
-      }}
-    >
-      <div>
-        <section className={s.sec}>
-          <h2 className={ui.h4}>{t(locale, 'settings.company.title')}</h2>
-          <div className={ui.sheet}>
+    <>
+      <form
+        className={ui.body}
+        noValidate
+        // Not <form action>: React would reset the controlled fields to their first values after a save.
+        onSubmit={(e) => {
+          e.preventDefault();
+          const data = new FormData(e.currentTarget);
+          startSave(() => action(data));
+        }}
+      >
+        <div className={ui.main}>
+          <Group id="settings-company" title={t(locale, 'settings.company.title')}>
             <div className={s.co}>
-              <div className={ui.field}>
-                <label className={ui.lbl} htmlFor="company-name">
-                  {t(locale, 'settings.company.name')}
-                </label>
-                <input
-                  id="company-name"
-                  name="name"
-                  className={ui.inp}
-                  value={name}
-                  maxLength={120}
-                  onChange={(e) => setName(e.target.value)}
-                />
-              </div>
-              <div className={ui.field} style={{ marginTop: 0 }}>
-                <label className={ui.lbl} htmlFor="company-timezone">
-                  {t(locale, 'settings.company.timezone')}
-                </label>
-                <select
-                  id="company-timezone"
-                  name="timezone"
-                  className={ui.inp}
-                  value={timezone}
-                  onChange={(e) => setTimezone(e.target.value)}
-                >
-                  {zoneOptions}
-                </select>
-                <span className={ui.hint} style={{ display: 'block' }}>
-                  {tzHint}
-                </span>
-              </div>
+              <Field
+                id="company-name"
+                name="name"
+                label={t(locale, 'settings.company.name')}
+                value={name}
+                maxLength={120}
+                onChange={(e) => setName(e.target.value)}
+              />
+              <Select
+                id="company-timezone"
+                name="timezone"
+                className={s.zone}
+                label={t(locale, 'settings.company.timezone')}
+                value={timezone}
+                hint={tzHint}
+                onChange={(e) => setTimezone(e.target.value)}
+              >
+                {zoneOptions}
+              </Select>
             </div>
-          </div>
-        </section>
+          </Group>
 
-        <section className={s.sec}>
-          <h2 className={ui.h4}>{t(locale, 'settings.schedule.title')}</h2>
-          <p className={s.sub}>{t(locale, 'settings.schedule.sub')}</p>
-          <div className={ui.sheet}>
+          <Group
+            id="settings-schedule"
+            title={t(locale, 'settings.schedule.title')}
+            sub={t(locale, 'settings.schedule.sub')}
+          >
             <div className={s.sched}>
               <div className={s.ctrls}>
-                <div>
-                  <span className={ui.lbl} id="days-label">
+                <div className={s.daysField}>
+                  <span className={s.groupLabel} id="days-label">
                     {t(locale, 'settings.schedule.days')}
                   </span>
-                  <div
-                    className={`${ui.switch} ${ui.cells}`}
-                    role="group"
-                    aria-labelledby="days-label"
-                  >
+                  <div className={s.days} role="group" aria-labelledby="days-label">
                     {DAYS.map((d) => (
-                      <label key={d} title={dayName(locale, d, 'long')}>
+                      <span key={d} className={s.day}>
                         <input
+                          className={s.dayBox}
                           type="checkbox"
+                          id={`day-${d}`}
                           name="day"
                           value={d}
                           checked={days.includes(d)}
@@ -249,51 +277,50 @@ export function SettingsForm({
                             setDays(e.target.checked ? [...days, d] : days.filter((x) => x !== d))
                           }
                         />
-                        {dayName(locale, d, 'short')}
-                      </label>
+                        <label htmlFor={`day-${d}`} title={dayName(locale, d, 'long')}>
+                          {dayName(locale, d, 'short')}
+                        </label>
+                      </span>
                     ))}
                   </div>
                 </div>
-                <div>
-                  <label className={ui.lbl} htmlFor="schedule-start">
-                    {t(locale, 'settings.schedule.start')}
-                  </label>
-                  <input
-                    id="schedule-start"
-                    name="start"
-                    className={`${ui.inp} ${s.tm}`}
-                    value={start}
+                <Field
+                  id="schedule-start"
+                  name="start"
+                  className={s.tm}
+                  label={t(locale, 'settings.schedule.start')}
+                  value={start}
+                  inputMode="numeric"
+                  autoComplete="off"
+                  placeholder="09:00"
+                  maxLength={5}
+                  aria-invalid={startMinute === null ? true : undefined}
+                  aria-describedby={startMinute === null ? 'schedule-time-error' : undefined}
+                  onChange={(e) => setStart(e.target.value)}
+                />
+                <div className={s.endField}>
+                  <Field
+                    id="schedule-end"
+                    name="end"
+                    className={s.tm}
+                    label={t(locale, 'settings.schedule.end')}
+                    value={end}
                     inputMode="numeric"
                     autoComplete="off"
-                    placeholder="09:00"
+                    placeholder="18:00"
                     maxLength={5}
-                    aria-invalid={startMinute === null ? true : undefined}
-                    onChange={(e) => setStart(e.target.value)}
+                    aria-invalid={endMinute === null ? true : undefined}
+                    aria-describedby={endMinute === null ? 'schedule-time-error' : undefined}
+                    onChange={(e) => setEnd(e.target.value)}
                   />
-                </div>
-                <div>
-                  <label className={ui.lbl} htmlFor="schedule-end">
-                    {t(locale, 'settings.schedule.end')}
-                  </label>
-                  <span className={s.withNext}>
-                    <input
-                      id="schedule-end"
-                      name="end"
-                      className={`${ui.inp} ${s.tm}`}
-                      value={end}
-                      inputMode="numeric"
-                      autoComplete="off"
-                      placeholder="18:00"
-                      maxLength={5}
-                      aria-invalid={endMinute === null ? true : undefined}
-                      onChange={(e) => setEnd(e.target.value)}
-                    />
-                    {drawable && summary.night ? (
-                      <span className={s.next}>{t(locale, 'settings.schedule.nextDay')}</span>
-                    ) : null}
-                  </span>
+                  {drawable && summary.night ? (
+                    <span className={s.next}>{t(locale, 'settings.schedule.nextDay')}</span>
+                  ) : null}
                 </div>
               </div>
+              {timeInvalid ? (
+                <FormError id="schedule-time-error">{t(locale, 'settings.error.time')}</FormError>
+              ) : null}
 
               {drawable ? (
                 <div className={s.strip} aria-hidden="true">
@@ -336,11 +363,6 @@ export function SettingsForm({
                   t(locale, 'settings.error.sameTime')
                 )}
               </p>
-              {timeInvalid ? (
-                <p className={ui.err} role="alert">
-                  {t(locale, 'settings.error.time')}
-                </p>
-              ) : null}
               {rules.length > 0 && drawable ? (
                 <ul className={s.rules}>
                   {rules.map((r) => (
@@ -348,26 +370,26 @@ export function SettingsForm({
                   ))}
                 </ul>
               ) : (
-                <p className={`${ui.hint} ${s.schedHint}`}>{t(locale, 'settings.schedule.hint')}</p>
+                <p className={s.schedHint}>{t(locale, 'settings.schedule.hint')}</p>
               )}
             </div>
-          </div>
-        </section>
+          </Group>
 
-        <section className={s.sec}>
-          <h2 className={ui.h4}>{t(locale, 'settings.tracking.title')}</h2>
-          <p className={s.sub}>{t(locale, 'settings.tracking.sub')}</p>
-          <div className={ui.sheet}>
+          <Group
+            id="settings-tracking"
+            title={t(locale, 'settings.tracking.title')}
+            sub={t(locale, 'settings.tracking.sub')}
+          >
             <Row
               title={t(locale, 'settings.tracking.screenshots.title')}
               hint={t(locale, 'settings.tracking.screenshots.hint')}
             >
-              <Choice
+              <Segmented
                 name="screenshots"
                 value={shots}
                 onChange={setShots}
                 label={t(locale, 'settings.tracking.screenshots.title')}
-                options={[
+                items={[
                   { value: '0', label: t(locale, 'common.none') },
                   { value: '1', label: '1' },
                   { value: '2', label: '2' },
@@ -379,114 +401,105 @@ export function SettingsForm({
               title={t(locale, 'settings.tracking.blur.title')}
               hint={t(locale, 'settings.tracking.blur.hint')}
             >
-              <Choice
+              <Segmented
                 name="blur"
                 value={blur}
                 onChange={setBlur}
                 label={t(locale, 'settings.tracking.blur.title')}
-                options={onOff}
+                items={onOff}
               />
             </Row>
             <Row
               title={t(locale, 'settings.tracking.idle.title')}
               hint={t(locale, 'settings.tracking.idle.hint')}
             >
-              <label className={s.unit}>
-                <input
-                  name="idle"
-                  type="number"
-                  min={1}
-                  max={60}
-                  value={idle}
-                  aria-label={t(locale, 'settings.tracking.idle.title')}
-                  aria-invalid={idleN >= 1 && idleN <= 60 ? undefined : true}
-                  onChange={(e) => setIdle(e.target.value)}
-                />
-                <span>{t(locale, 'settings.tracking.idle.unit')}</span>
-              </label>
+              <Unit
+                name="idle"
+                value={idle}
+                min={1}
+                max={60}
+                unit={t(locale, 'settings.tracking.idle.unit')}
+                label={t(locale, 'settings.tracking.idle.title')}
+                onChange={setIdle}
+              />
             </Row>
             <Row
               title={t(locale, 'settings.tracking.titles.title')}
               hint={t(locale, 'settings.tracking.titles.hint')}
             >
-              <Choice
+              <Segmented
                 name="titles"
                 value={titles}
                 onChange={setTitles}
                 label={t(locale, 'settings.tracking.titles.title')}
-                options={onOff}
+                items={onOff}
               />
             </Row>
             <Row
               title={t(locale, 'settings.tracking.urls.title')}
               hint={t(locale, 'settings.tracking.urls.hint')}
             >
-              <Choice
+              <Segmented
                 name="urls"
                 value={urls}
                 onChange={setUrls}
                 label={t(locale, 'settings.tracking.urls.title')}
-                options={onOff}
+                items={onOff}
               />
             </Row>
             <Row
               title={t(locale, 'settings.tracking.retention.title')}
               hint={t(locale, 'settings.tracking.retention.hint')}
             >
-              <label className={s.unit}>
-                <input
-                  name="retention"
-                  type="number"
-                  min={7}
-                  max={730}
-                  value={retention}
-                  className={s.wide}
-                  aria-label={t(locale, 'settings.tracking.retention.title')}
-                  aria-invalid={retentionN >= 7 && retentionN <= 730 ? undefined : true}
-                  onChange={(e) => setRetention(e.target.value)}
-                />
-                <span>{t(locale, 'settings.tracking.retention.unit')}</span>
-              </label>
+              <Unit
+                name="retention"
+                value={retention}
+                min={7}
+                max={730}
+                wide
+                unit={t(locale, 'settings.tracking.retention.unit')}
+                label={t(locale, 'settings.tracking.retention.title')}
+                onChange={setRetention}
+              />
               <small>{retentionApprox(locale, retentionDays)}</small>
             </Row>
+          </Group>
+
+          <div className={s.save}>
+            <Button type="submit" variant="primary" className={s.saveButton} disabled={pending}>
+              {t(locale, 'settings.save')}
+            </Button>
+            {state.error ? <FormProblem>{state.error}</FormProblem> : null}
           </div>
-        </section>
-
-        <div className={s.save}>
-          <button type="submit" className={`${ui.btn} ${ui.lg}`} disabled={pending}>
-            {t(locale, 'settings.save')}
-          </button>
-          {state.saved && !pending ? (
-            <span className={s.saved} role="status">
-              {t(locale, 'settings.saved')}
-            </span>
-          ) : null}
         </div>
-        {state.error ? (
-          <p className={ui.err} role="alert">
-            {state.error}
-          </p>
-        ) : null}
-      </div>
 
-      <aside>
-        <h2 className={ui.h4}>{t(locale, 'settings.record.title')}</h2>
-        <div className={`${ui.panel} ${s.what}`}>
-          <p className={s.lead}>{recording.lead}</p>
-          <ul>
-            {recording.items.map((item) => (
-              <li key={item}>{item}</li>
-            ))}
-          </ul>
-          <p className={`${s.lead} ${s.never}`}>{recording.never}</p>
-          <ul>
-            {recording.neverItems.map((item) => (
-              <li key={item}>{item}</li>
-            ))}
-          </ul>
-          <p className={s.foot}>{recording.foot}</p>
-        </div>
-      </aside>
-    </form>
+        <aside className={ui.side}>
+          <Group id="settings-record" title={t(locale, 'settings.record.title')}>
+            <div className={s.what}>
+              <p className={s.lead}>{recording.lead}</p>
+              <ul>
+                {recording.items.map((item) => (
+                  <li key={item}>
+                    <Icon name="check" />
+                    <span>{item}</span>
+                  </li>
+                ))}
+              </ul>
+              <p className={s.never}>{recording.never}</p>
+              <ul>
+                {recording.neverItems.map((item) => (
+                  <li key={item}>
+                    <Icon name="x" />
+                    <span>{item}</span>
+                  </li>
+                ))}
+              </ul>
+              <p className={s.foot}>{recording.foot}</p>
+            </div>
+          </Group>
+        </aside>
+      </form>
+      {toast > 0 ? <Toast key={toast} message={t(locale, 'settings.saved')} onClose={() => setToast(0)} /> : null}
+    </>
   );
 }

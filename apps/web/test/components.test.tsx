@@ -180,6 +180,23 @@ describe('Select', () => {
     expect(tags(out, 'option')[1]).toContain('selected');
   });
 
+  it('takes grouped options as children instead of a flat list (the time zones)', () => {
+    const out = html(
+      <Select label="Fuseau horaire" name="timezone" defaultValue="Europe/Paris">
+        <optgroup label="Courants">
+          <option value="Africa/Tunis">Tunis</option>
+        </optgroup>
+        <optgroup label="Tous">
+          <option value="Europe/Paris">Paris</option>
+        </optgroup>
+      </Select>,
+    );
+    expect(tags(out, 'optgroup').map((g) => attr(g, 'label'))).toEqual(['Courants', 'Tous']);
+    expect(tags(out, 'option').map((o) => attr(o, 'value'))).toEqual(['Africa/Tunis', 'Europe/Paris']);
+    expect(tags(out, 'option')[1]).toContain('selected');
+    expect(out).toContain('data-icon="chevron-down"');
+  });
+
   it('ties a hint and an error to the select, like Field (the hint may hold markup)', () => {
     const out = html(
       <Select
@@ -298,6 +315,19 @@ describe('Segmented', () => {
     for (const r of radios.slice(1)) expect(textOf(out, attr(r, 'aria-describedby')!)).toBe('Bientôt');
     expect(attr(radios[0]!, 'aria-describedby')).toBeUndefined();
   });
+
+  it('can fill its row, its options sharing the width (the invite panel role)', () => {
+    const items = [
+      { value: 'employee', label: 'Membre' },
+      { value: 'manager', label: 'Manager' },
+    ];
+    const [full] = tags(html(<Segmented label="Rôle" name="role" value="employee" items={items} full />), 'div');
+    expect(attr(full!, 'data-full')).toBe('true');
+    const [plain] = tags(html(<Segmented label="Rôle" name="role" value="employee" items={items} />), 'div');
+    expect(attr(plain!, 'data-full')).toBeUndefined();
+    const css = rules(componentCss('Segmented.module.css'));
+    expect(css.some((r) => r.selector.includes('[data-full]') && /display:\s*flex/.test(r.body))).toBe(true);
+  });
 });
 
 describe('Toast', () => {
@@ -397,6 +427,28 @@ describe('Sheet and Table', () => {
     expect(tags(out, 'tr').map((tr) => attr(tr, 'aria-current'))).toEqual([undefined, undefined, 'true']);
     expect(tags(out, 'td').map((td) => attr(td, 'data-align'))).toEqual(['end', 'end']);
   });
+
+  it('scrolls sideways in a named region the keyboard can reach, its ring drawn over the cells', () => {
+    const out = html(
+      <Table label="Personnes" className="wide">
+        <Table.Row>
+          <Table.Cell header="row">Sara Mansour</Table.Cell>
+        </Table.Row>
+      </Table>,
+    );
+    const [region] = tags(out, 'div').filter((d) => attr(d, 'role') === 'region');
+    expect(attr(region!, 'aria-label')).toBe('Personnes');
+    expect(attr(region!, 'tabindex')).toBe('0');
+    expect(attr(tags(out, 'table')[0]!, 'class')).toMatch(/\bwide\b/);
+    // the scroller sits in a frame that draws the same 2 px cobalt ring above the cells (a row's
+    // wash would paint over the scroller's own outline), as Today's time card does
+    const css = rules(componentCss('Table.module.css'));
+    const focus = css.find((r) => r.selector.includes(':focus-visible') && r.selector.includes('::after'));
+    expect(focus?.body).toMatch(/box-shadow:\s*inset 0 0 0 2px var\(--cobalt\)/);
+    expect(focus?.body).toMatch(/pointer-events:\s*none/);
+    const inset = css.find((r) => /^\.sheet:focus-visible$/.test(r.selector));
+    expect(inset?.body).toMatch(/outline-offset:\s*-2px/);
+  });
 });
 
 describe('Icon', () => {
@@ -418,6 +470,9 @@ describe('Icon', () => {
     'x',
     'download',
     'undo',
+    'archive',
+    'mail',
+    'plus',
   ];
 
   it('draws every icon of the set, decorative unless labelled', () => {

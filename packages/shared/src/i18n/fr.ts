@@ -91,10 +91,10 @@ export const fr: Messages = {
         many: '{count} personnes sur {total}',
       },
     },
-    // the time card's sideways scroller, on a narrow screen
+    // the time card's scroller (it scrolls sideways on a narrow screen): named for what it holds
     scroll: {
-      team: "Journées de l'équipe, défilement horizontal",
-      self: 'Votre journée, défilement horizontal',
+      team: "Journées de l'équipe",
+      self: 'Votre journée',
     },
     columns: {
       person: 'Personne',

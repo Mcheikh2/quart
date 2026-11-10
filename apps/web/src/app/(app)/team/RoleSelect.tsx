@@ -1,8 +1,9 @@
 'use client';
 
-import { useState, useTransition } from 'react';
+import { useId, useState, useTransition } from 'react';
+import { Select } from '@/components/Select';
+import { FormError } from '../ActionForm';
 import { changeRoleAction } from './actions';
-import ui from '../ui.module.css';
 import s from './team.module.css';
 
 /** Role of a person, saved as soon as it changes. A refused change is explained under the select. */
@@ -20,6 +21,7 @@ export function RoleSelect({
   const [value, setValue] = useState(role);
   const [error, setError] = useState<string>();
   const [pending, start] = useTransition();
+  const errorId = `${useId()}-error`;
   // A change made elsewhere (another tab, a refresh) wins over what this select remembers.
   const [seen, setSeen] = useState(role);
   if (seen !== role) {
@@ -28,11 +30,13 @@ export function RoleSelect({
   }
   return (
     <>
-      <select
-        className={`${ui.inp} ${ui.sm}`}
+      <Select
+        className={s.roleSelect}
         aria-label={label}
+        options={options}
         value={value}
         disabled={pending}
+        aria-describedby={error ? errorId : undefined}
         onChange={(e) => {
           const next = e.target.value;
           setValue(next);
@@ -45,18 +49,8 @@ export function RoleSelect({
             }
           });
         }}
-      >
-        {options.map((o) => (
-          <option key={o.value} value={o.value}>
-            {o.label}
-          </option>
-        ))}
-      </select>
-      {error ? (
-        <span className={s.rowErr} role="alert">
-          {error}
-        </span>
-      ) : null}
+      />
+      {error ? <FormError id={errorId}>{error}</FormError> : null}
     </>
   );
 }

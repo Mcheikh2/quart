@@ -2,6 +2,13 @@
 
 import { createContext, useContext, useState, useTransition, type ReactNode } from 'react';
 import { t, type Locale } from '@quart/shared';
+import { Button } from '@/components/Button';
+import { Field } from '@/components/Field';
+import { Icon } from '@/components/Icon';
+import { Segmented } from '@/components/Segmented';
+import { Sheet } from '@/components/Sheet';
+import { cx } from '@/components/cx';
+import { FormProblem } from '../ActionForm';
 import { inviteAction, reissueInviteAction, type InviteResult } from './actions';
 import ui from '../ui.module.css';
 import s from './team.module.css';
@@ -59,6 +66,12 @@ function withBold(template: string, email: string): ReactNode[] {
     .flatMap((piece, i, all) => (i < all.length - 1 ? [piece, <b key={i}>{email}</b>] : [piece]));
 }
 
+/**
+ * "Inviter une personne" (the customer frame of admin-screens.html): a sheet with the address, the
+ * role switch and its hint, then any refusal the action returns (the seat limit's place, above the
+ * button, the address and role kept), then the one cobalt action. A new link shows in a second
+ * sheet under it.
+ */
 export function InvitePanel({ locale }: { locale: Locale }) {
   const { result, pending, invite } = useInvite();
   const [email, setEmail] = useState('');
@@ -75,86 +88,79 @@ export function InvitePanel({ locale }: { locale: Locale }) {
 
   return (
     <>
-      <div className={ui.panel}>
+      <Sheet aria-labelledby="invite-title">
+        <header className={ui.sheetHead}>
+          <h2 className={ui.sheetTitle} id="invite-title">
+            {t(locale, 'team.invite.title')}
+          </h2>
+        </header>
         <form
+          className={cx(ui.pad, s.inviteForm)}
           noValidate
-          // Not <form action>: React would reset the controlled role radios after sending.
+          // Not <form action>: React would reset the role switch after sending.
           onSubmit={(e) => {
             e.preventDefault();
             setCopied(false);
             invite(new FormData(e.currentTarget));
           }}
         >
-          <div className={ui.field}>
-            <label className={ui.lbl} htmlFor="invite-email">
-              {t(locale, 'team.invite.email')}
-            </label>
-            <input
-              id="invite-email"
-              name="email"
-              type="email"
-              className={ui.inp}
-              autoComplete="off"
-              placeholder={t(locale, 'team.invite.emailPlaceholder')}
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              aria-invalid={error ? true : undefined}
-              aria-describedby={error ? 'invite-error' : undefined}
+          <Field
+            id="invite-email"
+            name="email"
+            type="email"
+            label={t(locale, 'team.invite.email')}
+            autoComplete="off"
+            placeholder={t(locale, 'team.invite.emailPlaceholder')}
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            aria-invalid={error ? true : undefined}
+            aria-describedby={error ? 'invite-error' : undefined}
+          />
+          <div className={s.group}>
+            <span className={s.groupLabel}>{t(locale, 'team.invite.role')}</span>
+            <Segmented
+              label={t(locale, 'team.invite.role')}
+              name="role"
+              value={role}
+              onChange={(r) => setRole(r as InviteRole)}
+              full
+              items={ROLE_OPTIONS.map((r) => ({ value: r, label: t(locale, `role.${r}`) }))}
             />
+            <p className={s.hint}>{t(locale, HINTS[role])}</p>
           </div>
-          <div className={ui.field} role="radiogroup" aria-labelledby="invite-role">
-            <span className={ui.lbl} id="invite-role">
-              {t(locale, 'team.invite.role')}
-            </span>
-            <div className={`${ui.switch} ${ui.full}`}>
-              {ROLE_OPTIONS.map((r) => (
-                <label key={r}>
-                  <input
-                    type="radio"
-                    name="role"
-                    value={r}
-                    checked={role === r}
-                    onChange={() => setRole(r)}
-                  />
-                  {t(locale, `role.${r}`)}
-                </label>
-              ))}
-            </div>
-            <p className={ui.hint}>{t(locale, HINTS[role])}</p>
-          </div>
-          {error ? (
-            <p className={ui.err} id="invite-error" role="alert">
-              {error}
-            </p>
-          ) : null}
-          <button className={`${ui.btn} ${ui.lg} ${ui.block}`} type="submit" disabled={pending}>
+          {error ? <FormProblem id="invite-error">{error}</FormProblem> : null}
+          <Button className={s.send} variant="primary" type="submit" disabled={pending}>
             {t(locale, 'team.invite.submit')}
-          </button>
+          </Button>
         </form>
-      </div>
+      </Sheet>
 
       {done ? (
-        <div className={`${ui.panel} ${s.done}`} aria-live="polite">
-          <p>
-            {withBold(
-              t(locale, done.reissued ? 'team.invite.recreated' : 'team.invite.created', {
-                email: '\u0000',
-              }),
-              done.email,
-            )}
+        <Sheet as="div" className={s.done} aria-live="polite">
+          <p className={s.doneLine}>
+            <Icon name="check" />
+            <span>
+              {withBold(
+                t(locale, done.reissued ? 'team.invite.recreated' : 'team.invite.created', {
+                  email: '\u0000',
+                }),
+                done.email,
+              )}
+            </span>
           </p>
-          <small>{t(locale, 'team.invite.note', { days: done.days })}</small>
-          <div className={s.copy}>
-            <input
-              className={`${ui.inp} ${ui.sm}`}
-              readOnly
-              value={done.url}
-              aria-label={t(locale, 'team.invite.linkLabel')}
-              onFocus={(e) => e.currentTarget.select()}
-            />
-            <button
-              type="button"
-              className={ui.btn}
+          <p className={s.note}>{t(locale, 'team.invite.note', { days: done.days })}</p>
+          <Field
+            className={s.link}
+            label={t(locale, 'team.invite.linkLabel')}
+            labelHidden
+            readOnly
+            value={done.url}
+            onFocus={(e) => e.currentTarget.select()}
+          />
+          <div>
+            <Button
+              variant="secondary"
+              icon={copied ? 'check' : undefined}
               onClick={async () => {
                 try {
                   await navigator.clipboard.writeText(done.url);
@@ -165,9 +171,9 @@ export function InvitePanel({ locale }: { locale: Locale }) {
               }}
             >
               {t(locale, copied ? 'team.invite.copied' : 'team.invite.copy')}
-            </button>
+            </Button>
           </div>
-        </div>
+        </Sheet>
       ) : null}
     </>
   );
@@ -185,14 +191,15 @@ export function ResendButton({
 }) {
   const { reissue, pending } = useInvite();
   return (
-    <button
-      type="button"
-      className={ui.quiet}
+    <Button
+      variant="ghost"
+      size="sm"
+      className={s.rowAction}
       title={title}
       disabled={pending}
       onClick={() => reissue(inviteId)}
     >
       {label}
-    </button>
+    </Button>
   );
 }

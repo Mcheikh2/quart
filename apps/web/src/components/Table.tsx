@@ -9,6 +9,8 @@ export interface TableProps {
   head?: ReactNode;
   /** The body rows. */
   children: ReactNode;
+  /** Styles the `<table>` (its columns, or a minimum width before it scrolls). */
+  className?: string;
 }
 
 export interface TableRowProps extends HTMLAttributes<HTMLTableRowElement> {
@@ -25,16 +27,20 @@ export interface TableCellProps extends Omit<TdHTMLAttributes<HTMLTableCellEleme
 
 /**
  * A table on a sheet, as in the super-admin mockup: 56 px rows split by 1 px rules, steel column
- * heads. It scrolls sideways inside its sheet on a narrow screen.
+ * heads. On a narrow screen it scrolls sideways inside its sheet. The scroller is a region named
+ * `label` and a tab stop, so a keyboard can scroll it (Safari never focuses a scroller by itself),
+ * as Today's time card is; its focus ring is drawn inside, above the cells.
  */
-export function Table({ label, head, children }: TableProps) {
+export function Table({ label, head, children, className }: TableProps) {
   return (
-    <div className={s.sheet}>
-      <table className={s.table}>
-        <caption className={s.caption}>{label}</caption>
-        {head && <thead>{head}</thead>}
-        <tbody>{children}</tbody>
-      </table>
+    <div className={s.frame}>
+      <div className={s.sheet} role="region" aria-label={label} tabIndex={0}>
+        <table className={cx(s.table, className)}>
+          <caption className={s.caption}>{label}</caption>
+          {head && <thead>{head}</thead>}
+          <tbody>{children}</tbody>
+        </table>
+      </div>
     </div>
   );
 }

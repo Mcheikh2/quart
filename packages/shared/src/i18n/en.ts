@@ -89,10 +89,10 @@ export const en = {
         many: '{count} of {total} people',
       },
     },
-    /** The time card's sideways scroller, on a narrow screen. */
+    /** The time card's scroller (it scrolls sideways on a narrow screen), named for what it holds. */
     scroll: {
-      team: "The team's days, scrolls sideways",
-      self: 'Your day, scrolls sideways',
+      team: "The team's days",
+      self: 'Your day',
     },
     columns: {
       person: 'Person',

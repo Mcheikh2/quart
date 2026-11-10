@@ -73,6 +73,21 @@ const DRAWINGS = {
   x: line(<path d="M6.5 6.5l11 11M17.5 6.5l-11 11" />),
   download: line(<path d="M12 4.5v11M7.5 11l4.5 4.5 4.5-4.5M5 19.5h14" />),
   undo: line(<path d="M9.5 14.5L5 10l4.5-4.5M5 10h9.5a4.5 4.5 0 0 1 0 9H11" />),
+  /** Archive (a project, a task): a box under its lid. */
+  archive: line(
+    <>
+      <rect x="4" y="4.5" width="16" height="4.5" rx="1" />
+      <path d="M5.5 9v9.5a1 1 0 0 0 1 1h11a1 1 0 0 0 1-1V9M10 12.5h4" />
+    </>,
+  ),
+  /** An invitation not accepted yet. */
+  mail: line(
+    <>
+      <rect x="3.5" y="5.5" width="17" height="13" rx="2" />
+      <path d="M4 7l8 6 8-6" />
+    </>,
+  ),
+  plus: line(<path d="M12 5.5v13M5.5 12h13" />),
 } satisfies Record<string, Drawing>;
 
 export type IconName = keyof typeof DRAWINGS;

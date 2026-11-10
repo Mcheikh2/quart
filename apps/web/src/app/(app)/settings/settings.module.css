@@ -1,134 +1,135 @@
-/* Settings, ported from docs/design/plan1-screens.html (.sec, .co, .set, .unit, .sched, .strip, .what). */
+/*
+ * Settings in Graduation: one sheet per group (company, default schedule, tracking), each control
+ * from the kit; the schedule drawn on a ruler of the day's 24 hours, as Today's card is; and the
+ * side sheet saying what Quart records, as in the "Mes données" frame of dashboard-pages.html.
+ * Colours are @quart/ui-tokens only.
+ */
 
-.sec + .sec {
-  margin-top: 28px;
-}
-.sec h2 {
-  margin-bottom: 2px;
-}
-.sub {
-  margin: 0 0 10px;
-  color: var(--pencil);
-  font-size: 13px;
-}
-.sec h2 + div {
-  margin-top: 10px;
-}
+/* ---------- company ---------- */
 .co {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 20px;
-  padding: 14px 0 6px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px 20px;
+  padding: 16px;
+}
+.zone {
+  width: 100%;
 }
 
-/* tracking rows */
-.set {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 28px;
-  align-items: center;
-  padding: 14px 0;
-  border-bottom: 1px solid var(--rule);
-}
-.set:last-child {
-  border-bottom: 0;
-}
-.set b {
-  display: block;
-  font-weight: 600;
-}
-.set p {
-  margin: 3px 0 0;
-  color: var(--pencil);
-  font-size: 12.5px;
-  max-width: 74ch;
-}
-.ctl {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  justify-self: end;
-}
-.ctl small {
-  color: var(--pencil);
-  font-size: 12.5px;
-  white-space: nowrap;
-}
-.unit {
-  display: inline-flex;
-  align-items: center;
-  height: 34px;
-  border: 1px solid var(--rule-2);
-  border-radius: 6px;
-  background: var(--card);
-}
-.unit:focus-within {
-  border-color: var(--ink);
-  box-shadow: 0 0 0 1px var(--ink);
-}
-.unit input {
-  width: 50px;
-  border: 0;
-  background: none;
-  text-align: right;
-  padding: 0 6px 0 10px;
-  font-variant-numeric: tabular-nums;
-  height: 100%;
-  appearance: textfield;
-  -moz-appearance: textfield;
-}
-.unit input::-webkit-outer-spin-button,
-.unit input::-webkit-inner-spin-button {
-  -webkit-appearance: none;
-  margin: 0;
-}
-.unit input:focus {
-  outline: none;
-}
-.unit .wide,
-.unit input.wide {
-  width: 58px;
-}
-.unit span {
-  padding-right: 12px;
-  color: var(--pencil);
-}
-
-/* schedule */
+/* ---------- default schedule ---------- */
 .sched {
-  padding: 14px 0 4px;
+  padding: 16px;
 }
 .ctrls {
   display: flex;
   flex-wrap: wrap;
-  gap: 24px;
-  align-items: flex-end;
+  align-items: flex-start;
+  gap: 16px 20px;
 }
-.tm {
-  width: 92px;
-  text-align: center;
+.daysField {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
-.next {
-  margin-left: 10px;
-  color: var(--ink);
+.groupLabel {
   font-size: 13px;
-  font-weight: 600;
-  white-space: nowrap;
+  font-weight: 500;
+  line-height: 16px;
 }
-.withNext {
+/* the week: the kit's segmented track, of checkboxes (several days at once) */
+.days {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--rule2);
+  border-radius: var(--r-ctl);
+  background: var(--paper);
+}
+.day {
+  position: relative;
+  display: flex;
+}
+/* the checkbox stays for the keyboard and assistive tech; its label is what shows */
+.dayBox {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+.day label {
   display: flex;
   align-items: center;
+  justify-content: center;
+  min-width: 40px;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: var(--r-tag);
+  color: var(--steel);
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
 }
+.dayBox:not(:checked) + label:hover {
+  color: var(--ink);
+}
+.dayBox:checked + label {
+  background: var(--ink);
+  color: var(--paper);
+  font-weight: 600;
+}
+.dayBox:focus-visible + label {
+  outline: 2px solid var(--cobalt);
+  outline-offset: 2px;
+}
+
+/* start and end: short, the time centred */
+.tm {
+  width: 92px;
+}
+.tm input {
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+/* a time that is not one: the kit's invalid box (the message is under the row), focus still wins */
+.tm > span:has(> input[aria-invalid='true']):not(:focus-within) {
+  border-color: var(--verm);
+}
+.endField {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+/* "le lendemain" beside the end, on the box's line */
+.next {
+  margin-top: 26px;
+  padding: 0 6px;
+  border-radius: var(--r-tag);
+  background: var(--frost);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 24px;
+  white-space: nowrap;
+}
+
+/* the day as a ruler: hours graduated in quarters, the shift a cobalt bar */
 .strip {
-  position: relative;
   margin: 22px 0 0;
 }
 .axis {
   position: relative;
-  height: 20px;
-  color: var(--pencil);
-  font-size: 12px;
+  height: 18px;
+  color: var(--steel);
+  font-size: 11.5px;
+  line-height: 16px;
   font-variant-numeric: tabular-nums;
+  font-stretch: var(--w-num);
 }
 .axis span {
   position: absolute;
@@ -136,67 +137,84 @@
   transform: translateX(-50%);
   white-space: nowrap;
 }
-.axis .first {
-  transform: none;
-}
-.axis .last {
-  transform: translateX(-100%);
-}
+.axis .first,
 .axis .flush {
   transform: none;
 }
 .axis .flush:not(:first-child) {
-  padding-left: 7px;
+  padding-left: 6px;
+}
+.axis .last {
+  transform: translateX(-100%);
 }
 .axis b {
-  color: var(--ink);
-  font-weight: 700;
   margin-right: 4px;
+  color: var(--ink);
+  font-weight: 600;
+  font-stretch: 100%;
 }
 .track {
   position: relative;
   height: 30px;
-  background-image: linear-gradient(to right, var(--rule) 1px, transparent 1px);
-  background-size: calc(100% / 24) 100%;
-  border-right: 1px solid var(--rule);
+  border-bottom: 1px solid var(--rule);
+  /* every 3 h (steel, 9 px), every hour (6 px), every quarter (3 px) */
+  background:
+    linear-gradient(90deg, var(--steel) 1px, transparent 1px) 0 100% / calc(100% / 8) 9px repeat-x,
+    linear-gradient(90deg, var(--rule2) 1px, transparent 1px) 0 100% / calc(100% / 24) 6px repeat-x,
+    linear-gradient(90deg, var(--rule2) 1px, transparent 1px) 0 100% / calc(100% / 96) 3px repeat-x;
+}
+/* the axis' last graduation, at its right end */
+.track::after {
+  content: '';
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 1px;
+  height: 9px;
+  background: var(--steel);
 }
 .seg {
   position: absolute;
-  top: 7px;
-  height: 15px;
-  background: var(--ink);
-  border-radius: 2px;
+  top: 6px;
+  height: 12px;
+  border-radius: var(--r-bar);
+  background: var(--cobalt);
 }
+/* midnight on a night strip */
 .mid {
   position: absolute;
-  top: -22px;
-  bottom: -6px;
+  top: -20px;
+  bottom: 0;
   width: 0;
-  border-left: 1.5px solid var(--ink);
+  border-left: 1.5px solid var(--steel);
 }
 .under {
   position: relative;
-  height: 22px;
+  height: 20px;
   margin-top: 6px;
+  color: var(--steel);
   font-size: 12px;
-  color: var(--pencil);
 }
 .under span {
   position: absolute;
   top: 0;
-  white-space: nowrap;
   padding-left: 8px;
-  border-left: 1px solid var(--rule-2);
+  border-left: 1px solid var(--rule2);
   line-height: 18px;
+  white-space: nowrap;
 }
 .sum {
-  margin: 14px 0 0;
+  margin: 16px 0 0;
 }
 .sum b {
   font-weight: 600;
 }
 .schedHint {
   max-width: 72ch;
+  margin: 6px 0 0;
+  color: var(--steel);
+  font-size: 12px;
+  line-height: 16px;
 }
 .rules {
   margin: 12px 0 0;
@@ -207,30 +225,121 @@
   padding: 9px 0;
   border-top: 1px solid var(--rule);
 }
-.rules li:first-child {
+
+/* ---------- tracking: one row per setting ---------- */
+.set {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 24px;
+  align-items: center;
+  min-height: var(--row);
+  padding: 12px 16px;
+  border-top: 1px solid var(--rule);
+}
+/* the group's first row sits under its header's rule */
+header + .set {
   border-top: 0;
 }
-
-.save {
+.set b {
+  display: block;
+  font-weight: 600;
+}
+.set p {
+  max-width: 74ch;
+  margin: 2px 0 0;
+  color: var(--steel);
+  font-size: 12px;
+  line-height: 16px;
+}
+.ctl {
   display: flex;
   align-items: center;
-  gap: 14px;
-  margin-top: 22px;
+  gap: 10px;
+  justify-self: end;
 }
-.saved {
+.ctl small {
+  color: var(--steel);
+  font-size: 12px;
+  white-space: nowrap;
+}
+/* a number and its unit, in the kit's field box */
+.unit {
+  display: inline-flex;
+  align-items: center;
+  height: var(--ctl);
+  border: 1px solid var(--rule2);
+  border-radius: var(--r-ctl);
+  background: var(--paper);
   color: var(--ink);
-  font-weight: 600;
   font-size: 13px;
+  cursor: text;
+  transition: border-color 120ms ease;
+}
+.unit:hover {
+  border-color: var(--steel);
+}
+.unit[data-invalid] {
+  border-color: var(--verm);
+}
+/* last on purpose: focus wins over hover and invalid, with the kit's ring */
+.unit:focus-within {
+  border-color: var(--cobalt);
+  outline: 2px solid var(--cobalt);
+  outline-offset: 2px;
+}
+.unit input {
+  width: 48px;
+  height: 100%;
+  padding: 0 6px 0 10px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  appearance: textfield;
+  -moz-appearance: textfield;
+}
+.unit input::-webkit-outer-spin-button,
+.unit input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+.unit input:focus-visible {
+  outline: none;
+}
+.unit input.wide {
+  width: 56px;
+}
+.unit span {
+  padding-right: 10px;
+  color: var(--steel);
 }
 
-/* what Quart records */
+/* ---------- save ---------- */
+.save {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+/* the page's one action: 36 px, as the invite panel's */
+.saveButton {
+  --ctl: 36px;
+  padding: 0 16px;
+}
+
+/* ---------- what Quart records ---------- */
+.what {
+  padding: 14px 16px 16px;
+}
 .what p {
   margin: 0;
 }
-.lead {
-  color: var(--pencil);
+.what .lead {
+  margin-bottom: 6px;
+  color: var(--steel);
   font-size: 13px;
-  margin-bottom: 8px !important;
 }
 .what ul {
   margin: 0;
@@ -238,27 +347,41 @@
   list-style: none;
 }
 .what li {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  gap: 10px;
   padding: 8px 0;
   border-top: 1px solid var(--rule);
-  line-height: 1.4;
+  line-height: 19px;
 }
 .what li:first-child {
   border-top: 0;
 }
-.never {
-  margin-top: 16px !important;
-  color: var(--ink);
+.what li > svg {
+  margin-top: 1.5px;
+  color: var(--steel);
+}
+.what .never {
+  margin-top: 14px;
   font-weight: 600;
 }
-.foot {
-  color: var(--pencil);
-  font-size: 12.5px;
-  margin-top: 16px !important;
+.what .foot {
+  margin-top: 14px;
   padding-top: 12px;
   border-top: 1px solid var(--rule);
+  color: var(--steel);
+  font-size: 12px;
+  line-height: 17px;
 }
 
-@media (max-width: 900px) {
+@media (max-width: 720px) {
+  /* every other label, so the hours never run into each other */
+  .axis span:nth-child(even) {
+    display: none;
+  }
+  .day label {
+    padding: 0 6px;
+  }
   .co {
     grid-template-columns: minmax(0, 1fr);
   }

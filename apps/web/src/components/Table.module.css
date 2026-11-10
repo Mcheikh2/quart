@@ -1,9 +1,30 @@
 /* A table on a sheet (a-superadmin.png): steel heads, 56 px rows, 1 px rules. */
+.frame {
+  position: relative;
+  min-width: 0;
+  border-radius: var(--r-sheet);
+}
+/* the sheet is the sideways scroller (a named region and a tab stop) */
 .sheet {
   overflow-x: auto;
   border: 1px solid var(--rule);
   border-radius: var(--r-sheet);
   background: var(--paper);
+}
+/* The sheet clips what it scrolls, so the global ring (2 px cobalt) is drawn inside it... */
+.sheet:focus-visible {
+  outline-offset: -2px;
+}
+/* ...and again by the frame, above the cells: a row's wash would paint over a scroller's own
+   outline (as on Today's time card). */
+.frame:has(> .sheet:focus-visible)::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 2px var(--cobalt);
+  pointer-events: none;
 }
 
 .table {

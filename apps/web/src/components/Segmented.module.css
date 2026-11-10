@@ -13,6 +13,19 @@
   display: flex;
 }
 
+/* full: across its row, the options sharing the width (the mockups' `.seg.full`) */
+.seg[data-full] {
+  display: flex;
+}
+.seg[data-full] > .item {
+  flex: 1;
+  min-width: 0;
+}
+.seg[data-full] .label {
+  flex: 1;
+  justify-content: center;
+}
+
 /* The radio stays in the page for the keyboard and assistive tech; the label is what shows. */
 .radio {
   position: absolute;

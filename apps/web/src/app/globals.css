@@ -1,6 +1,5 @@
 /* The Graduation base. The tokens (@quart/ui-tokens/tokens.css) and the font are loaded before
    this file by the root layout. */
-@import '../styles/tokens.css';
 
 *,
 *::before,

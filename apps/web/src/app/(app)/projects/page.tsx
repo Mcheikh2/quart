@@ -1,7 +1,14 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
+import { Fragment } from 'react';
 import { notFound } from 'next/navigation';
 import { t } from '@quart/shared';
+import { Button, buttonClass } from '@/components/Button';
+import { Field } from '@/components/Field';
+import { Icon } from '@/components/Icon';
+import { Sheet } from '@/components/Sheet';
+import { Table } from '@/components/Table';
+import { cx } from '@/components/cx';
 import { getDb } from '@/server/db/client';
 import { getRequestLocale } from '@/server/locale';
 import { roleCan } from '@/server/permissions';
@@ -25,6 +32,9 @@ export async function generateMetadata(): Promise<Metadata> {
 /**
  * Projects and their tasks. Managers, admins and owners (projects.manage); anyone else gets a 404.
  * Adding a task is ?addTask=<project id>, so the add row works without client script.
+ *
+ * One table: a 56 px row per project (its name, its task count, add a task, archive it), then a
+ * shorter row per task, hung from the project by a ruler tick.
  */
 export default async function ProjectsPage({
   searchParams,
@@ -58,131 +68,147 @@ export default async function ProjectsPage({
       </div>
 
       <div className={ui.body}>
-        <div>
+        <div className={ui.main}>
           {active.length > 0 ? (
-            <div className={ui.sheet}>
+            <Table label={t(locale, 'nav.projects')} className={s.table}>
               {active.map((p) => {
                 const adding = addTask === p.id;
                 return (
-                  <section className={s.proj} key={p.id} aria-label={p.name}>
-                    <div className={s.projHead}>
-                      <b>{p.name}</b>
-                      <span className={s.count}>
-                        {p.tasks.length === 0
-                          ? t(locale, 'projects.taskCount.none')
-                          : plural(
-                              locale,
-                              p.tasks.length,
-                              'projects.taskCount.one',
-                              'projects.taskCount.many',
-                            )}
-                      </span>
-                      <span className={s.acts}>
-                        <Link
-                          href={`/projects?addTask=${p.id}`}
-                          className={adding ? `${ui.quiet} ${ui.quietOn}` : ui.quiet}
-                          scroll={false}
-                        >
-                          {t(locale, 'projects.addTask')}
-                        </Link>
-                        <ActionForm action={archiveProjectAction}>
-                          <input type="hidden" name="projectId" value={p.id} />
-                          <button
-                            type="submit"
-                            className={ui.quiet}
-                            aria-label={t(locale, 'projects.archiveProjectNamed', { name: p.name })}
+                  <Fragment key={p.id}>
+                    <Table.Row className={s.project} data-open={p.tasks.length > 0 || adding ? 'true' : undefined}>
+                      <Table.Cell header="row">
+                        <span className={s.projectName}>{p.name}</span>
+                        <span className={s.count}>
+                          {p.tasks.length === 0
+                            ? t(locale, 'projects.taskCount.none')
+                            : plural(locale, p.tasks.length, 'projects.taskCount.one', 'projects.taskCount.many')}
+                        </span>
+                      </Table.Cell>
+                      <Table.Cell align="end" className={s.acts}>
+                        <span className={s.actsIn}>
+                          <Link
+                            href={`/projects?addTask=${p.id}`}
+                            className={cx(buttonClass('ghost', 'sm'), adding && s.on)}
+                            scroll={false}
                           >
-                            {t(locale, 'projects.archiveProject')}
-                          </button>
-                        </ActionForm>
-                      </span>
-                    </div>
-                    {p.tasks.length > 0 || adding ? (
-                      <ul className={s.tasks}>
-                        {p.tasks.map((task) => (
-                          <li key={task.id}>
-                            <span className={s.taskName}>{task.name}</span>
-                            <ActionForm action={archiveTaskAction} className={s.taskArchive}>
-                              <input type="hidden" name="taskId" value={task.id} />
-                              <button
-                                type="submit"
-                                className={ui.quiet}
-                                aria-label={t(locale, 'projects.archiveTaskNamed', { name: task.name })}
-                              >
-                                {t(locale, 'projects.archiveTask')}
-                              </button>
-                            </ActionForm>
-                          </li>
-                        ))}
-                        {adding ? (
-                          <li className={s.add}>
+                            <Icon name="plus" />
+                            {t(locale, 'projects.addTask')}
+                          </Link>
+                          <ActionForm action={archiveProjectAction} className={s.inline}>
+                            <input type="hidden" name="projectId" value={p.id} />
+                            <Button
+                              type="submit"
+                              variant="danger"
+                              size="sm"
+                              icon="archive"
+                              aria-label={t(locale, 'projects.archiveProjectNamed', { name: p.name })}
+                            >
+                              {t(locale, 'projects.archiveProject')}
+                            </Button>
+                          </ActionForm>
+                        </span>
+                      </Table.Cell>
+                    </Table.Row>
+                    {p.tasks.map((task, i) => (
+                      <Table.Row
+                        key={task.id}
+                        className={s.task}
+                        data-last={i === p.tasks.length - 1 && !adding ? 'true' : undefined}
+                      >
+                        <Table.Cell>
+                          <span className={s.taskName}>{task.name}</span>
+                        </Table.Cell>
+                        <Table.Cell align="end">
+                          <ActionForm action={archiveTaskAction} className={s.taskArchive}>
+                            <input type="hidden" name="taskId" value={task.id} />
+                            <Button
+                              type="submit"
+                              variant="ghost"
+                              size="sm"
+                              icon="archive"
+                              className={s.quiet}
+                              aria-label={t(locale, 'projects.archiveTaskNamed', { name: task.name })}
+                            >
+                              {t(locale, 'projects.archiveTask')}
+                            </Button>
+                          </ActionForm>
+                        </Table.Cell>
+                      </Table.Row>
+                    ))}
+                    {adding ? (
+                      <Table.Row className={cx(s.task, s.adding)} data-last="true">
+                        <Table.Cell colSpan={2}>
+                          <div className={s.addRow}>
                             <ActionForm action={addTaskAction} className={s.addForm}>
                               <input type="hidden" name="projectId" value={p.id} />
-                              <input
-                                className={`${ui.inp} ${ui.sm}`}
+                              <Field
+                                className={s.addName}
                                 name="name"
-                                aria-label={t(locale, 'projects.taskName')}
+                                label={t(locale, 'projects.taskName')}
+                                labelHidden
                                 placeholder={t(locale, 'projects.taskName')}
                                 maxLength={120}
+                                autoComplete="off"
                                 autoFocus
                               />
-                              <button type="submit" className={ui.btn}>
+                              <Button type="submit" variant="primary">
                                 {t(locale, 'projects.addTaskSubmit')}
-                              </button>
-                              <Link href="/projects" className={`${ui.btn} ${ui.ghost}`} scroll={false}>
+                              </Button>
+                              <Link href="/projects" className={buttonClass('secondary')} scroll={false}>
                                 {t(locale, 'common.cancel')}
                               </Link>
                             </ActionForm>
-                          </li>
-                        ) : null}
-                      </ul>
+                          </div>
+                        </Table.Cell>
+                      </Table.Row>
                     ) : null}
-                  </section>
+                  </Fragment>
                 );
               })}
-            </div>
+            </Table>
           ) : null}
 
           {archived.length > 0 ? (
             <details className={s.archived}>
               <summary>
+                <Icon name="chevron-right" className={s.chevron} />
                 <b>{t(locale, 'projects.archived', { count: archived.length })}</b>
                 <span>{t(locale, 'projects.archivedNote')}</span>
               </summary>
               <ul className={s.archivedList}>
                 {archived.map((p) => (
-                  <li key={p.id}>{p.name}</li>
+                  <li key={p.id}>
+                    <Icon name="archive" />
+                    {p.name}
+                  </li>
                 ))}
               </ul>
             </details>
           ) : null}
         </div>
 
-        <aside>
-          <h2 className={ui.h4}>{t(locale, 'projects.createTitle')}</h2>
-          <div className={ui.panel}>
-            <ActionForm action={createProjectAction}>
-              <div className={ui.field}>
-                <label className={ui.lbl} htmlFor="project-name">
-                  {t(locale, 'projects.nameLabel')}
-                </label>
-                <input
-                  id="project-name"
-                  name="name"
-                  className={ui.inp}
-                  placeholder={t(locale, 'projects.namePlaceholder')}
-                  maxLength={120}
-                  autoComplete="off"
-                />
-              </div>
-              <button type="submit" className={`${ui.btn} ${ui.lg} ${ui.block}`}>
+        <aside className={ui.side}>
+          <Sheet aria-labelledby="create-title">
+            <header className={ui.sheetHead}>
+              <h2 className={ui.sheetTitle} id="create-title">
+                {t(locale, 'projects.createTitle')}
+              </h2>
+            </header>
+            <ActionForm action={createProjectAction} className={ui.pad}>
+              <Field
+                id="project-name"
+                name="name"
+                label={t(locale, 'projects.nameLabel')}
+                placeholder={t(locale, 'projects.namePlaceholder')}
+                hint={t(locale, 'projects.createHint')}
+                maxLength={120}
+                autoComplete="off"
+              />
+              <Button type="submit" variant="primary" className={s.create}>
                 {t(locale, 'projects.create')}
-              </button>
+              </Button>
             </ActionForm>
-            <p className={ui.hint} style={{ marginTop: 10 }}>
-              {t(locale, 'projects.createHint')}
-            </p>
-          </div>
+          </Sheet>
         </aside>
       </div>
     </>

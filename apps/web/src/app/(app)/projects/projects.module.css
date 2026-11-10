@@ -1,158 +1,188 @@
-/* Projects, ported from docs/design/plan1-screens.html (.proj, .tasks, .archived). */
+/*
+ * Projects in Graduation: one table, a 56 px row per project and a 40 px row per task hung from it
+ * by a ruler tick, the actions at the end of each row. Colours are @quart/ui-tokens only.
+ */
 
-.proj {
-  padding: 14px 0 12px;
-  border-bottom: 1px solid var(--rule);
+.table {
+  min-width: 560px;
 }
-.proj:last-child {
-  border-bottom: 0;
-}
-.projHead {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-}
-.projHead b {
-  font-size: 15px;
-  font-weight: 650;
+
+/* ---------- a project ---------- */
+.projectName {
+  display: block;
+  font-size: 14px;
+  font-weight: 600;
   overflow-wrap: anywhere;
 }
 .count {
-  color: var(--pencil);
-  font-size: 12.5px;
-  white-space: nowrap;
+  display: block;
+  color: var(--steel);
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 400;
+}
+/* a project with tasks under it: no rule between it and its first task */
+.table .project[data-open] > * {
+  border-bottom-color: transparent;
 }
 .acts {
-  margin-left: auto;
-  display: flex;
-  gap: 20px;
+  width: 1%;
+  white-space: nowrap;
 }
-.tasks {
-  margin: 6px 0 0;
-  padding: 0;
-  list-style: none;
-}
-.tasks li {
-  display: flex;
+.actsIn {
+  display: inline-flex;
   align-items: center;
-  gap: 12px;
-  min-height: 32px;
-  padding: 0 8px 0 0;
-  font-size: 13.5px;
-  border-radius: 4px;
+  gap: 8px;
 }
-.tasks li::before {
-  content: '';
-  width: 12px;
-  height: 1px;
-  background: var(--rule-2);
-  margin-left: 4px;
-  flex: none;
+.inline {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-end;
 }
-.tasks li:hover,
-.tasks li:focus-within {
-  background: rgba(27, 36, 48, 0.045);
+/* the add-task link while its row is open */
+.on {
+  background: var(--wash);
+  color: var(--cobalt-d);
+}
+
+/* ---------- a task: shorter, hung from its project ---------- */
+/* (prefixed so they outweigh the kit's 56 px rows and cell padding) */
+.table tr.task {
+  height: 40px;
+}
+.table tr.task > * {
+  padding-top: 4px;
+  padding-bottom: 4px;
+  border-bottom-color: transparent;
+}
+/* the project's last task (or its add row) closes the group with the rule */
+.table tr.task[data-last] > * {
+  border-bottom-color: var(--rule);
+  padding-bottom: 10px;
 }
 .taskName {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
   overflow-wrap: anywhere;
 }
-.taskArchive {
-  margin-left: auto;
+/* the tick: a short graduation, as on Today's ruler */
+.taskName::before,
+.addRow::before {
+  content: '';
+  flex: none;
+  width: 12px;
+  height: 1px;
+  background: var(--rule2);
 }
-/* the archive action shows when the pointer or focus is on the task */
-.taskArchive button {
+.table tr.task:hover > *,
+.table tr.task:focus-within > * {
+  background: var(--frost);
+}
+.table tr.adding:hover > *,
+.table tr.adding:focus-within > * {
+  background: none;
+}
+
+/* a task's archive shows when the pointer or focus is on its row */
+.taskArchive {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-end;
+}
+.quiet {
+  color: var(--steel);
+  font-weight: 500;
+}
+.quiet:hover {
+  color: var(--ink);
+  background: var(--paper);
+}
+.taskArchive .quiet {
   opacity: 0;
 }
-.tasks li:hover .taskArchive button,
-.tasks li:focus-within .taskArchive button {
+.task:hover .quiet,
+.task:focus-within .quiet {
   opacity: 1;
 }
 @media (hover: none) {
-  .taskArchive button {
+  .taskArchive .quiet {
     opacity: 1;
   }
 }
-.noTasks {
-  color: var(--pencil);
+
+/* adding a task */
+.addRow {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
 }
-.tasks li.add {
-  padding: 6px 0 2px;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.tasks li.add:hover,
-.tasks li.add:focus-within {
-  background: none;
-}
-.tasks li.add::before {
-  background: none;
-  margin-right: 4px;
+.addRow::before {
+  margin-top: 15px;
 }
 .addForm {
   display: flex;
+  flex: 1;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  flex-wrap: wrap;
-  flex: 1;
 }
-.addForm input[name="name"] {
-  flex: 1 1 200px;
-  max-width: 300px;
+.addName {
+  flex: 0 1 300px;
 }
-.addForm :global(p) {
+.addForm > p {
   flex-basis: 100%;
-  margin-top: 0;
+  margin: 0;
 }
 
+/* ---------- archived projects, folded under the table ---------- */
 .archived {
-  margin-top: 16px;
   padding: 0 4px;
 }
 .archived summary {
   display: flex;
-  align-items: baseline;
-  gap: 12px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  width: fit-content;
   list-style: none;
   cursor: pointer;
+  border-radius: var(--r-ctl);
 }
 .archived summary::-webkit-details-marker {
   display: none;
 }
 .archived summary b {
   font-weight: 600;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-}
-.archived summary b::before {
-  content: '';
-  width: 0;
-  height: 0;
-  border-left: 6px solid var(--ink);
-  border-top: 4.5px solid transparent;
-  border-bottom: 4.5px solid transparent;
-}
-.archived[open] summary b::before {
-  border-left: 4.5px solid transparent;
-  border-right: 4.5px solid transparent;
-  border-top: 6px solid var(--ink);
-  border-bottom: 0;
 }
 .archived summary span {
-  color: var(--pencil);
+  color: var(--steel);
   font-size: 13px;
 }
+.chevron {
+  color: var(--steel);
+  transition: transform 120ms ease;
+}
+.archived[open] .chevron {
+  transform: rotate(90deg);
+}
 .archivedList {
-  margin: 10px 0 0 20px;
+  margin: 10px 0 0 26px;
   padding: 0;
   list-style: none;
-  color: var(--pencil);
+  color: var(--steel);
 }
 .archivedList li {
-  padding: 3px 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
 }
-.empty {
-  margin: 0;
-  padding: 18px 0 12px;
-  color: var(--pencil);
+
+/* the side sheet's one action, across */
+.create {
+  width: 100%;
+}
+.create + p {
+  margin-top: -6px;
 }

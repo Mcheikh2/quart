@@ -1,8 +1,13 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { Fragment } from 'react';
+import { Fragment, type ReactNode } from 'react';
 import { notFound } from 'next/navigation';
 import { t, type Locale } from '@quart/shared';
+import { Button, buttonClass } from '@/components/Button';
+import { Field } from '@/components/Field';
+import { Icon } from '@/components/Icon';
+import { Table } from '@/components/Table';
+import { cx } from '@/components/cx';
 import { getDb } from '@/server/db/client';
 import type { Role } from '@/server/db/schema';
 import { listPendingInvites } from '@/server/invites';
@@ -12,7 +17,9 @@ import { roleCan } from '@/server/permissions';
 import { listTeams } from '@/server/teams';
 import { requireWebViewer } from '@/server/web-session';
 import { ActionForm } from '../ActionForm';
-import { plural } from '../plural';
+import { plural, pluralKey } from '../plural';
+import { rich } from '../today/rich';
+import { initials } from '../today/view';
 import { createTeamAction, deactivateAction } from './actions';
 import { InvitePanel, InviteProvider, ResendButton } from './InvitePanel';
 import { RoleSelect } from './RoleSelect';
@@ -25,6 +32,7 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 const RANK: Record<Role, number> = { owner: 0, admin: 1, manager: 2, employee: 3 };
+const NBSP = '\u00a0';
 
 /** "12 novembre", with a no-break space so the day never wraps away from the month. */
 function dayMonth(locale: Locale, at: Date, timeZone: string): string {
@@ -34,7 +42,32 @@ function dayMonth(locale: Locale, at: Date, timeZone: string): string {
     timeZone,
   })
     .format(at)
-    .replace(' ', ' ');
+    .replace(' ', NBSP);
+}
+
+/** The round initials in front of a name. Someone with no account yet gets a dashed ring. */
+function Avatar({ text, pending = false }: { text: string; pending?: boolean }) {
+  return (
+    <span className={s.avatar} data-pending={pending ? 'true' : undefined} aria-hidden="true">
+      {text}
+    </span>
+  );
+}
+
+/** A person's name over a second line (the address, or why there is none). */
+function Who({ avatar, name, sub, tag }: { avatar: ReactNode; name: string; sub: string; tag?: string }) {
+  return (
+    <span className={s.who}>
+      {avatar}
+      <span className={s.id}>
+        <span className={s.name}>
+          {name}
+          {tag ? <span className={s.you}>{tag}</span> : null}
+        </span>
+        <span className={s.sub}>{sub}</span>
+      </span>
+    </span>
+  );
 }
 
 /**
@@ -66,15 +99,11 @@ export default async function TeamPage({
   const gone = members.filter((m) => m.status === 'deactivated');
   const viewerIsOwner = viewer.role === 'owner';
 
-  const ledeParts = [
-    plural(locale, active.length, 'team.lede.activeOne', 'team.lede.activeMany'),
-    ...(pending.length > 0
-      ? [plural(locale, pending.length, 'team.lede.pendingOne', 'team.lede.pendingMany')]
-      : []),
-    ...(gone.length > 0
-      ? [plural(locale, gone.length, 'team.lede.deactivatedOne', 'team.lede.deactivatedMany')]
-      : []),
-  ];
+  const counts = [
+    { n: active.length, one: 'team.lede.activeOne', many: 'team.lede.activeMany' },
+    { n: pending.length, one: 'team.lede.pendingOne', many: 'team.lede.pendingMany' },
+    { n: gone.length, one: 'team.lede.deactivatedOne', many: 'team.lede.deactivatedMany' },
+  ] as const;
   const roleOptions = (viewerIsOwner ? (['owner', 'admin', 'manager', 'employee'] as const) : (['admin', 'manager', 'employee'] as const)).map(
     (r) => ({ value: r, label: t(locale, `role.${r}`) }),
   );
@@ -89,38 +118,60 @@ export default async function TeamPage({
       <div className={ui.head}>
         <div>
           <h1 className={ui.title}>{t(locale, 'nav.team')}</h1>
-          <p className={ui.lede}>{ledeParts.join(', ')}.</p>
+          <ul className={ui.sum}>
+            {counts
+              .filter((c, i) => i === 0 || c.n > 0)
+              .map((c) => (
+                <li key={c.one}>
+                  {rich(t(locale, pluralKey(locale, c.n, c.one, c.many)), {
+                    count: <b className={ui.num}>{c.n}</b>,
+                  })}
+                </li>
+              ))}
+          </ul>
         </div>
       </div>
 
       <InviteProvider>
-        <div className={ui.body}>
-          <div>
-            <div className={ui.sheet}>
-              <div className={`${s.tr} ${s.th}`}>
-                <div>{t(locale, 'team.col.person')}</div>
-                <div>{t(locale, 'team.col.role')}</div>
-                <div>{t(locale, 'team.col.teams')}</div>
-                <div>{t(locale, 'team.col.status')}</div>
-                <div />
-              </div>
-
+        <div className={cx(ui.body, ui.bodyWide)}>
+          <div className={ui.main}>
+            <Table
+              label={t(locale, 'nav.team')}
+              className={s.people}
+              head={
+                <Table.Row>
+                  <Table.Cell header="col">{t(locale, 'team.col.person')}</Table.Cell>
+                  <Table.Cell header="col" className={s.colRole}>
+                    {t(locale, 'team.col.role')}
+                  </Table.Cell>
+                  <Table.Cell header="col" className={s.colTeams}>
+                    {t(locale, 'team.col.teams')}
+                  </Table.Cell>
+                  <Table.Cell header="col" className={s.colStatus}>
+                    {t(locale, 'team.col.status')}
+                  </Table.Cell>
+                  <Table.Cell className={s.colAct} />
+                </Table.Row>
+              }
+            >
               {active.map((m) => {
                 const self = m.membershipId === viewer.membershipId;
                 const editableRole = !self && (m.role !== 'owner' || viewerIsOwner);
                 const canDeactivate = editableRole;
                 const confirming = canDeactivate && deactivate === m.membershipId;
+                const title = t(locale, 'team.confirm.title', { name: m.name });
                 return (
                   <Fragment key={m.membershipId}>
-                    <div className={confirming ? `${s.tr} ${s.confirming}` : s.tr}>
-                      <div className={s.who}>
-                        <b>
-                          {m.name}
-                          {self ? <em className={s.you}>{t(locale, 'team.you')}</em> : null}
-                        </b>
-                        <span>{m.email}</span>
-                      </div>
-                      <div className={editableRole ? undefined : s.plain}>
+                    <Table.Row data-confirming={confirming ? 'true' : undefined} className={s.row}>
+                      <Table.Cell header="row">
+                        <Who
+                          avatar={<Avatar text={initials(m.name)} />}
+                          name={m.name}
+                          sub={m.email}
+                          tag={self ? t(locale, 'team.you') : undefined}
+                        />
+                      </Table.Cell>
+                      <Table.Cell>
                         {editableRole ? (
                           <RoleSelect
                             membershipId={m.membershipId}
@@ -129,117 +180,151 @@ export default async function TeamPage({
                             label={t(locale, 'team.roleFor', { name: m.name })}
                           />
                         ) : (
-                          t(locale, `role.${m.role}`)
+                          <span className={s.plain}>{t(locale, `role.${m.role}`)}</span>
                         )}
-                      </div>
-                      <div className={m.teams.length === 0 ? ui.muted : undefined}>
+                      </Table.Cell>
+                      <Table.Cell className={cx(s.teamsCell, m.teams.length === 0 && ui.muted)}>
                         {m.teams.length === 0 ? t(locale, 'team.noTeam') : m.teams.join(', ')}
-                      </div>
-                      <div className={s.st}>{t(locale, 'team.status.active')}</div>
-                      <div className={s.act}>
+                      </Table.Cell>
+                      <Table.Cell>
+                        <span className={s.status}>
+                          <Icon name="check" />
+                          {t(locale, 'team.status.active')}
+                        </span>
+                      </Table.Cell>
+                      <Table.Cell align="end">
                         {canDeactivate ? (
                           <Link
                             href={`/team?deactivate=${m.membershipId}`}
-                            className={confirming ? `${ui.quiet} ${ui.quietOn}` : ui.quiet}
+                            className={cx(buttonClass('ghost', 'sm'), s.rowAction)}
                             scroll={false}
                           >
                             {t(locale, 'team.deactivate')}
                           </Link>
                         ) : null}
-                      </div>
-                    </div>
+                      </Table.Cell>
+                    </Table.Row>
                     {confirming ? (
-                      <div className={s.confirm} role="group" aria-label={t(locale, 'team.confirm.title', { name: m.name })}>
-                        <ActionForm action={deactivateAction}>
-                          <input type="hidden" name="membershipId" value={m.membershipId} />
-                          <p>
-                            <b>{t(locale, 'team.confirm.title', { name: m.name })}</b>{' '}
-                            {t(locale, 'team.confirm.body')}
-                          </p>
-                          <div className={s.acts}>
-                            <button type="submit" className={ui.btn}>
-                              {t(locale, 'team.confirm.submit')}
-                            </button>
-                            <Link href="/team" className={`${ui.btn} ${ui.ghost}`} scroll={false}>
-                              {t(locale, 'common.cancel')}
-                            </Link>
+                      <Table.Row className={s.confirmRow}>
+                        <Table.Cell colSpan={5}>
+                          <div className={s.confirm} role="group" aria-label={title}>
+                            <ActionForm action={deactivateAction}>
+                              <input type="hidden" name="membershipId" value={m.membershipId} />
+                              <p>
+                                <b>{title}</b> {t(locale, 'team.confirm.body')}
+                              </p>
+                              <div className={s.acts}>
+                                <Button type="submit" variant="danger" size="sm" icon="no-entry">
+                                  {t(locale, 'team.confirm.submit')}
+                                </Button>
+                                <Link href="/team" className={buttonClass('secondary', 'sm')} scroll={false}>
+                                  {t(locale, 'common.cancel')}
+                                </Link>
+                              </div>
+                            </ActionForm>
                           </div>
-                        </ActionForm>
-                      </div>
+                        </Table.Cell>
+                      </Table.Row>
                     ) : null}
                   </Fragment>
                 );
               })}
 
               {pending.map((inv) => (
-                <div className={s.tr} key={inv.id}>
-                  <div className={s.who}>
-                    <b>{inv.email}</b>
-                    <span>{t(locale, 'team.noAccount')}</span>
-                  </div>
-                  <div className={s.plain}>{t(locale, `role.${inv.role}`)}</div>
-                  <div className={ui.muted}>–</div>
-                  <div className={`${s.st} ${s.pending}`}>
-                    {t(locale, 'team.status.pending')}
-                    <small>
+                <Table.Row key={inv.id} className={s.row}>
+                  <Table.Cell header="row">
+                    <Who
+                      avatar={<Avatar text={initials(inv.email)} pending />}
+                      name={inv.email}
+                      sub={t(locale, 'team.noAccount')}
+                    />
+                  </Table.Cell>
+                  <Table.Cell>
+                    <span className={s.plain}>{t(locale, `role.${inv.role}`)}</span>
+                  </Table.Cell>
+                  <Table.Cell className={ui.muted}>–</Table.Cell>
+                  <Table.Cell>
+                    <span className={s.status}>
+                      <Icon name="mail" />
+                      {t(locale, 'team.status.pending')}
+                    </span>
+                    <span className={s.statusSub}>
                       {t(locale, 'team.status.expires', {
                         date: dayMonth(locale, inv.expiresAt, viewer.timezone),
                       })}
-                    </small>
-                  </div>
-                  <div className={s.act}>
+                    </span>
+                  </Table.Cell>
+                  <Table.Cell align="end">
                     <ResendButton
                       inviteId={inv.id}
                       label={t(locale, 'team.newLink')}
                       title={t(locale, 'team.newLinkTitle')}
                     />
-                  </div>
-                </div>
+                  </Table.Cell>
+                </Table.Row>
               ))}
 
               {gone.map((m) => {
                 const when = deactivatedOn.get(m.membershipId);
                 return (
-                  <div className={`${s.tr} ${s.off}`} key={m.membershipId}>
-                    <div className={s.who}>
-                      <b>{m.name}</b>
-                      <span>{m.email}</span>
-                    </div>
-                    <div className={s.plain}>{t(locale, `role.${m.role}`)}</div>
-                    <div>{m.teams.length > 0 ? m.teams.join(', ') : '–'}</div>
-                    <div className={s.st}>
-                      {t(locale, 'team.status.deactivated')}
+                  <Table.Row key={m.membershipId} className={s.row} data-off="true">
+                    <Table.Cell header="row">
+                      <Who avatar={<Avatar text={initials(m.name)} />} name={m.name} sub={m.email} />
+                    </Table.Cell>
+                    <Table.Cell>
+                      <span className={s.plain}>{t(locale, `role.${m.role}`)}</span>
+                    </Table.Cell>
+                    <Table.Cell className={s.teamsCell}>
+                      {m.teams.length > 0 ? m.teams.join(', ') : '–'}
+                    </Table.Cell>
+                    <Table.Cell>
+                      <span className={s.status}>
+                        <Icon name="no-entry" />
+                        {t(locale, 'team.status.deactivated')}
+                      </span>
                       {when ? (
-                        <small>
+                        <span className={s.statusSub}>
                           {t(locale, 'team.status.deactivatedOn', {
                             date: dayMonth(locale, when, viewer.timezone),
                           })}
-                        </small>
+                        </span>
                       ) : null}
-                    </div>
-                    <div />
-                  </div>
+                    </Table.Cell>
+                    <Table.Cell />
+                  </Table.Row>
                 );
               })}
-            </div>
+            </Table>
 
-            <div className={ui.h4row}>
-              <h2 className={ui.h4}>{t(locale, 'team.teams.title')}</h2>
-              <span>
-                {plural(locale, teams.length, 'team.teams.countOne', 'team.teams.countMany')}
-              </span>
+            <div className={ui.tableHead}>
+              <h2>{t(locale, 'team.teams.title')}</h2>
+              <span>{plural(locale, teams.length, 'team.teams.countOne', 'team.teams.countMany')}</span>
             </div>
-            <div className={`${ui.sheet} ${s.teams}`}>
-              {teams.length > 0 ? (
-                <div className={`${s.tr} ${s.th}`}>
-                  <div>{t(locale, 'team.teams.col.team')}</div>
-                  <div>{t(locale, 'team.teams.col.managers')}</div>
-                  <div>{t(locale, 'team.teams.col.members')}</div>
-                  <div />
-                </div>
-              ) : (
-                <p className={s.empty}>{t(locale, 'team.teams.empty')}</p>
-              )}
+            <Table
+              label={t(locale, 'team.teams.title')}
+              className={s.teams}
+              head={
+                teams.length > 0 ? (
+                  <Table.Row>
+                    <Table.Cell header="col" className={s.colTeam}>
+                      {t(locale, 'team.teams.col.team')}
+                    </Table.Cell>
+                    <Table.Cell header="col" className={s.colManagers}>
+                      {t(locale, 'team.teams.col.managers')}
+                    </Table.Cell>
+                    <Table.Cell header="col">{t(locale, 'team.teams.col.members')}</Table.Cell>
+                    <Table.Cell className={s.colAct} />
+                  </Table.Row>
+                ) : undefined
+              }
+            >
+              {teams.length === 0 ? (
+                <Table.Row>
+                  <Table.Cell colSpan={4} className={ui.muted}>
+                    {t(locale, 'team.teams.empty')}
+                  </Table.Cell>
+                </Table.Row>
+              ) : null}
               {teams.map((team) =>
                 edit === team.id ? (
                   <TeamEditor
@@ -252,51 +337,53 @@ export default async function TeamPage({
                     initialMembers={team.members.map((p) => p.membershipId)}
                   />
                 ) : (
-                  <div className={s.tr} key={team.id}>
-                    <div className={s.who}>
-                      <b>{team.name}</b>
-                      <span>
-                        {plural(
-                          locale,
-                          team.members.length,
-                          'team.teams.peopleOne',
-                          'team.teams.peopleMany',
-                        )}
+                  <Table.Row key={team.id} className={s.row}>
+                    <Table.Cell header="row">
+                      <span className={s.name}>{team.name}</span>
+                      <span className={s.sub}>
+                        {plural(locale, team.members.length, 'team.teams.peopleOne', 'team.teams.peopleMany')}
                       </span>
-                    </div>
-                    <div className={team.managers.length === 0 ? ui.muted : undefined}>
+                    </Table.Cell>
+                    <Table.Cell className={team.managers.length === 0 ? ui.muted : undefined}>
                       {team.managers.length === 0
                         ? t(locale, 'team.teams.noManager')
                         : team.managers.map((p) => p.name).join(', ')}
-                    </div>
-                    <div>{team.members.map((p) => p.name).join(', ')}</div>
-                    <div className={s.act}>
-                      <Link href={`/team?edit=${team.id}`} className={ui.quiet} scroll={false}>
+                    </Table.Cell>
+                    <Table.Cell className={s.members}>{team.members.map((p) => p.name).join(', ')}</Table.Cell>
+                    <Table.Cell align="end">
+                      <Link
+                        href={`/team?edit=${team.id}`}
+                        className={cx(buttonClass('ghost', 'sm'), s.rowAction)}
+                        scroll={false}
+                      >
                         {t(locale, 'team.teams.edit')}
                       </Link>
-                    </div>
-                  </div>
+                    </Table.Cell>
+                  </Table.Row>
                 ),
               )}
-              <div className={s.newteam}>
-                <ActionForm action={createTeamAction}>
-                  <input
-                    className={`${ui.inp} ${ui.sm}`}
-                    name="name"
-                    aria-label={t(locale, 'team.teams.newName')}
-                    placeholder={t(locale, 'team.teams.newName')}
-                    maxLength={120}
-                  />
-                  <button type="submit" className={`${ui.btn} ${ui.ghost}`}>
-                    {t(locale, 'team.teams.create')}
-                  </button>
-                </ActionForm>
-              </div>
-            </div>
+              <Table.Row className={s.footRow}>
+                <Table.Cell colSpan={4}>
+                  <ActionForm action={createTeamAction} className={s.newTeam}>
+                    <Field
+                      className={s.newTeamName}
+                      name="name"
+                      label={t(locale, 'team.teams.newName')}
+                      labelHidden
+                      placeholder={t(locale, 'team.teams.newName')}
+                      maxLength={120}
+                      autoComplete="off"
+                    />
+                    <Button type="submit" icon="plus">
+                      {t(locale, 'team.teams.create')}
+                    </Button>
+                  </ActionForm>
+                </Table.Cell>
+              </Table.Row>
+            </Table>
           </div>
 
-          <aside>
-            <h2 className={ui.h4}>{t(locale, 'team.invite.title')}</h2>
+          <aside className={ui.side}>
             <InvitePanel locale={locale} />
           </aside>
         </div>
@@ -304,4 +391,3 @@ export default async function TeamPage({
     </>
   );
 }
-

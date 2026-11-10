@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { t } from '@quart/shared';
 import type { Board, BoardRow, TodoItem } from '@/server/board';
 
 // A plain anchor: the links only need their href here, not the app router.
@@ -264,7 +265,7 @@ describe("the time card's sideways scroller", () => {
   it('is a named region the keyboard can reach, so it can be scrolled on a narrow screen', () => {
     mountBoard();
     const region = document.querySelector<HTMLElement>('[role="region"]')!;
-    expect(region.getAttribute('aria-label')).toBe("Journées de l'équipe, défilement horizontal");
+    expect(region.getAttribute('aria-label')).toBe("Journées de l'équipe");
     expect(region.tabIndex).toBe(0);
     expect(region.querySelector('[data-ruler]')).not.toBeNull();
     expect(region.querySelectorAll('li[data-row]')).toHaveLength(4);
@@ -276,7 +277,14 @@ describe("the time card's sideways scroller", () => {
         <TimeSheetGrid board={{ ...BOARD, rows: [ROWS[0]!] }} locale="en" viewerMembershipId="sara" now={NOW} self />
       </TodayFilterProvider>,
     );
-    expect(document.querySelector('[role="region"]')!.getAttribute('aria-label')).toBe('Your day, scrolls sideways');
+    expect(document.querySelector('[role="region"]')!.getAttribute('aria-label')).toBe('Your day');
+  });
+
+  it('has a neutral name in both languages: what it holds, not how it scrolls', () => {
+    expect(t('fr', 'today.scroll.team')).toBe("Journées de l'équipe");
+    expect(t('fr', 'today.scroll.self')).toBe('Votre journée');
+    expect(t('en', 'today.scroll.team')).toBe("The team's days");
+    expect(t('en', 'today.scroll.self')).toBe('Your day');
   });
 
   it('keeps its focus ring inside its own box: the card around it clips what overflows', () => {
