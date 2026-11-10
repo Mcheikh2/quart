@@ -190,8 +190,14 @@ interface SessionCache {
   userId: string | null
   /** Their last `me` (works offline); hidden from the view while signed out. */
   me: MeResponse | null
-  /** The language chosen in the app; overrides the account's. */
+  /** The language chosen in the app (FR | EN); overrides the account's, for `localeFor` only. */
   locale: Locale | null
+  /**
+   * Who chose `locale`: a person (signed in), or null when it was chosen on the sign-in screen,
+   * which is for the sign-in that follows (it then becomes that person's). Another person's
+   * sign-in never inherits it.
+   */
+  localeFor: string | null
   /** While the timer runs, the last moment the tracker was known to be alive (a crash leaves it). */
   lastAliveAt: string | null
   /** The project and task this person's timer ran on last (the tray's "Start: …"). */
@@ -200,7 +206,15 @@ interface SessionCache {
   lastStop: { at: string; byStatus: boolean } | null
 }
 
-const EMPTY_CACHE: SessionCache = { userId: null, me: null, locale: null, lastAliveAt: null, lastSelection: null, lastStop: null }
+const EMPTY_CACHE: SessionCache = {
+  userId: null,
+  me: null,
+  locale: null,
+  localeFor: null,
+  lastAliveAt: null,
+  lastSelection: null,
+  lastStop: null,
+}
 
 const blockOf = (ms: number) => ms - (((ms % BLOCK_MS) + BLOCK_MS) % BLOCK_MS)
 const iso = (ms: number) => new Date(ms).toISOString()
@@ -433,7 +447,9 @@ export class Tracker {
       } catch (e) {
         if (!(e instanceof QuartNetworkError)) this.log('Could not refresh the account after sign-in', e)
       }
-      this.cache = { ...this.cache, userId, me }
+      // A language picked on the sign-in screen becomes this person's own choice.
+      const localeFor = this.cache.locale !== null && this.cache.localeFor === null ? userId : this.cache.localeFor
+      this.cache = { ...this.cache, userId, me, localeFor }
       this.saveCache()
       const { engine, timer } = this.session!
       await timer.load()
@@ -537,7 +553,7 @@ export class Tracker {
   }
 
   async setLocale(locale: Locale): Promise<void> {
-    this.cache = { ...this.cache, locale }
+    this.cache = { ...this.cache, locale, localeFor: this.signedIn ? this.cache.userId : null }
     this.saveCache()
     this.emitView()
   }
@@ -746,8 +762,16 @@ export class Tracker {
     }
     await this.fs.rm(join(this.deps.dataDir, TIMER_FILE), { force: true })
     this.resetTracking()
-    // The previous person's last project and stop are theirs, not the next person's.
-    this.cache = { ...this.cache, lastSelection: null, lastStop: null }
+    // The previous person's last project, stop and language are theirs, not the next person's
+    // (a language picked on the sign-in screen, by nobody yet, is kept for this sign-in).
+    const pickedHere = this.cache.localeFor === null
+    this.cache = {
+      ...this.cache,
+      lastSelection: null,
+      lastStop: null,
+      locale: pickedHere ? this.cache.locale : null,
+      localeFor: null,
+    }
     this.session = null
     await this.openSession()
     this.wasRunning = false
@@ -1769,7 +1793,10 @@ export class Tracker {
   /* ---------- view helpers ---------- */
 
   private locale(): Locale {
-    return this.cache.locale ?? this.cache.me?.user.locale ?? this.deps.systemLocale
+    const { locale, localeFor, userId } = this.cache
+    // Signed in, only the person's own choice counts; signed out, the last choice made here.
+    const mine = locale !== null && (!this.signedIn || localeFor === null || (userId !== null && sameId(localeFor, userId)))
+    return (mine ? locale : null) ?? this.cache.me?.user.locale ?? this.deps.systemLocale
   }
 
   private text(key: MessageKey, vars?: Record<string, string | number>): string {
@@ -2151,7 +2178,9 @@ function parseCache(v: unknown): SessionCache {
   return {
     userId: isStr(v.userId) ? v.userId : null,
     me: isMe(v.me) ? v.me : null,
-    locale: v.locale === 'fr' || v.locale === 'en' ? v.locale : null,
+    // An older app saved the language without who chose it: it may be anyone's, so it goes.
+    locale: (v.locale === 'fr' || v.locale === 'en') && 'localeFor' in v ? v.locale : null,
+    localeFor: isStr(v.localeFor) ? v.localeFor : null,
     lastAliveAt: isInstant(v.lastAliveAt) ? v.lastAliveAt : null,
     lastSelection:
       isRecord(sel) && isStr(sel.projectId) && (sel.taskId === null || isStr(sel.taskId))

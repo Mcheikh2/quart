@@ -1079,6 +1079,55 @@ describe('Tracker: accounts', () => {
     expect(client.upsertEntry).toHaveBeenCalledTimes(sentBefore)
   })
 
+  it('the language picked in the app is the person’s: it never passes to the next person', async () => {
+    allowedLogs = [/previous queue was moved/]
+    const tr = await boot()
+    expect(tr.view().locale).toBe('fr')
+    await tr.setLocale('en')
+    expect(tr.view().locale).toBe('en')
+    // Signed out, the sign-in screen keeps Sara's choice; Noa's sign-in doesn't.
+    await tr.signOut()
+    expect(tr.view().locale).toBe('en')
+    client.me.mockResolvedValue(meOf(U2))
+    expect(await tr.signIn('noa@demo.quart', 'pw')).toEqual({ ok: true })
+    expect(tr.view().locale).toBe('fr')
+
+    // A choice made on the sign-in screen is for the sign-in that follows, and then stays that person's.
+    await tr.signOut()
+    await tr.setLocale('en')
+    expect(tr.view().locale).toBe('en')
+    client.me.mockResolvedValue(meOf(U1))
+    expect(await tr.signIn('sara@demo.quart', 'pw')).toEqual({ ok: true })
+    expect(tr.view().locale).toBe('en')
+    await tr.settled()
+    tr.dispose()
+    const again = new Tracker(deps())
+    trackers.push(again)
+    time.settle = () => again.settled()
+    await again.start()
+    expect(again.view().locale).toBe('en')
+    await again.signOut()
+    client.me.mockResolvedValue(meOf(U2))
+    expect(await again.signIn('noa@demo.quart', 'pw')).toEqual({ ok: true })
+    expect(again.view().locale).toBe('fr')
+  })
+
+  it('a language saved by an older app, with nobody known to have chosen it, is not applied', async () => {
+    const first = await boot()
+    await first.settled()
+    first.dispose()
+    const file = join(dir, 'session.json')
+    const cached = JSON.parse(await readFile(file, 'utf8')) as Record<string, unknown>
+    delete cached['localeFor']
+    cached['locale'] = 'en'
+    await writeFile(file, JSON.stringify(cached))
+    const tr = new Tracker(deps())
+    trackers.push(tr)
+    time.settle = () => tr.settled()
+    await tr.start()
+    expect(tr.view().locale).toBe('fr')
+  })
+
   it('a failed sign-in returns a translated error', async () => {
     const tr = await boot({ signedOut: true })
     client.deviceLogin.mockRejectedValue(new QuartApiError(401, 'unauthorized'))
