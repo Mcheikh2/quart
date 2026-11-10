@@ -3,8 +3,12 @@ import type { Role } from '@/server/db/schema';
 /*
  * Who may do what, by role alone (spec section 5, as data). No I/O and only type imports, so the
  * browser can use roleCan too: the top bar's navigation (app/(app)/nav.ts) runs in a client
- * component. permissions.ts adds the target checks on top of this table.
+ * component. permissions.ts adds the target checks on top of this table. Client code takes `Role`
+ * from here, so it never names the database module, even for a type. test/shell.test.tsx walks
+ * every client module and what it loads, and fails if it reaches the database, drizzle or node:.
  */
+
+export type { Role };
 
 export type Action =
   | 'board.view'

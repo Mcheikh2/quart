@@ -14,7 +14,7 @@ interface Props {
 
 /**
  * The initials avatar and its menu: who is signed in, and log out. A <details>, so it opens
- * without JS; with JS, a click outside or Escape closes it.
+ * without JS; with JS, a click outside, Escape or the keyboard moving focus out closes it.
  */
 export function AccountMenu({ initials, name, company, label, logout }: Props) {
   const ref = useRef<HTMLDetailsElement>(null);
@@ -39,7 +39,17 @@ export function AccountMenu({ initials, name, company, label, logout }: Props) {
   }, []);
 
   return (
-    <details ref={ref} className={s.account}>
+    <details
+      ref={ref}
+      className={s.account}
+      // The keyboard left (Tab past the last item, or Shift+Tab past the avatar): close, so the menu
+      // doesn't float over the page. Focus going nowhere (a click on the menu's text) leaves it to
+      // the outside-click rule.
+      onBlur={(e) => {
+        const next = e.relatedTarget;
+        if (next instanceof Node && !e.currentTarget.contains(next)) e.currentTarget.open = false;
+      }}
+    >
       <summary className={s.me} aria-label={label} title={name}>
         {initials}
       </summary>

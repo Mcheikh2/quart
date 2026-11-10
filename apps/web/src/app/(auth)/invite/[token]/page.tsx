@@ -8,6 +8,7 @@ import { getRequestLocale } from '@/server/locale';
 import { acceptInviteAction } from '../../actions';
 import { Problem, bold } from '../../fields';
 import { InviteForm } from './InviteForm';
+import { longDate } from './long-date';
 import s from '../../auth.module.css';
 
 /** The link holds a secret: keep it out of search indexes and Referer headers. */
@@ -17,13 +18,6 @@ export async function generateMetadata(): Promise<Metadata> {
     referrer: 'same-origin',
     robots: { index: false, follow: false },
   };
-}
-
-/** "2 novembre" / "2 November", with a no-break space so the day never wraps from the month. */
-function longDate(at: Date, timeZone: string, locale: Locale): string {
-  return new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'long', timeZone })
-    .format(at)
-    .replace(/\s/g, ' ');
 }
 
 /** Under the sheet: the way to the log-in page. */

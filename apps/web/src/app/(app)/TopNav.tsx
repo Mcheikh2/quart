@@ -3,7 +3,7 @@
 import { usePathname } from 'next/navigation';
 import type { Locale } from '@quart/shared';
 import { Tabs } from '@/components/Tabs';
-import type { Role } from '@/server/db/schema';
+import type { Role } from '@/server/role-rules';
 import { navItems } from './nav';
 import s from './shell.module.css';
 

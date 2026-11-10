@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { ReactElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -34,6 +35,7 @@ vi.mock('next/navigation', async (original) => ({
 import AppLayout from '@/app/(app)/layout';
 import { navItems } from '@/app/(app)/nav';
 import { InviteForm } from '@/app/(auth)/invite/[token]/InviteForm';
+import { longDate } from '@/app/(auth)/invite/[token]/long-date';
 import { LoginForm } from '@/app/(auth)/login/LoginForm';
 import { SignupForm } from '@/app/(auth)/signup/SignupForm';
 import { StatusPage } from '@/app/StatusPage';
@@ -90,11 +92,135 @@ describe('navItems', () => {
 
   it('runs in the browser too: nav.ts and the role table it uses import no server I/O', () => {
     for (const file of ['app/(app)/nav.ts', 'server/role-rules.ts']) {
-      const runtime = [...src(file).matchAll(/^import\s+(?!type\b)[^;]*?from\s+'([^']+)';/gm)].map((m) => m[1]);
+      const { runtime } = moduleImports(src(file));
       for (const spec of runtime) expect(spec, `${file} imports ${spec}`).toMatch(/^(@quart\/shared|@\/server\/role-rules)$/);
     }
     // permissions.ts keeps one table: it takes roleCan and the rules from role-rules
     expect(src('server/permissions.ts')).toMatch(/from '@\/server\/role-rules'/);
+  });
+});
+
+/*
+ * What the browser loads: every 'use client' module under src/app and src/components, and every
+ * module of ours they load at run time, followed through. Type-only imports are erased, and a
+ * 'use server' module reaches the browser as references only, so the walk skips both.
+ */
+const SRC = fileURLToPath(new URL('../src/', import.meta.url));
+const relToSrc = (file: string) => relative(SRC, file).split(sep).join('/');
+
+function sourceFiles(dir: string): string[] {
+  return readdirSync(dir).flatMap((name) => {
+    const path = join(dir, name);
+    if (statSync(path).isDirectory()) return sourceFiles(path);
+    return /\.tsx?$/.test(name) ? [path] : [];
+  });
+}
+
+const withoutComments = (code: string) => code.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+const directive = (code: string, name: string) => new RegExp(`^\\s*['"]${name}['"]`).test(withoutComments(code));
+
+/** The specifiers a module loads at run time, and those it names for types only. */
+function moduleImports(code: string): { runtime: string[]; types: string[] } {
+  const runtime: string[] = [];
+  const types: string[] = [];
+  const plain = withoutComments(code);
+  const statement = /(?:^|[;\n])\s*(?:import|export)\s+(type\s+)?([\w$*{},\s]*?)\s*(?:from\s*)?['"]([^'"]+)['"]/g;
+  for (const [, typeKeyword, clause = '', spec] of plain.matchAll(statement)) {
+    const names = /^\{([\s\S]*)\}$/.exec(clause.trim())?.[1]?.split(',').map((n) => n.trim()).filter(Boolean);
+    const typeOnly = Boolean(typeKeyword) || (names !== undefined && names.length > 0 && names.every((n) => n.startsWith('type ')));
+    (typeOnly ? types : runtime).push(spec!);
+  }
+  for (const [, spec] of plain.matchAll(/\bimport\(\s*['"]([^'"]+)['"]\s*\)/g)) runtime.push(spec!);
+  return { runtime, types };
+}
+
+/** Our module behind a specifier (`@/…` or relative), or null for a package or a stylesheet. */
+function resolveModule(from: string, spec: string): string | null {
+  const base = spec.startsWith('@/') ? join(SRC, spec.slice(2)) : spec.startsWith('.') ? join(dirname(from), spec) : null;
+  if (!base) return null;
+  for (const candidate of [base, `${base}.ts`, `${base}.tsx`, join(base, 'index.ts'), join(base, 'index.tsx')]) {
+    if (existsSync(candidate) && statSync(candidate).isFile() && /\.tsx?$/.test(candidate)) return candidate;
+  }
+  return null;
+}
+
+const SERVER_ONLY = /^(@\/server\/db(\/|$)|drizzle-orm|postgres(\/|$)|@electric-sql\/|node:)/;
+
+describe('the browser bundle', () => {
+  const entries = [...sourceFiles(join(SRC, 'app')), ...sourceFiles(join(SRC, 'components'))].filter((f) =>
+    directive(readFileSync(f, 'utf8'), 'use client'),
+  );
+
+  it('reads imports the way the bundler does (the guard below relies on it)', () => {
+    const code = [
+      "'use client';",
+      "import a, { b } from '@/x/a';",
+      "import type { C } from '@/server/db/schema';",
+      "import { type D, type E } from 'drizzle-orm';",
+      "import { type F, g } from 'postgres';",
+      "export { h } from 'node:fs';",
+      "export type { I } from '@/server/db/client';",
+      "import {\n  j,\n  k,\n} from './multi';",
+      "import './side-effect.css';",
+      "// import { z } from 'commented-out';",
+      "const m = await import('@electric-sql/pglite');",
+    ].join('\n');
+    expect(moduleImports(code)).toEqual({
+      runtime: ['@/x/a', 'postgres', 'node:fs', './multi', './side-effect.css', '@electric-sql/pglite'],
+      types: ['@/server/db/schema', 'drizzle-orm', '@/server/db/client'],
+    });
+  });
+
+  it('no server code reaches the browser: every client module, and what it loads at run time', () => {
+    expect(entries.map(relToSrc)).toEqual(expect.arrayContaining(['app/(app)/TopNav.tsx', 'app/(auth)/login/LoginForm.tsx']));
+    const seen = new Set<string>();
+    const leaks: string[] = [];
+    const visit = (file: string) => {
+      if (seen.has(file)) return;
+      seen.add(file);
+      const code = readFileSync(file, 'utf8');
+      if (directive(code, 'use server')) return;
+      for (const spec of moduleImports(code).runtime) {
+        if (SERVER_ONLY.test(spec)) leaks.push(`${relToSrc(file)} -> ${spec}`);
+        const next = resolveModule(file, spec);
+        if (next) visit(next);
+      }
+    };
+    entries.forEach(visit);
+    expect(leaks).toEqual([]);
+    // the walk does reach the nav's role table, and stops at the server actions
+    expect([...seen].map(relToSrc)).toEqual(expect.arrayContaining(['app/(app)/nav.ts', 'server/role-rules.ts']));
+  });
+
+  it('a client module does not even name the database for a type: Role comes from role-rules', () => {
+    for (const file of entries) {
+      expect(moduleImports(readFileSync(file, 'utf8')).types.filter((s) => SERVER_ONLY.test(s)), relToSrc(file)).toEqual([]);
+    }
+    expect(moduleImports(src('app/(app)/TopNav.tsx')).types).toContain('@/server/role-rules');
+  });
+});
+
+describe('the expired invitation', () => {
+  it('keeps the day and the month together: a no-break space, never a plain one', () => {
+    const at = new Date('2026-11-12T10:00:00Z');
+    expect(longDate(at, 'Africa/Tunis', 'fr')).toBe('12\u00a0novembre');
+    expect(longDate(at, 'Africa/Tunis', 'en')).toBe('November\u00a012');
+    for (const locale of ['fr', 'en'] as const) expect(longDate(at, 'Africa/Tunis', locale)).not.toMatch(/ /);
+    // written as an escape, so an editor can't turn it back into a plain space unseen
+    expect(src('app/(auth)/invite/[token]/long-date.ts')).toContain("'\\u00a0'");
+    // and the page uses it, with no copy of its own
+    const page = src('app/(auth)/invite/[token]/page.tsx');
+    expect(page).toContain("import { longDate } from './long-date';");
+    expect(page).not.toMatch(/function longDate/);
+  });
+});
+
+describe('FR / EN', () => {
+  it('each language is at least a 24 × 24 px target, whatever its letters', () => {
+    const css = readFileSync(fileURLToPath(new URL('../src/app/(auth)/LangSwitch.module.css', import.meta.url)), 'utf8');
+    const opt = /\.opt\s*\{([^}]*)\}/.exec(css)?.[1] ?? '';
+    expect(opt).toMatch(/min-width:\s*24px/);
+    expect(opt).toMatch(/min-height:\s*24px/);
   });
 });
 

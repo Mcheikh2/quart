@@ -242,6 +242,15 @@ describe('focus ring on Field and Select', () => {
     expect(focus, 'a :focus rule with the ring').toBeTruthy();
     expect(focus!.body).not.toMatch(/outline:\s*none/);
   });
+
+  it('a focused tab keeps the ring inside its own box: it fills a bar (or a scrolling strip) that clips', () => {
+    const focus = rules(componentCss('Tabs.module.css')).find((r) => r.selector === '.tab:focus-visible');
+    expect(focus, 'a .tab:focus-visible rule').toBeTruthy();
+    const offset = /outline-offset:\s*(-?[\d.]+)px/.exec(focus!.body)?.[1];
+    expect(Number(offset)).toBeLessThan(0);
+    // otherwise the global ring (2 px cobalt): never removed
+    expect(focus!.body).not.toMatch(/outline:\s*none/);
+  });
 });
 
 describe('Tabs', () => {

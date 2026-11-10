@@ -21,6 +21,12 @@
 .tab:hover {
   color: var(--ink);
 }
+/* The one exception to the 2 px offset: a tab fills its bar, flush with the window's top edge, and
+   on narrow screens sits in a strip that scrolls (and so clips on every side). An outset ring
+   would be cut off there; inset by its own width, the global 2 px cobalt ring stays whole. */
+.tab:focus-visible {
+  outline-offset: -2px;
+}
 .tab[aria-current='page'] {
   color: var(--ink);
   font-weight: 600;
