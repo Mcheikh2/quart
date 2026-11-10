@@ -1,7 +1,11 @@
 /**
- * Pure helpers for the Today screen: which day it shows, and what it draws from a Board
- * (positions along the time axis, hour labels, the summary sentence, the row notes, the link to
- * a shift still running). No React, no I/O.
+ * Pure helpers for the Today screen: which day it shows and its neighbours, and what it draws from
+ * a Board (positions along the time axis, the ruler's marks, hour labels, the status counts and the
+ * day's totals, the name and team filters, the row notes, the link to a shift still running). No
+ * React, no I/O.
+ *
+ * The filters run in the browser (TodayFilter.tsx), so this module loads nothing from board.ts at
+ * run time: its values come from board-rules.ts, and board.ts only lends it types.
  */
 import { DateTime } from 'luxon';
 import {
@@ -13,12 +17,8 @@ import {
   type Locale,
   type MessageKey,
 } from '@quart/shared';
-import {
-  BOARD_STATUSES,
-  LOW_ACTIVITY_THRESHOLD,
-  type BoardRow,
-  type BoardStatus,
-} from '@/server/board';
+import type { BoardRow } from '@/server/board';
+import { BOARD_STATUSES, LOW_ACTIVITY_THRESHOLD, type BoardStatus } from '@/server/board-rules';
 import { plural } from '../plural';
 
 /** How far back `/today?day=` reaches, in days. */
@@ -43,6 +43,32 @@ export function boardDay(raw: unknown, now: Date, zone: string): string {
   const earliest = DateTime.fromISO(today, { zone }).minus({ days: MAX_DAYS_BACK }).toISODate()!;
   // ISO dates compare as strings.
   return raw >= earliest && raw <= today ? raw : today;
+}
+
+/**
+ * The days either side of `day` that the board can show (from `today` back to `maxDaysBack` days
+ * ago), as YYYY-MM-DD, or null at either end. Plain calendar dates: no clock, no DST.
+ */
+export function dayNav(
+  day: string,
+  today: string,
+  maxDaysBack: number,
+): { prev: string | null; next: string | null; isToday: boolean } {
+  const at = DateTime.fromISO(day, { zone: 'utc' });
+  const earliest = DateTime.fromISO(today, { zone: 'utc' }).minus({ days: maxDaysBack }).toISODate()!;
+  const prev = at.minus({ days: 1 }).toISODate()!;
+  const next = at.plus({ days: 1 }).toISODate()!;
+  // ISO dates compare as strings.
+  return {
+    prev: prev >= earliest ? prev : null,
+    next: next <= today ? next : null,
+    isToday: day === today,
+  };
+}
+
+/** The address of a day's board: today's is the plain page. */
+export function dayHref(day: string, today: string): string {
+  return day === today ? '/today' : `/today?day=${day}`;
 }
 
 /**
@@ -83,6 +109,7 @@ export interface Axis {
 
 const HOUR_MS = 3_600_000;
 const MINUTE_MS = 60_000;
+const QUARTER_MS = 15 * MINUTE_MS;
 /** Hour labels this close to the now-line give way to its time tag. */
 export const NOW_CLEARANCE_MINUTES = 45;
 /** …or this share of the axis, when more: the tag keeps its width as the hours get narrower. */
@@ -124,6 +151,31 @@ export function nowPct(axis: Axis, now: string | null): number | null {
   return axisPct(axis, now);
 }
 
+export interface QuarterTick {
+  pct: number;
+  kind: 'hour' | 'half' | 'quarter';
+}
+
+/**
+ * The ruler's marks: one every quarter of an hour on the viewer's clock, both ends included, long
+ * on the hour, middle on the half hour, short on the quarters. They step in real time, so a DST
+ * change skips (or repeats) an hour of marks instead of stretching it; every time zone is offset
+ * by whole quarters of an hour, so local quarter-hours stay on the step. Labels are hourTicks'.
+ */
+export function quarterTicks(axis: Axis, timezone: string): QuarterTick[] {
+  const { start, end, span } = bounds(axis);
+  // the first local quarter-hour at or after the start
+  const first = DateTime.fromMillis(start, { zone: timezone });
+  const into = (first.minute % 15) * MINUTE_MS + first.second * 1000 + first.millisecond;
+  const ticks: QuarterTick[] = [];
+  for (let ms = into === 0 ? start : start + QUARTER_MS - into; ms <= end; ms += QUARTER_MS) {
+    const minute = DateTime.fromMillis(ms, { zone: timezone }).minute;
+    const kind = minute === 0 ? 'hour' : minute === 30 ? 'half' : 'quarter';
+    ticks.push({ pct: ((ms - start) / span) * 100, kind });
+  }
+  return ticks;
+}
+
 export interface HourTick {
   pct: number;
   label: string;
@@ -150,31 +202,65 @@ export function hourTicks(axis: Axis, timezone: string, now: string | null): Hou
   return ticks;
 }
 
-const SUMMARY_KEYS: Record<BoardStatus, MessageKey> = {
-  working: 'today.summary.working',
-  stopped: 'today.summary.stopped',
-  late: 'today.summary.late',
-  not_started: 'today.summary.notStarted',
-  off: 'today.summary.off',
-};
+/** How many rows have each status, every status listed (zero included). */
+export function statusCounts(rows: BoardRow[]): Record<BoardStatus, number> {
+  const counts = Object.fromEntries(BOARD_STATUSES.map((s) => [s, 0])) as Record<
+    BoardStatus,
+    number
+  >;
+  for (const r of rows) counts[r.status]++;
+  return counts;
+}
 
 /**
- * "5 personnes au travail en ce moment, 1 à l'arrêt, 1 en retard." The non-zero counts in
- * board order; the first carries the noun.
+ * The rows' totals: the time tracked ("30 h 34"), and their activity averaged over that time, so
+ * a long day weighs more than a short one ("72 %"). Rows with no activity yet (nothing tracked,
+ * or a timer that has just started) add their time but no weight. Null when no row has any.
  */
-export function buildSummary(locale: Locale, counts: Record<BoardStatus, number>): string {
-  const parts: string[] = [];
-  for (const status of BOARD_STATUSES) {
-    const n = counts[status];
-    if (!n) continue;
-    const count =
-      parts.length === 0
-        ? `${n} ${t(locale, n === 1 ? 'today.summary.person' : 'today.summary.people')}`
-        : String(n);
-    parts.push(t(locale, SUMMARY_KEYS[status], { count }));
+export function daySummary(locale: Locale, rows: BoardRow[]): { hours: string; activity: string | null } {
+  let seconds = 0;
+  let weight = 0;
+  let active = 0;
+  for (const r of rows) {
+    seconds += r.workedSeconds;
+    if (r.activity !== null && r.workedSeconds > 0) {
+      weight += r.workedSeconds;
+      active += r.activity * r.workedSeconds;
+    }
   }
-  return parts.length ? `${parts.join(', ')}.` : '';
+  return {
+    hours: formatDuration(locale, seconds),
+    activity: weight > 0 ? formatPercent(locale, active / weight) : null,
+  };
 }
+
+/** Lower case, accents dropped: "Éloïse" reads "eloise". */
+const fold = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+
+/**
+ * The rows the filters keep, in board order: those in `team` (any of their teams, by name) whose
+ * name holds `query`, ignoring case and accents. No team and a blank query keep every row.
+ */
+export function filterRows(
+  rows: BoardRow[],
+  filter: { team: string | null; query: string },
+): BoardRow[] {
+  const query = fold(filter.query.trim());
+  return rows.filter(
+    (r) =>
+      (filter.team === null || r.teams.includes(filter.team)) &&
+      (query === '' || fold(r.name).includes(query)),
+  );
+}
+
+/** The teams of the rows, each once, A to Z in the viewer's language: the team filter's choices. */
+export function teamNames(rows: BoardRow[], locale: Locale): string[] {
+  const collator = new Intl.Collator(locale);
+  return [...new Set(rows.flatMap((r) => r.teams))].sort(collator.compare);
+}
+
+/** A no-break space, written as an escape so an editor cannot turn it into a plain one. */
+const NBSP = '\u00a0';
 
 /** The low-activity window inside a sentence: "2 h", "1 h 35", "45 min" (no-break spaces). */
 export function formatSince(locale: Locale, minutes: number): string {
@@ -186,7 +272,7 @@ export function formatSince(locale: Locale, minutes: number): string {
   if (h === 0) text = `${m} min`;
   else if (locale === 'fr') text = m === 0 ? `${h} h` : `${h} h ${mm}`;
   else text = m === 0 ? `${h}h` : `${h}h ${mm}m`;
-  return text.replace(/ /g, ' ');
+  return text.replace(/ /g, NBSP);
 }
 
 /** Red when the percentage shown is under the threshold, so colour and number agree. */
@@ -254,6 +340,11 @@ const STATUS_KEYS: Record<BoardStatus, MessageKey> = {
   off: 'today.a11y.status.off',
 };
 
+/** A status by name: "Au travail", "En retard"… */
+export function statusLabel(locale: Locale, status: BoardStatus): string {
+  return t(locale, STATUS_KEYS[status]);
+}
+
 /**
  * What a screen reader hears for a row instead of the drawing: "Karim Haddad, Support. Arrêt à
  * 11:54. Temps travaillé : 3 h 54, activité 62 %." A stop time stands in for the status; other
@@ -270,7 +361,7 @@ export function rowSummary(
   if (note?.kind === 'stopped') {
     sentences.push(noteText(locale, note, opts.timezone));
   } else {
-    sentences.push(t(locale, STATUS_KEYS[row.status]));
+    sentences.push(statusLabel(locale, row.status));
     if (note) sentences.push(noteText(locale, note, opts.timezone));
   }
   let worked = t(locale, 'today.a11y.worked', {

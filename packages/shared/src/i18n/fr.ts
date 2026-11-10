@@ -40,7 +40,6 @@ export const fr: Messages = {
     },
     nightShift: "Le poste de nuit d'hier est encore en cours — voir",
     earlierShift: 'Un pointage du {date} est encore en cours — voir',
-    backToToday: "Revenir à aujourd'hui",
     lateNote: 'Début prévu à {time}, aucun pointage',
     startNote: 'Début prévu à {time}',
     stoppedNote: 'Arrêt à {time}',
@@ -64,15 +63,36 @@ export const fr: Messages = {
       invite: 'Inviter des personnes',
       createProject: 'Créer un projet',
     },
-    summary: {
-      person: 'personne',
-      people: 'personnes',
-      working: '{count} au travail en ce moment',
+    // the line under the date: how many people have each status, then the day's totals
+    counts: {
+      label: 'Statuts',
+      working: '{count} au travail',
       stopped: "{count} à l'arrêt",
       late: '{count} en retard',
       notStarted: '{count} pas encore en poste',
-      off: "{count} en repos aujourd'hui",
-      onLeave: '{count} en congé',
+      off: '{count} en repos',
+    },
+    tracked: '{hours} suivies',
+    trackedActivity: '{hours} suivies, activité moyenne {activity}',
+    dayNav: {
+      label: 'Changer de jour',
+      prev: 'Jour précédent',
+      next: 'Jour suivant',
+      today: "Aujourd'hui",
+    },
+    filter: {
+      team: 'Équipe',
+      allTeams: 'Toutes les équipes',
+      name: 'Filtrer par nom',
+      none: 'Personne ne correspond à ce filtre.',
+    },
+    columns: {
+      person: 'Personne',
+      hours: 'Heures',
+      activity: 'Activité',
+    },
+    chart: {
+      team: 'Équipe',
     },
   },
   invite: {
@@ -381,10 +401,12 @@ export const fr: Messages = {
     },
   },
   legend: {
+    label: 'Légende',
     work: 'Travail',
     idle: 'Inactif',
     manual: 'Temps manuel',
     screenshot: "Capture d'écran",
+    now: 'Maintenant',
   },
   company: {
     suspended: 'Le compte de votre entreprise est suspendu. Pour toute question, écrivez à {email}.',

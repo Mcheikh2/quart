@@ -188,8 +188,16 @@ describe('the browser bundle', () => {
     };
     entries.forEach(visit);
     expect(leaks).toEqual([]);
-    // the walk does reach the nav's role table, and stops at the server actions
-    expect([...seen].map(relToSrc)).toEqual(expect.arrayContaining(['app/(app)/nav.ts', 'server/role-rules.ts']));
+    // the walk does reach the nav's role table and Today's filters, and stops at the server actions
+    expect([...seen].map(relToSrc)).toEqual(
+      expect.arrayContaining([
+        'app/(app)/nav.ts',
+        'server/role-rules.ts',
+        'app/(app)/today/TodayFilter.tsx',
+        'app/(app)/today/view.ts',
+        'server/board-rules.ts',
+      ]),
+    );
   });
 
   it('a client module does not even name the database for a type: Role comes from role-rules', () => {

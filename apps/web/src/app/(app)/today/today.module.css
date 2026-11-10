@@ -1,106 +1,15 @@
 /*
- * Today, direction A "Time clock": ported from docs/design/dashboard-directions.html (.A) and the
- * empty Today frame of docs/design/plan1-screens.html.
+ * Today in Graduation: docs/design/rebrand/a-today.png, with the values of directions.html §A
+ * (.head, .sum, .tools, .legend, .day, .ruler, .row, .trk, .hrs, .act, the To do panel). Colours
+ * are @quart/ui-tokens only.
  */
 
-/* ---------- head: date, summary, range switch ---------- */
-.head {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 24px;
-  padding: 26px 28px 18px;
-}
-.title {
-  margin: 0;
-  font-stretch: 125%;
-  font-weight: 820;
-  font-size: 36px;
-  line-height: 1;
-  letter-spacing: -0.015em;
-}
-.lede {
-  margin: 8px 0 0;
-  color: var(--pencil);
-}
-/* a second line under the summary: another day of the board */
-.aside {
-  margin: 10px 0 0;
-  font-size: 13.5px;
-}
-.aside a {
-  color: var(--ink);
-  text-decoration: underline;
-  text-decoration-color: var(--rule-2);
-  text-underline-offset: 3px;
-}
-.aside a:hover {
-  text-decoration-color: currentColor;
-}
-/* a shift running right now: the now-line's red tick in front of it */
-.shift {
-  display: inline-flex;
-  align-items: center;
-  gap: 9px;
-  font-weight: 600;
-}
-.shift::before {
-  content: '';
-  flex: none;
-  width: 2px;
-  height: 15px;
-  background: var(--red);
-}
-.switch {
-  display: flex;
-  flex: none;
-  border: 1px solid var(--ink);
-  border-radius: 6px;
-  overflow: hidden;
-  font-size: 13px;
-}
-.switch > * {
-  padding: 6px 14px;
-  border: 0;
-  background: none;
-  white-space: nowrap;
-}
-.switch > button {
-  cursor: default;
-}
-.switch > .on {
-  background: var(--ink);
-  color: var(--enamel);
+.page {
+  /* idle time: cobalt diagonal hatching on paper, with a light cobalt edge */
+  --hatch: repeating-linear-gradient(135deg, var(--cobalt) 0 1.4px, var(--paper) 1.4px 3.6px);
+  --hatch-edge: color-mix(in srgb, var(--cobalt) 55%, transparent);
 }
 
-/* ---------- body: time card and To do ---------- */
-.body {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 268px;
-  gap: 22px;
-  align-items: start;
-  padding: 0 28px 28px;
-}
-.solo {
-  grid-template-columns: minmax(0, 1fr);
-}
-.sheet {
-  background: var(--card);
-  border-radius: 8px;
-  padding: 6px 18px 14px;
-}
-
-/* ---------- the time card ---------- */
-.grid {
-  --who: 160px;
-  --tot: 84px;
-  position: relative;
-}
-.rows {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
 /* read by screen readers, not drawn */
 .srOnly {
   position: absolute;
@@ -113,86 +22,413 @@
   white-space: nowrap;
   border: 0;
 }
+
+/* numbers: tabular, at the numbers' width */
+.num {
+  font-variant-numeric: tabular-nums;
+  font-stretch: var(--w-num);
+}
+
+/* ---------- head: the date, the counts, the day controls ---------- */
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px 24px;
+  padding: 28px var(--gutter) 18px;
+}
+.headText {
+  min-width: 0;
+}
+.title {
+  margin: 0;
+  font-size: 32px;
+  line-height: 36px;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+}
+.lede {
+  margin: 10px 0 0;
+  color: var(--steel);
+}
+
+.sum {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 16px;
+  margin: 10px 0 0;
+  color: var(--steel);
+}
+.counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.counts li {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.sum b {
+  color: var(--ink);
+  font-weight: 600;
+}
+/* the day's totals, after a short rule */
+.totals {
+  margin: 0;
+  padding-left: 16px;
+  border-left: 1px solid var(--rule2);
+}
+/* nobody to count (the filters left nobody): no rule before the totals */
+.totals:first-child {
+  padding-left: 0;
+  border-left: 0;
+}
+
+/* a second line under the counts: another day whose timer still runs */
+.aside {
+  margin: 10px 0 0;
+  font-size: 13px;
+}
+/* the now-line's graphite tick in front of it */
+.shift {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--cobalt);
+  font-weight: 600;
+  text-decoration: none;
+}
+.shift:hover {
+  color: var(--cobalt-d);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.shift::before {
+  content: '';
+  flex: none;
+  width: 2px;
+  height: 14px;
+  background: var(--ink);
+}
+
+.dayControls {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+}
+.step {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.step > .stepSquare {
+  width: var(--ctl);
+  padding: 0;
+}
+
+/* ---------- tools: filters, then the legend on the right ---------- */
+.tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+  padding: 0 var(--gutter) 14px;
+}
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.filterBox {
+  width: 180px;
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 16px;
+  margin: 0 0 0 auto;
+  padding: 0;
+  list-style: none;
+  color: var(--steel);
+  font-size: 12.5px;
+  line-height: 16px;
+}
+.legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.key {
+  display: block;
+  flex: none;
+  width: 16px;
+  height: 8px;
+  border-radius: var(--r-bar);
+}
+.key[data-key='work'] {
+  background: var(--cobalt);
+}
+.key[data-key='idle'] {
+  background: var(--hatch);
+  box-shadow: inset 0 0 0 1px var(--hatch-edge);
+}
+.key[data-key='manual'] {
+  border: 1.5px dashed var(--cobalt);
+}
+.key[data-key='shot'] {
+  width: 12px;
+  border-radius: 0;
+  background: linear-gradient(90deg, var(--ink) 1px, transparent 1px) 0 0 / 4px 100%;
+}
+.key[data-key='now'] {
+  width: 2px;
+  height: 12px;
+  border-radius: 0;
+  background: var(--ink);
+}
+
+/* ---------- body: the time card and To do ---------- */
+.body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 316px;
+  gap: 20px;
+  align-items: start;
+  padding: 0 var(--gutter) 28px;
+}
+.solo {
+  grid-template-columns: minmax(0, 1fr);
+}
+.day {
+  overflow: hidden;
+}
+/* on a narrow screen the card scrolls sideways inside its sheet, never the page */
+.scroll {
+  overflow-x: auto;
+}
+
+/* ---------- the time card ---------- */
+.grid {
+  --cols: 228px minmax(0, 1fr) 74px 74px;
+  position: relative;
+  min-width: 640px;
+}
+.thead {
+  display: grid;
+  grid-template-columns: var(--cols);
+  align-items: end;
+  height: 44px;
+  color: var(--steel);
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+}
+.th {
+  padding: 0 14px 8px;
+}
+.th[data-align='end'] {
+  text-align: right;
+}
+
+/* the ruler: a mark every quarter-hour, longer on the half and the hour */
+.ruler {
+  position: relative;
+  height: 44px;
+  border-left: 1px solid var(--rule);
+}
+.tick {
+  position: absolute;
+  bottom: 0;
+  width: 1px;
+}
+.tick[data-tick='hour'] {
+  height: 9px;
+  background: var(--steel);
+}
+.tick[data-tick='half'] {
+  height: 6px;
+  background: var(--rule2);
+}
+.tick[data-tick='quarter'] {
+  height: 4px;
+  background: var(--rule2);
+}
+.hourLabel {
+  position: absolute;
+  bottom: 12px;
+  transform: translateX(-50%);
+  color: var(--steel);
+  font-size: 11.5px;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+  font-stretch: var(--w-num);
+  white-space: nowrap;
+}
+.hourLabel[data-edge='start'] {
+  transform: translateX(5px);
+}
+.hourLabel[data-edge='end'] {
+  transform: translateX(calc(-100% - 5px));
+}
+.nowMark {
+  position: absolute;
+  bottom: 0;
+  left: var(--now);
+  width: 2px;
+  height: 10px;
+  margin-left: -1px;
+  background: var(--ink);
+}
+.flag {
+  position: absolute;
+  bottom: 11px;
+  left: var(--now);
+  z-index: 2;
+  transform: translateX(-50%);
+  padding: 1px 6px;
+  border-radius: var(--r-tag);
+  background: var(--ink);
+  color: var(--paper);
+  font-size: 11.5px;
+  line-height: 16px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  font-stretch: var(--w-num);
+  white-space: nowrap;
+}
+.flag::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: -4px;
+  margin-left: -4px;
+  border: 4px solid transparent;
+  border-bottom: 0;
+  border-top-color: var(--ink);
+}
+
+.rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
 .row {
   display: grid;
-  grid-template-columns: var(--who) minmax(0, 1fr) var(--tot);
-  align-items: center;
-  min-height: 52px;
-  border-bottom: 1px solid var(--rule);
+  grid-template-columns: var(--cols);
+  min-height: var(--row);
+  border-top: 1px solid var(--rule);
 }
-.scale {
-  min-height: 34px;
-  color: var(--pencil);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
+.row[hidden] {
+  display: none;
 }
-.track {
-  position: relative;
-  height: 30px;
-  background-image: linear-gradient(to right, var(--rule) 1px, transparent 1px);
-  background-size: calc(100% / var(--hours, 12)) 100%;
-}
-.scale .track {
-  height: 34px;
-  background: none;
-}
-.scale .track span {
-  position: absolute;
-  top: 9px;
-  transform: translateX(-50%);
-  white-space: nowrap;
+/* late: a vermillon wash behind the name */
+.row[data-attn] {
+  background: linear-gradient(90deg, var(--verm-w), transparent 228px);
 }
 
 .who {
+  display: grid;
+  grid-template-columns: 9px minmax(0, 1fr);
+  column-gap: 10px;
+  align-items: baseline;
+  align-content: start;
   min-width: 0;
-  padding-right: 12px;
+  padding: 10px 14px;
 }
-.who b,
-.who span {
-  display: block;
-  white-space: nowrap;
+.glyph {
+  display: flex;
+  transform: translateY(-1px);
+}
+.name {
+  font-weight: 600;
+  line-height: 19px;
+  overflow-wrap: anywhere;
+}
+.team {
+  grid-column: 2;
   overflow: hidden;
+  color: var(--steel);
+  font-size: 12px;
+  line-height: 16px;
+  white-space: nowrap;
   text-overflow: ellipsis;
 }
-.who b {
-  font-weight: 600;
+
+/* the track: an hour line per hour; after now, the future in a frost wash under the now-line */
+.track {
+  position: relative;
+  border-left: 1px solid var(--rule);
+  background: linear-gradient(90deg, var(--rule) 1px, transparent 1px) 0 0 / calc(100% / var(--hours, 12)) 100%;
 }
-.who span {
-  color: var(--pencil);
-  font-size: 12.5px;
+.grid[data-now] .track::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: var(--now);
+  right: 0;
+  background: color-mix(in srgb, var(--frost) 70%, transparent);
+}
+.grid[data-now] .track::after {
+  content: '';
+  position: absolute;
+  top: -1px;
+  bottom: 0;
+  left: var(--now);
+  z-index: 3;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--ink);
 }
 
 .seg {
   position: absolute;
-  top: 6px;
-  height: 15px;
-  border-radius: 2px;
+  top: 50%;
+  z-index: 1;
+  height: 12px;
+  margin-top: -9px;
+  border-radius: var(--r-bar);
 }
-.work {
-  background: var(--ink);
+.seg[data-seg='work'] {
+  background: var(--cobalt);
 }
-.idle {
-  background: repeating-linear-gradient(-45deg, rgba(27, 36, 48, 0.55) 0 1.5px, transparent 1.5px 5px);
+.seg[data-seg='idle'] {
+  background: var(--hatch);
+  box-shadow: inset 0 0 0 1px var(--hatch-edge);
 }
+.seg[data-seg='manual'] {
+  border: 1.5px dashed var(--cobalt);
+  background: var(--paper);
+}
+/* a screenshot: a graphite tick under the bar */
 .shot {
   position: absolute;
-  top: 24px;
-  width: 4px;
-  height: 4px;
-  margin-left: -2px;
-  border-radius: 1px;
-  background: var(--pencil);
+  top: 50%;
+  z-index: 1;
+  width: 1px;
+  height: 5px;
+  margin-top: 6px;
+  background: var(--ink);
 }
 
 /*
  * A note starts at its time (--at) and runs right. When it would run past the end of the track
- * (into the totals), the shrinking spacer slides it back left.
+ * (into the hours), the shrinking spacer slides it back left.
  */
 .lane {
   position: absolute;
   inset: 0;
+  z-index: 2;
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   pointer-events: none;
 }
 .lane::before {
@@ -201,91 +437,93 @@
 }
 .note {
   flex: none;
-  margin: 6px 0 0;
-  padding-right: 4px;
-  /* hour lines stop at the text instead of striking through it */
-  background: var(--card);
-  font-size: 12.5px;
-  line-height: 15px;
-  color: var(--pencil);
-  white-space: nowrap;
-}
-.after {
-  margin-left: 10px;
-}
-/* expected start: a tick on the start time, neutral before it is late, red once it is */
-.start,
-.warn {
-  margin-top: 2px;
-  padding-left: 10px;
-  border-left: 2px solid var(--pencil);
-  line-height: 26px;
-  /* the halo covers the track's full height, so no stubs of hour lines show around the tick */
-  box-shadow:
-    0 -2px 0 var(--card),
-    0 2px 0 var(--card);
-}
-.warn {
-  border-left-color: var(--red);
-  color: var(--red);
-  font-weight: 600;
-}
-
-.tot {
-  text-align: right;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-.tot b {
-  display: block;
-  font-stretch: 112%;
-  font-weight: 700;
-  font-size: 16px;
-}
-.tot small {
-  display: block;
-  color: var(--pencil);
+  color: var(--steel);
   font-size: 12px;
+  line-height: 16px;
+  white-space: nowrap;
 }
-.tot .low {
-  color: var(--red);
+.note[data-note='stopped'] {
+  margin-left: 8px;
+}
+/* expected start: a 2 px mark on the time, steel before it is late, vermillon once it is */
+.note[data-note='start'],
+.note[data-note='late'] {
+  display: flex;
+  align-items: center;
+  align-self: stretch;
+  margin: 12px 0 12px -1px;
+  padding-left: 8px;
+  border-left: 2px solid var(--steel);
+}
+.note[data-note='late'] {
+  border-left-color: var(--verm);
+  color: var(--pill-late-fg);
   font-weight: 600;
 }
 
-.now {
-  position: absolute;
-  top: 4px;
-  bottom: 0;
-  left: calc(var(--who) + (100% - var(--who) - var(--tot)) * var(--at));
-  width: 2px;
-  margin-left: -1px;
-  background: var(--red);
-  pointer-events: none;
+.hours,
+.activity {
+  padding: 10px 14px;
+  text-align: right;
 }
-.now em {
-  position: absolute;
-  top: -2px;
-  left: 50%;
-  transform: translateX(-50%);
-  padding: 2px 6px;
-  border-radius: 3px;
-  background: var(--red);
-  color: #fff;
-  font-style: normal;
-  font-weight: 700;
-  font-size: 11.5px;
-  line-height: 16px;
+.hours b {
+  display: block;
+  font-size: 16px;
+  line-height: 20px;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
+  font-stretch: var(--w-num);
+  white-space: nowrap;
+}
+.activity b {
+  display: block;
+  font-weight: 500;
+  line-height: 20px;
+  font-variant-numeric: tabular-nums;
+  font-stretch: var(--w-num);
+  white-space: nowrap;
+}
+.activity .none {
+  color: var(--steel);
+}
+.meter {
+  display: block;
+  width: 44px;
+  height: 3px;
+  margin: 6px 0 0 auto;
+  overflow: hidden;
+  border-radius: var(--r-bar);
+  background: var(--rule);
+}
+.meter i {
+  display: block;
+  height: 100%;
+  background: var(--ink);
+}
+.activity[data-low] b {
+  color: var(--pill-late-fg);
+  font-weight: 650;
+}
+.activity[data-low] .meter i {
+  background: var(--verm);
 }
 
-/* ---------- empty company ---------- */
+/* the filters left nobody */
+.filterStatus p {
+  margin: 0;
+  padding: 18px 14px;
+  border-top: 1px solid var(--rule);
+  color: var(--steel);
+}
+
+/* ---------- a company nobody else has joined yet ---------- */
 .empty {
-  padding: 20px 0 8px;
+  padding: 20px 14px 18px;
+  border-top: 1px solid var(--rule);
 }
 .empty p {
   margin: 0;
   max-width: 58ch;
-  font-size: 15px;
 }
 .acts {
   display: flex;
@@ -293,119 +531,173 @@
   gap: 8px;
   margin-top: 14px;
 }
-.btn {
-  display: inline-flex;
-  align-items: center;
-  height: 42px;
-  padding: 0 18px;
-  border: 1px solid var(--ink);
-  border-radius: 6px;
-  background: var(--ink);
-  color: var(--card);
-  font-size: 14px;
-  font-weight: 600;
-  text-decoration: none;
-  white-space: nowrap;
-}
-.ghost {
-  background: transparent;
-  color: var(--ink);
-}
-
-/* ---------- legend ---------- */
-.legend {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 20px;
-  margin: 12px 0 0;
-  padding: 0;
-  list-style: none;
-  color: var(--pencil);
-  font-size: 12.5px;
-}
-.legend i {
-  display: inline-block;
-  width: 18px;
-  height: 10px;
-  margin-right: 6px;
-  vertical-align: -1px;
-  border-radius: 2px;
-}
-.legend .keyManual {
-  border: 1.5px dashed var(--ink);
-}
-.legend .keyShot {
-  width: 4px;
-  height: 4px;
-  border-radius: 1px;
-  background: var(--pencil);
-}
 
 /* ---------- To do ---------- */
+.todo {
+  min-width: 0;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sheet);
+  background: var(--paper);
+}
+.todoHead {
+  padding: 14px 16px 12px;
+  border-bottom: 1px solid var(--rule);
+}
 .todoTitle {
-  margin: 4px 0 10px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
   font-size: 15px;
-  font-weight: 700;
+  line-height: 20px;
+  font-weight: 650;
+}
+.count {
+  display: grid;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: var(--r-tag);
+  background: var(--ink);
+  color: var(--paper);
+  font-size: 11.5px;
+  line-height: 1;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  font-stretch: var(--w-num);
 }
 .todoNone {
   margin: 0;
-  color: var(--pencil);
+  padding: 14px 16px;
+  color: var(--steel);
 }
 .todos {
   margin: 0;
   padding: 0;
   list-style: none;
 }
-.todo {
-  margin-bottom: 10px;
-  padding: 13px 14px;
-  border-left: 3px solid var(--ink);
-  border-radius: 8px;
-  background: var(--card);
+.item {
+  display: grid;
+  grid-template-columns: 10px minmax(0, 1fr);
+  gap: 12px;
+  padding: 14px 16px;
 }
-.alert {
-  border-left-color: var(--red);
+.item + .item {
+  border-top: 1px solid var(--rule);
 }
-.todo p {
+.itemGlyph {
+  margin-top: 5px;
+}
+.lowGlyph {
+  color: var(--verm);
+}
+.item p {
   margin: 0;
-  line-height: 1.45;
   overflow-wrap: anywhere;
 }
-.todo b {
-  font-weight: 700;
+.item b {
+  font-weight: 600;
 }
-.todo small {
-  display: block;
+.item .meta {
   margin-top: 3px;
-  color: var(--pencil);
+  color: var(--steel);
+  font-size: 12.5px;
+  line-height: 18px;
 }
 .todoMore {
-  margin: 2px 0 0 17px;
-  color: var(--pencil);
-  font-size: 13px;
+  margin: 0;
+  padding: 12px 16px;
+  border-top: 1px solid var(--rule);
+  color: var(--steel);
+  font-size: 12.5px;
+  line-height: 18px;
 }
 
-@media (max-width: 960px) {
+/* the low-activity chart: the person over the window against the team */
+.chart {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px 10px;
+  margin-top: 10px;
+  color: var(--steel);
+  font-size: 12px;
+  line-height: 16px;
+}
+.chartRow {
+  display: contents;
+}
+.chartLabel {
+  max-width: 96px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.chartTrack {
+  height: 6px;
+  overflow: hidden;
+  border-radius: var(--r-bar);
+  background: var(--rule);
+}
+.chartTrack i {
+  display: block;
+  height: 100%;
+  background: var(--ink);
+}
+.chartTrack i[data-low] {
+  background: var(--verm);
+}
+.chartValue {
+  color: var(--ink);
+  font-weight: 600;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  font-stretch: var(--w-num);
+}
+
+@media (max-width: 1100px) {
   .body {
     grid-template-columns: minmax(0, 1fr);
-  }
-  .sheet {
-    overflow-x: auto;
-  }
-  .grid {
-    min-width: 620px;
   }
 }
 @media (max-width: 720px) {
   .head {
-    flex-wrap: wrap;
     align-items: flex-start;
     padding: 22px 16px 16px;
   }
   .title {
-    font-size: 30px;
+    font-size: 28px;
+    line-height: 32px;
+  }
+  /* the totals get a line of their own, so no rule starts a line */
+  .totals {
+    flex-basis: 100%;
+    padding-left: 0;
+    border-left: 0;
+  }
+  /* the range and the day steps share the width, the steps going under when it runs out */
+  .dayControls {
+    flex: 1 1 100%;
+    flex-wrap: wrap;
+  }
+  .tools {
+    padding: 0 16px 14px;
+  }
+  .filters {
+    flex: 1 1 100%;
+  }
+  .filterBox {
+    flex: 1 1 160px;
+    width: auto;
+  }
+  .legend {
+    margin-left: 0;
   }
   .body {
     padding: 0 16px 24px;
+  }
+  .grid {
+    --cols: 160px minmax(0, 1fr) 64px 64px;
   }
 }

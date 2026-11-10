@@ -37,7 +37,6 @@ export const en = {
     },
     nightShift: "Last night's shift is still running — view",
     earlierShift: 'A timer from {date} is still running — view',
-    backToToday: 'Back to today',
     lateNote: 'Expected at {time}, not in yet',
     startNote: 'Starts at {time}',
     stoppedNote: 'Stopped at {time}',
@@ -62,15 +61,36 @@ export const en = {
       invite: 'Invite people',
       createProject: 'Create a project',
     },
-    summary: {
-      person: 'person',
-      people: 'people',
-      working: '{count} working right now',
+    /** The line under the date: how many people have each status, then the day's totals. */
+    counts: {
+      label: 'Statuses',
+      working: '{count} working',
       stopped: '{count} stopped',
       late: '{count} late',
       notStarted: '{count} not in yet',
-      off: '{count} off today',
-      onLeave: '{count} on leave',
+      off: '{count} off',
+    },
+    tracked: '{hours} tracked',
+    trackedActivity: '{hours} tracked, {activity} average activity',
+    dayNav: {
+      label: 'Change day',
+      prev: 'Previous day',
+      next: 'Next day',
+      today: 'Today',
+    },
+    filter: {
+      team: 'Team',
+      allTeams: 'All teams',
+      name: 'Filter by name',
+      none: 'No one matches this filter.',
+    },
+    columns: {
+      person: 'Person',
+      hours: 'Hours',
+      activity: 'Activity',
+    },
+    chart: {
+      team: 'Team',
     },
   },
   invite: {
@@ -379,10 +399,12 @@ export const en = {
     },
   },
   legend: {
+    label: 'Key',
     work: 'Work',
     idle: 'Idle',
     manual: 'Manual time',
     screenshot: 'Screenshot',
+    now: 'Now',
   },
   /** A customer company whose account the seller suspended (the web page and the desktop app). */
   company: {

@@ -1,6 +1,9 @@
 import type { CSSProperties } from 'react';
 import { formatClock, formatDuration, formatPercent, t, type Locale } from '@quart/shared';
+import { Icon } from '@/components/Icon';
+import { PERSON_PILL } from '@/components/StatusPill';
 import type { Board, BoardRow } from '@/server/board';
+import { FilteredRow, FilterStatus } from './TodayFilter';
 import {
   axisHours,
   axisPct,
@@ -8,9 +11,11 @@ import {
   isLowActivity,
   noteText,
   nowPct,
+  quarterTicks,
   rowNote,
   rowSummary,
   spanBox,
+  statusLabel,
   type Axis,
   type RowNote,
 } from './view';
@@ -27,88 +32,123 @@ interface Props {
 }
 
 const pct = (n: number) => `${n}%`;
+/** A 1 px mark at `n` %, kept inside the track at both ends. */
+const mark = (n: number) => `calc(${n}% - ${n / 100}px)`;
 
 /**
- * The time card: one line per person on the board's axis, with the now-line across.
+ * The time card (a-today.png): a ruler of quarter-hours over one line per person, with their
+ * bars, screenshot ticks, hours and activity, and the now-line across.
  *
  * The drawing is hidden from screen readers. They get the time once, then a list with one
- * sentence per person (name, team, status, note, worked time, activity).
+ * sentence per person (name, team, status, note, worked time, activity). Rows the filters leave
+ * out are hidden (TodayFilter.tsx).
  */
 export function TimeSheetGrid({ board, locale, viewerMembershipId, now, blankRows = 0 }: Props) {
   const { axis, timezone } = board;
   const at = nowPct(axis, now);
   const nowClock = at !== null && now !== null ? formatClock(now, timezone) : null;
+  const style = { '--hours': axisHours(axis), ...(at !== null && { '--now': pct(at) }) } as CSSProperties;
   return (
-    <div className={s.grid} style={{ '--hours': axisHours(axis) } as CSSProperties}>
-      <div className={`${s.row} ${s.scale}`} aria-hidden="true">
-        <div />
-        <div className={s.track}>
+    <div className={s.grid} style={style} data-now={at !== null ? 'true' : undefined}>
+      <div className={s.thead} aria-hidden="true">
+        <div className={s.th}>{t(locale, 'today.columns.person')}</div>
+        <div className={s.ruler} data-ruler>
+          {quarterTicks(axis, timezone).map((tick) => (
+            <i key={tick.pct} className={s.tick} data-tick={tick.kind} style={{ left: mark(tick.pct) }} />
+          ))}
           {hourTicks(axis, timezone, now).map((tick) => (
-            <span key={tick.pct} style={{ left: pct(tick.pct) }}>
+            <span
+              key={tick.pct}
+              className={s.hourLabel}
+              data-label
+              data-edge={tick.pct === 0 ? 'start' : tick.pct === 100 ? 'end' : undefined}
+              style={{ left: pct(tick.pct) }}
+            >
               {tick.label}
             </span>
           ))}
+          {nowClock && (
+            <>
+              <i className={s.nowMark} />
+              <span className={s.flag} data-flag>
+                {nowClock}
+              </span>
+            </>
+          )}
         </div>
-        <div />
+        <div className={s.th} data-align="end">
+          {t(locale, 'today.columns.hours')}
+        </div>
+        <div className={s.th} data-align="end">
+          {t(locale, 'today.columns.activity')}
+        </div>
       </div>
       {nowClock && <p className={s.srOnly}>{t(locale, 'today.a11y.now', { time: nowClock })}</p>}
       <ul className={s.rows}>
-        {board.rows.map((row) => (
-          <Row
-            key={row.membershipId}
-            row={row}
-            axis={axis}
-            timezone={timezone}
-            locale={locale}
-            viewerMembershipId={viewerMembershipId}
-          />
-        ))}
+        {board.rows.map((row) => {
+          const note = rowNote(row, viewerMembershipId);
+          return (
+            <FilteredRow
+              key={row.membershipId}
+              rowId={row.membershipId}
+              className={s.row}
+              data-attn={note?.kind === 'late' ? 'true' : undefined}
+            >
+              <Row
+                row={row}
+                note={note}
+                axis={axis}
+                timezone={timezone}
+                locale={locale}
+                viewerMembershipId={viewerMembershipId}
+              />
+            </FilteredRow>
+          );
+        })}
       </ul>
+      <FilterStatus locale={locale} />
       {Array.from({ length: blankRows }, (_, i) => (
         <div key={i} className={s.row} aria-hidden="true">
           <div />
           <div className={s.track} />
           <div />
+          <div />
         </div>
       ))}
-      {nowClock && (
-        <div className={s.now} style={{ '--at': at! / 100 } as CSSProperties} aria-hidden="true">
-          <em>{nowClock}</em>
-        </div>
-      )}
     </div>
   );
 }
 
-const NOTE_CLASS: Record<RowNote['kind'], string | undefined> = {
-  late: s.warn,
-  start: s.start,
-  stopped: s.after,
-};
-
 function Row({
   row,
+  note,
   axis,
   timezone,
   locale,
   viewerMembershipId,
 }: {
   row: BoardRow;
+  note: RowNote | null;
   axis: Axis;
   timezone: string;
   locale: Locale;
   viewerMembershipId: string;
 }) {
   const team = row.teams.length ? row.teams.join(', ') : t(locale, 'today.noTeam');
-  const note = rowNote(row, viewerMembershipId);
+  const low = row.activity !== null && isLowActivity(row.activity);
   return (
-    <li className={s.row}>
+    <>
       <span className={s.srOnly}>
         {rowSummary(locale, row, { timezone, viewerMembershipId })}
       </span>
       <div className={s.who} aria-hidden="true">
-        <b title={row.name}>{row.name}</b>
-        <span title={team}>{team}</span>
+        <span className={s.glyph} title={statusLabel(locale, row.status)}>
+          <Icon name={PERSON_PILL[row.status].icon} />
+        </span>
+        <b className={s.name}>{row.name}</b>
+        <span className={s.team} title={team}>
+          {team}
+        </span>
       </div>
       <div className={s.track} aria-hidden="true">
         {row.segments.map((seg) => {
@@ -116,56 +156,43 @@ function Row({
           return (
             <i
               key={seg.start}
-              className={`${s.seg} ${seg.kind === 'idle' ? s.idle : s.work}`}
+              className={s.seg}
+              data-seg={seg.kind}
               style={{ left: pct(box.left), width: pct(box.width) }}
             />
           );
         })}
         {row.screenshotTimes.map((taken, i) => (
-          <b key={`${i}-${taken}`} className={s.shot} style={{ left: pct(axisPct(axis, taken)) }} />
+          <i
+            key={`${i}-${taken}`}
+            className={s.shot}
+            data-shot
+            style={{ left: mark(axisPct(axis, taken)) }}
+          />
         ))}
         {note && (
           <span className={s.lane} style={{ '--at': pct(axisPct(axis, note.at)) } as CSSProperties}>
-            <span className={[s.note, NOTE_CLASS[note.kind]].filter(Boolean).join(' ')}>
+            <span className={s.note} data-note={note.kind}>
               {noteText(locale, note, timezone)}
             </span>
           </span>
         )}
       </div>
-      <div className={s.tot} aria-hidden="true">
-        <b>{formatDuration(locale, row.workedSeconds)}</b>
+      <div className={s.hours} aria-hidden="true">
+        <b data-hours>{formatDuration(locale, row.workedSeconds)}</b>
+      </div>
+      <div className={s.activity} aria-hidden="true" data-activity data-low={low ? 'true' : undefined}>
         {row.activity === null ? (
-          <small>&nbsp;</small>
+          <b className={s.none}>{'–'}</b>
         ) : (
-          <small className={isLowActivity(row.activity) ? s.low : undefined}>
-            {t(locale, 'today.activity', { value: formatPercent(locale, row.activity) })}
-          </small>
+          <>
+            <b>{formatPercent(locale, row.activity)}</b>
+            <span className={s.meter} data-meter>
+              <i style={{ width: pct(Math.round(row.activity * 100)) }} />
+            </span>
+          </>
         )}
       </div>
-    </li>
-  );
-}
-
-/** What the marks mean. Manual time arrives with Plan 4 but is already part of the key. */
-export function Legend({ locale }: { locale: Locale }) {
-  return (
-    <ul className={s.legend}>
-      <li>
-        <i className={s.work} aria-hidden="true" />
-        {t(locale, 'legend.work')}
-      </li>
-      <li>
-        <i className={s.idle} aria-hidden="true" />
-        {t(locale, 'legend.idle')}
-      </li>
-      <li>
-        <i className={s.keyManual} aria-hidden="true" />
-        {t(locale, 'legend.manual')}
-      </li>
-      <li>
-        <i className={s.keyShot} aria-hidden="true" />
-        {t(locale, 'legend.screenshot')}
-      </li>
-    </ul>
+    </>
   );
 }

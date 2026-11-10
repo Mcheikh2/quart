@@ -1,6 +1,7 @@
 /**
- * The Today board (spec 4.3, 4.4): each visible person's work day as work/idle segments, their
- * hours, activity and status, the "To do" list and the time axis. Data only; the screen formats.
+ * The Today board (spec 4.3, 4.4): each visible person's work day as work/idle/manual segments,
+ * their hours, activity and status, the "To do" list and the time axis. Data only; the screen
+ * formats.
  *
  * - Every instant is a UTC ISO string. Each member's shift, expected start and late check use
  *   that member's time zone; only the axis is laid out on the viewer's clock.
@@ -25,10 +26,17 @@ import {
 import { AppError } from '@/server/errors';
 import { assertCan, visibleMembershipIds } from '@/server/permissions';
 import { schedulesForMemberships } from '@/server/schedules';
+import {
+  BOARD_STATUSES,
+  LOW_ACTIVITY_THRESHOLD,
+  LOW_ACTIVITY_WINDOW_MINUTES,
+  type BoardStatus,
+} from '@/server/board-rules';
+
+// Kept here as well, so server code and tests import the board from one place.
+export { BOARD_STATUSES, LOW_ACTIVITY_THRESHOLD, LOW_ACTIVITY_WINDOW_MINUTES, type BoardStatus };
 
 export const LATE_GRACE_MINUTES = 15;
-export const LOW_ACTIVITY_THRESHOLD = 0.6;
-export const LOW_ACTIVITY_WINDOW_MINUTES = 120;
 export const TODO_LIMIT = 5;
 /** Tracked time a row needs in the window before its activity counts as low. */
 const LOW_ACTIVITY_MIN_TRACKED_SECONDS = 3600;
@@ -36,20 +44,14 @@ const LOW_ACTIVITY_MIN_TRACKED_SECONDS = 3600;
 const AXIS_MIN_START_HOUR = 8;
 const AXIS_MIN_END_HOUR = 20;
 
-export type BoardStatus = 'working' | 'stopped' | 'late' | 'not_started' | 'off';
-/** Also the order of rows within a team. */
-export const BOARD_STATUSES: readonly BoardStatus[] = [
-  'working',
-  'stopped',
-  'late',
-  'not_started',
-  'off',
-];
-
 export interface BoardSegment {
   start: string;
   end: string;
-  kind: 'work' | 'idle';
+  /**
+   * `work` and `idle` split tracked time (desktop, extension) by its activity blocks; `manual` is
+   * time someone added by hand, which has no activity to split it.
+   */
+  kind: 'work' | 'idle' | 'manual';
 }
 
 export interface BoardRow {
@@ -216,6 +218,7 @@ export async function getBoard(
         workDay: timeEntries.workDay,
         startedAt: timeEntries.startedAt,
         endedAt: timeEntries.endedAt,
+        source: timeEntries.source,
       })
       .from(timeEntries)
       .where(
@@ -325,7 +328,9 @@ export async function getBoard(
       const end = e.endedAt ? e.endedAt.getTime() : Math.max(start, now);
       entryStart.set(e.id, start);
       workedMs += end - start;
-      spans.push(...entrySpans(start, end, blocksByEntry.get(e.id) ?? []));
+      // Time added by hand is drawn as itself, whole: it has no activity to split it into idle.
+      if (e.source === 'manual') spans.push({ start, end, kind: 'manual' });
+      else spans.push(...entrySpans(start, end, blocksByEntry.get(e.id) ?? []));
     }
     const merged = mergeSpans(spans);
 

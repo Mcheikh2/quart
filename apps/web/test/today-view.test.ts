@@ -1,12 +1,19 @@
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { DateTime } from 'luxon';
 import { describe, expect, it } from 'vitest';
-import type { BoardRow, BoardStatus } from '@/server/board';
+import { formatPercent } from '@quart/shared';
+import { BOARD_STATUSES, type BoardRow, type BoardStatus } from '@/server/board';
 import {
   axisHours,
   axisPct,
   boardDay,
-  buildSummary,
+  dayHref,
+  dayNav,
+  daySummary,
   earlierShiftLink,
   fillParts,
+  filterRows,
   formatSince,
   hourTicks,
   initials,
@@ -14,9 +21,11 @@ import {
   isLowActivity,
   noteText,
   nowPct,
+  quarterTicks,
   rowNote,
   rowSummary,
   spanBox,
+  statusCounts,
   todoMore,
 } from '@/app/(app)/today/view';
 
@@ -133,27 +142,161 @@ describe('hourTicks', () => {
   });
 });
 
-describe('buildSummary', () => {
-  it('joins the non-zero counts, the first one with its noun', () => {
-    const c = counts({ working: 5, stopped: 1, late: 1, off: 1 });
-    expect(buildSummary('fr', c)).toBe(
-      "5 personnes au travail en ce moment, 1 à l'arrêt, 1 en retard, 1 en repos aujourd'hui.",
-    );
-    expect(buildSummary('en', c)).toBe('5 people working right now, 1 stopped, 1 late, 1 off today.');
+describe('quarterTicks', () => {
+  const KINDS = ['hour', 'quarter', 'half', 'quarter'] as const;
+  /** The local wall-clock time of a tick, read back from its position on the axis. */
+  const clockAt = (axis: { start: string; end: string }, pct: number, zone: string) => {
+    const start = Date.parse(axis.start);
+    const at = start + ((Date.parse(axis.end) - start) * pct) / 100;
+    return DateTime.fromMillis(Math.round(at), { zone });
+  };
+
+  it('gives 4 ticks per hour on local quarter-hours', () => {
+    const axis = { start: local('08:00'), end: local('18:00') };
+    const ticks = quarterTicks(axis, TZ);
+    expect(ticks).toHaveLength(41);
+    ticks.forEach((tick, i) => expect(tick.kind, `tick ${i}`).toBe(KINDS[i % 4]));
+    expect(ticks[0]!.pct).toBe(0);
+    expect(ticks[1]!.pct).toBeCloseTo(2.5, 10);
+    expect(ticks[2]!.pct).toBeCloseTo(5, 10);
+    expect(ticks.at(-1)!.pct).toBe(100);
+    expect(ticks.map((t) => clockAt(axis, t.pct, TZ).minute % 15)).toEqual(ticks.map(() => 0));
   });
 
-  it('puts the noun on whichever count comes first, singular for one', () => {
-    expect(buildSummary('fr', counts({ stopped: 1, not_started: 3 }))).toBe(
-      "1 personne à l'arrêt, 3 pas encore en poste.",
-    );
-    expect(buildSummary('en', counts({ stopped: 1, not_started: 3 }))).toBe(
-      '1 person stopped, 3 not in yet.',
-    );
-    expect(buildSummary('en', counts({ working: 1 }))).toBe('1 person working right now.');
+  it('follows a DST change', () => {
+    // Europe/Paris on 2026-03-29: 02:00 CET jumps to 03:00 CEST. 00:00–06:00 local is 5 real hours.
+    const zone = 'Europe/Paris';
+    const axis = { start: '2026-03-28T23:00:00.000Z', end: '2026-03-29T04:00:00.000Z' };
+    const ticks = quarterTicks(axis, zone);
+    expect(ticks).toHaveLength(21);
+    const hours = ticks.filter((t) => t.kind === 'hour').map((t) => clockAt(axis, t.pct, zone).hour);
+    expect(hours).toEqual([0, 1, 3, 4, 5, 6]);
+    // 01:45 CET is followed by 03:00 CEST, a quarter of an hour later
+    const i = ticks.findIndex((t) => t.kind === 'hour' && clockAt(axis, t.pct, zone).hour === 3);
+    expect(clockAt(axis, ticks[i - 1]!.pct, zone).toFormat('HH:mm')).toBe('01:45');
+    expect(ticks[i]!.pct - ticks[i - 1]!.pct).toBeCloseTo(5, 10);
   });
 
-  it('is empty when every count is zero', () => {
-    expect(buildSummary('fr', counts({}))).toBe('');
+  it('starts on the first local quarter-hour of an axis that does not', () => {
+    // Kathmandu is UTC+5:45: its quarter-hours still fall on the quarter of the UTC hour
+    const zone = 'Asia/Kathmandu';
+    const axis = { start: '2026-11-05T02:25:00.000Z', end: '2026-11-05T03:15:00.000Z' }; // 08:10–09:00
+    const ticks = quarterTicks(axis, zone);
+    expect(ticks.map((t) => clockAt(axis, t.pct, zone).toFormat('HH:mm'))).toEqual([
+      '08:15',
+      '08:30',
+      '08:45',
+      '09:00',
+    ]);
+    expect(ticks.map((t) => t.kind)).toEqual(['quarter', 'half', 'quarter', 'hour']);
+  });
+});
+
+describe('dayNav', () => {
+  const TODAY = '2026-11-10';
+
+  it('today: a previous day, no next one', () => {
+    expect(dayNav(TODAY, TODAY, 7)).toEqual({ prev: '2026-11-09', next: null, isToday: true });
+  });
+
+  it('seven days back: no previous day', () => {
+    expect(dayNav('2026-11-03', TODAY, 7)).toEqual({ prev: null, next: '2026-11-04', isToday: false });
+  });
+
+  it('three days back: both ways', () => {
+    expect(dayNav('2026-11-07', TODAY, 7)).toEqual({
+      prev: '2026-11-06',
+      next: '2026-11-08',
+      isToday: false,
+    });
+  });
+
+  it('crosses months and DST changes as plain dates', () => {
+    expect(dayNav('2026-03-01', '2026-03-02', 7)).toEqual({
+      prev: '2026-02-28',
+      next: '2026-03-02',
+      isToday: false,
+    });
+    expect(dayNav('2026-03-29', '2026-03-30', 7).prev).toBe('2026-03-28');
+  });
+});
+
+describe('dayHref', () => {
+  it('links today to the plain page and other days to ?day=', () => {
+    expect(dayHref('2026-11-10', '2026-11-10')).toBe('/today');
+    expect(dayHref('2026-11-09', '2026-11-10')).toBe('/today?day=2026-11-09');
+  });
+});
+
+describe('filterRows', () => {
+  const rows = [
+    row({ membershipId: 'a', name: 'Éloïse Martin', teams: ['Design'] }),
+    row({ membershipId: 'b', name: 'Karim Haddad', teams: ['Design', 'Support'] }),
+    row({ membershipId: 'c', name: 'Héloïse Ben Ali', teams: ['Support'] }),
+    row({ membershipId: 'd', name: 'Nour Jaziri', teams: [] }),
+  ];
+  const ids = (list: BoardRow[]) => list.map((r) => r.membershipId);
+
+  it('matches "eloise" to "Éloïse Martin" and keeps team order', () => {
+    expect(ids(filterRows(rows, { team: null, query: 'eloise' }))).toEqual(['a', 'c']);
+    expect(ids(filterRows(rows, { team: null, query: '  ÉLOÏSE ' }))).toEqual(['a', 'c']);
+    expect(ids(filterRows(rows, { team: null, query: 'ben a' }))).toEqual(['c']);
+    expect(ids(filterRows(rows, { team: null, query: 'zz' }))).toEqual([]);
+  });
+
+  it('keeps every row with no filter', () => {
+    expect(ids(filterRows(rows, { team: null, query: '' }))).toEqual(['a', 'b', 'c', 'd']);
+    expect(ids(filterRows(rows, { team: null, query: '   ' }))).toEqual(['a', 'b', 'c', 'd']);
+  });
+
+  it("with a team keeps only that team's rows", () => {
+    expect(ids(filterRows(rows, { team: 'Design', query: '' }))).toEqual(['a', 'b']);
+    // a second team counts too
+    expect(ids(filterRows(rows, { team: 'Support', query: '' }))).toEqual(['b', 'c']);
+    expect(ids(filterRows(rows, { team: 'Support', query: 'karim' }))).toEqual(['b']);
+    expect(ids(filterRows(rows, { team: 'Ventes', query: '' }))).toEqual([]);
+  });
+});
+
+describe('statusCounts', () => {
+  it('counts every BoardStatus, zeros included', () => {
+    const rows = [
+      row({ membershipId: 'a', status: 'working' }),
+      row({ membershipId: 'b', status: 'working' }),
+      row({ membershipId: 'c', status: 'late' }),
+    ];
+    expect(statusCounts(rows)).toEqual({ working: 2, stopped: 0, late: 1, not_started: 0, off: 0 });
+    expect(Object.keys(statusCounts([])).sort()).toEqual([...BOARD_STATUSES].sort());
+    expect(statusCounts([])).toEqual(counts({}));
+  });
+});
+
+describe('daySummary', () => {
+  it('weights activity by tracked time; null when nothing tracked', () => {
+    const rows = [
+      row({ membershipId: 'a', workedSeconds: 3600, activity: 0.8 }),
+      row({ membershipId: 'b', workedSeconds: 7200, activity: 0.5 }),
+      // nothing tracked yet: no weight
+      row({ membershipId: 'c', workedSeconds: 0, activity: null }),
+      // a timer just started, no activity block yet: its time counts, its activity can't
+      row({ membershipId: 'd', workedSeconds: 600, activity: null }),
+    ];
+    // (1 h × 80 % + 2 h × 50 %) / 3 h = 60 %, where a plain mean would say 65 %
+    expect(daySummary('fr', rows)).toEqual({ hours: '3 h 10', activity: formatPercent('fr', 0.6) });
+    expect(daySummary('en', rows)).toEqual({ hours: '3h 10m', activity: '60%' });
+
+    expect(daySummary('fr', [rows[2]!, rows[3]!])).toEqual({ hours: '0 h 10', activity: null });
+    expect(daySummary('en', [])).toEqual({ hours: '0h 00m', activity: null });
+  });
+});
+
+describe('view.ts in the browser', () => {
+  it('loads nothing from the board module at run time (the filters run in the browser)', () => {
+    const file = fileURLToPath(new URL('../src/app/(app)/today/view.ts', import.meta.url));
+    const code = readFileSync(file, 'utf8');
+    const runtime = [...code.matchAll(/^import\s+(?!type\b)[^;]*?from\s+'([^']+)'/gms)].map((m) => m[1]);
+    expect(runtime).not.toContain('@/server/board');
+    expect(runtime).toContain('@/server/board-rules');
   });
 });
 

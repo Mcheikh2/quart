@@ -702,6 +702,54 @@ describe('Today board', () => {
       expect(row.activity).toBeCloseTo(900 / 1800, 10);
       expect(row.status).toBe('working');
     });
+
+    it('board marks manual entries as manual segments', async () => {
+      const company = await insertCompany(db, { timezone: TZ });
+      const owner = await addPerson(company.id, { name: 'Owner', role: 'owner' });
+      const [project] = await db
+        .insert(projects)
+        .values({ companyId: company.id, name: 'P' })
+        .returning();
+      const ids = { companyId: company.id, projectId: project!.id };
+      // Time added by hand, 08:30–09:00 (UTC), then tracked time right after it, 09:00–09:20.
+      const manual = randomUUID();
+      await db.insert(timeEntries).values({
+        id: manual,
+        companyId: company.id,
+        membershipId: owner.id,
+        projectId: project!.id,
+        startedAt: new Date('2026-11-05T08:30:00Z'),
+        endedAt: new Date('2026-11-05T09:00:00Z'),
+        source: 'manual',
+        workDay: DAY,
+      });
+      const tracked = await addEntry(ids, owner.id, '2026-11-05T09:00:00Z', '2026-11-05T09:20:00Z');
+      await db.insert(activityBlocks).values({
+        companyId: company.id,
+        membershipId: owner.id,
+        timeEntryId: tracked,
+        blockStart: new Date('2026-11-05T09:10:00Z'),
+        workDay: DAY,
+        trackedSeconds: 600,
+        activeSeconds: 0,
+        keyboardSeconds: 0,
+        mouseSeconds: 0,
+        idleSeconds: 600,
+      });
+
+      const board = await getBoard(db, viewerFor(owner), { now: new Date('2026-11-05T10:00:00Z') });
+      const row = board.rows[0]!;
+      expect(row.segments[0]!.kind).toBe('manual');
+      // the manual stretch stays apart from the tracked one it touches, which still has its idle
+      expect(row.segments).toEqual([
+        { start: '2026-11-05T08:30:00.000Z', end: '2026-11-05T09:00:00.000Z', kind: 'manual' },
+        { start: '2026-11-05T09:00:00.000Z', end: '2026-11-05T09:10:00.000Z', kind: 'work' },
+        { start: '2026-11-05T09:10:00.000Z', end: '2026-11-05T09:20:00.000Z', kind: 'idle' },
+      ]);
+      // manual time is worked time, as before
+      expect(row.workedSeconds).toBe(50 * 60);
+      expect(row.status).toBe('stopped');
+    });
   });
 
   describe('to-do list', () => {
