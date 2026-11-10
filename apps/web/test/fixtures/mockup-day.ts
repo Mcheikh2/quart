@@ -32,6 +32,7 @@ import {
   insertMembership,
   insertTeam,
   insertUser,
+  trialEndFrom,
 } from '../helpers/factories';
 
 export const MOCKUP_DAY: { readonly day: string; readonly timezone: string; readonly now: Date } = {
@@ -183,7 +184,8 @@ export async function seedMockupDay(
   // A schedule that never has a shift on `day`, to stand in for leave until Plan 4.
   const offDays: IsoWeekday[] = midnight.weekday >= 6 ? [1, 2, 3, 4, 5] : [6, 7];
 
-  const company = await insertCompany(db, { name: 'Atelier Carthage', timezone });
+  // a trial started at `now`, so the seller console shows the demo with a real end date
+  const company = await insertCompany(db, { name: 'Atelier Carthage', timezone, trialEndsAt: trialEndFrom(now) });
   await db.insert(schedules).values({ companyId: company.id, scope: 'company', ...OFFICE });
   const [project] = await db
     .insert(projects)

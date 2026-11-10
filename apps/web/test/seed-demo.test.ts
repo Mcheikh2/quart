@@ -90,6 +90,13 @@ describe('seedDemo', () => {
     expect(owner).toEqual({ email: DEMO_OWNER_EMAIL, role: 'owner', companyId: ids.companyId });
   });
 
+  it('the demo company is active on the trial plan, ending 14 days after the seed', async () => {
+    const { ids } = await seedDemo(db, opts);
+    const [demo] = await db.select().from(companies).where(eq(companies.id, ids.companyId));
+    expect(demo).toMatchObject({ status: 'active', plan: 'trial', seats: null });
+    expect(demo!.trialEndsAt?.getTime()).toBe(opts.now.getTime() + 14 * 86_400_000);
+  });
+
   it('finds the demo by its owner, not by its name', async () => {
     const { company } = await lookalike();
     expect((await planDemoReset(db)).companyId).toBeNull();

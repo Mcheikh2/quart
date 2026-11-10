@@ -24,7 +24,8 @@ export type TrialState = { kind: 'none' } | { kind: 'running'; endsAt: Date } | 
  * Where a company's trial stands. Only the trial plan has one. Expiry is manual until billing
  * (Plan 5): a trial whose date has passed stays on the trial plan and reads `ended` until the
  * seller acts. It ends at `trialEndsAt` itself, so "ending soon" counts only dates still ahead.
- * A trial plan with no end date (none since migration 0002 backfilled them) has nothing to show.
+ * The database refuses a trial plan with no end date (companies_trial_has_end); for such a value
+ * passed in anyway, there is nothing to count down.
  */
 export function trialState(c: { plan: CompanyPlan; trialEndsAt: Date | null }, now: Date): TrialState {
   if (c.plan !== 'trial' || c.trialEndsAt === null) return { kind: 'none' };

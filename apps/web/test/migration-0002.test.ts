@@ -15,12 +15,13 @@ afterEach(async () => {
   while (opened.length) await closeDb(opened.pop()!);
 });
 
-async function pgCode(p: Promise<unknown>): Promise<string | undefined> {
+/** The Postgres error a write raised (its code and, for a CHECK, the constraint), or undefined. */
+async function pgError(p: Promise<unknown>): Promise<{ code?: string; constraint?: string } | undefined> {
   try {
     await p;
   } catch (e) {
-    const err = e as { code?: string; cause?: { code?: string } };
-    return err.cause?.code ?? err.code ?? 'unknown';
+    const err = ((e as { cause?: unknown }).cause ?? e) as { code?: string; constraint?: string };
+    return { code: err.code, constraint: err.constraint };
   }
   return undefined;
 }
@@ -42,9 +43,9 @@ async function legacyDb(): Promise<Db> {
   await db.execute(sql`
     insert into companies (id, name, status, trial_ends_at, created_at) values
       (${LEGACY.trial}, 'Legacy trial', 'trial', null, '2026-10-01T00:00:00Z'),
-      (${LEGACY.active}, 'Legacy active', 'active', null, '2026-10-20T08:00:00Z'),
+      (${LEGACY.active}, 'Legacy active', 'active', null, '2026-09-01T08:00:00Z'),
       (${LEGACY.readOnly}, 'Legacy read-only', 'read_only', '2026-10-20T09:30:00Z', '2026-10-06T09:30:00Z'),
-      (${LEGACY.suspended}, 'Legacy suspended', 'suspended', null, '2026-08-10T00:00:00Z')
+      (${LEGACY.suspended}, 'Legacy suspended', 'suspended', null, '2026-10-20T08:00:00Z')
   `);
   return db;
 }
@@ -94,24 +95,28 @@ async function expectMovedToPlan(db: Db) {
     statusChangedAt: null,
     trialEndsAt: '2026-10-15T00:00:00.000Z',
   });
-  // the other statuses stay; every existing company starts on the trial plan (the column default).
-  // Created before the clocks went back on 25 October, and still exactly 14 × 24 h later.
-  expect(await company(db, LEGACY.active)).toMatchObject({
+  // old 'active' meant "no longer on trial" (only a hand edit set it): the paid plan, and no
+  // made-up trial date
+  expect(await company(db, LEGACY.active)).toEqual({
     status: 'active',
-    plan: 'trial',
-    trialEndsAt: '2026-11-03T08:00:00.000Z',
+    plan: 'paid',
+    seats: null,
+    billingPeriod: null,
+    statusChangedAt: null,
+    trialEndsAt: null,
   });
-  // a trial end already set is kept
+  // read-only and suspended stay, on the trial plan (the column default); a trial end already set is kept
   expect(await company(db, LEGACY.readOnly)).toMatchObject({
     status: 'read_only',
     plan: 'trial',
     seats: null,
     trialEndsAt: '2026-10-20T09:30:00.000Z',
   });
+  // created before the clocks went back on 25 October, and still exactly 14 × 24 h later
   expect(await company(db, LEGACY.suspended)).toMatchObject({
     status: 'suspended',
     plan: 'trial',
-    trialEndsAt: '2026-08-24T00:00:00.000Z',
+    trialEndsAt: '2026-11-03T08:00:00.000Z',
   });
 }
 
@@ -122,7 +127,7 @@ describe('migration 0002: plan, seats and billing period', () => {
     await expectMovedToPlan(db);
   });
 
-  it('after it, the status has no trial, and a new company is active on the trial plan', async () => {
+  it('after it, the status has no trial, and a new company is active on the trial plan, with an end', async () => {
     const db = await legacyDb();
     await applyMigrationsUpTo(db, 2);
     expect(await enumValues(db, 'company_status')).toEqual(['active', 'read_only', 'suspended']);
@@ -130,11 +135,22 @@ describe('migration 0002: plan, seats and billing period', () => {
     expect(await enumValues(db, 'billing_period')).toEqual(['monthly', 'yearly']);
 
     const [fresh] = rowsOf<{ status: string; plan: string; seats: number | null }>(
-      await db.execute(sql`insert into companies (name) values ('New') returning status::text, plan::text, seats`),
+      await db.execute(sql`
+        insert into companies (name, trial_ends_at) values ('New', '2026-11-24T10:00:00Z')
+        returning status::text, plan::text, seats
+      `),
     );
     expect(fresh).toEqual({ status: 'active', plan: 'trial', seats: null });
+    // the defaults alone are a trial with no end, which the new CHECK refuses
+    expect(await pgError(db.execute(sql`insert into companies (name) values ('No end')`))).toEqual({
+      code: '23514',
+      constraint: 'companies_trial_has_end',
+    });
     // 22P02: invalid input value for enum
-    expect(await pgCode(db.execute(sql`insert into companies (name, status) values ('Old', 'trial')`))).toBe('22P02');
+    expect(
+      (await pgError(db.execute(sql`insert into companies (name, status, trial_ends_at) values ('Old', 'trial', now())`)))
+        ?.code,
+    ).toBe('22P02');
   });
 
   it('runMigrations finishes a database left at 0001 the same way, as it does in production', async () => {

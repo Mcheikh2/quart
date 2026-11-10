@@ -1,5 +1,5 @@
 {
-  "id": "73ec1606-b915-4e4c-89fc-53111e52ebbc",
+  "id": "8731f0f5-e18b-41b5-90d5-004e7e0917ac",
   "prevId": "825db1c8-c438-4dd8-b85b-4c97d1796cdb",
   "version": "7",
   "dialect": "postgresql",
@@ -554,6 +554,10 @@
         "companies_free_has_seats": {
           "name": "companies_free_has_seats",
           "value": "\"companies\".\"plan\" <> 'free' or \"companies\".\"seats\" is not null"
+        },
+        "companies_trial_has_end": {
+          "name": "companies_trial_has_end",
+          "value": "\"companies\".\"plan\" <> 'trial' or \"companies\".\"trial_ends_at\" is not null"
         }
       },
       "isRLSEnabled": false

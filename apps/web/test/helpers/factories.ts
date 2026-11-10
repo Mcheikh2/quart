@@ -1,16 +1,25 @@
 import { companies, memberships, teamManagers, teamMembers, teams, users } from '@/server/db/schema';
 import type { Viewer } from '@/server/auth/viewer';
+import { TRIAL_DAYS } from '@/server/companies';
 import type { Db } from '@/server/db/client';
 import type { Role } from '@/server/db/schema';
 
-/** A company with the database defaults unless overridden: `active`, on the trial plan, no seat cap. */
+const DAY_MS = 86_400_000;
+
+/** When a trial started at `now` ends: TRIAL_DAYS × 24 h, as signUpCompany sets it. */
+export const trialEndFrom = (now: Date): Date => new Date(now.getTime() + TRIAL_DAYS * DAY_MS);
+
+/**
+ * A company as sign-up makes it, unless overridden: `active` on the trial plan, ending 14 days
+ * from now, with no seat cap. A trial needs its end date (companies_trial_has_end).
+ */
 export async function insertCompany(
   db: Db,
   over: Partial<typeof companies.$inferInsert> = {},
 ): Promise<typeof companies.$inferSelect> {
   const [row] = await db
     .insert(companies)
-    .values({ name: 'Acme', timezone: 'Africa/Tunis', ...over })
+    .values({ name: 'Acme', timezone: 'Africa/Tunis', trialEndsAt: trialEndFrom(new Date()), ...over })
     .returning();
   return row!;
 }

@@ -83,7 +83,11 @@ export const companies = pgTable(
     /** When the seller last changed `status`; null until then. Work ending by then still counts. */
     statusChangedAt: ts('status_changed_at'),
     plan: companyPlanEnum('plan').notNull().default('trial'),
-    /** Set at sign-up; for older companies, backfilled as created + 14 days (migration 0002). */
+    /**
+     * Required on the trial plan (companies_trial_has_end), so anything that puts a company on
+     * it sets or keeps a date. Set at sign-up; older trials were backfilled as created + 14 days
+     * (migration 0002). Kept, unused, once the company leaves the trial plan.
+     */
     trialEndsAt: ts('trial_ends_at'),
     /** The cap on active members plus pending invites. Null is unlimited (the trial's default). */
     seats: integer('seats'),
@@ -107,6 +111,8 @@ export const companies = pgTable(
     check('companies_seats_positive', sql`${t.seats} is null or ${t.seats} >= 1`),
     // the free plan always has a seller-set number of seats
     check('companies_free_has_seats', sql`${t.plan} <> 'free' or ${t.seats} is not null`),
+    // a trial always has an end date: the seller console sorts and extends by it
+    check('companies_trial_has_end', sql`${t.plan} <> 'trial' or ${t.trialEndsAt} is not null`),
   ],
 );
 
