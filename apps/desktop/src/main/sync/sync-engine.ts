@@ -419,6 +419,7 @@ export class SyncEngine {
             takenAt,
             bytes: files.full.byteLength,
             thumbBytes: files.thumb.byteLength,
+            blurred,
           }),
         )
       } catch (e) {

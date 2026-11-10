@@ -75,18 +75,30 @@ export function screenshotKeys(
   return keys;
 }
 
-/** The company's per-block count, after the status checks every write shares. */
-async function writableSettings(tx: Db, viewer: Viewer): Promise<number> {
+/**
+ * The company's per-block count and whether it blurs screenshots, after the status checks every
+ * write shares.
+ */
+async function writableSettings(tx: Db, viewer: Viewer): Promise<{ limit: number; blur: boolean }> {
   if (viewer.companyStatus === 'read_only' || viewer.companyStatus === 'suspended') {
     throw new AppError('company_read_only', 403);
   }
   const [company] = await tx
-    .select({ per10: companies.screenshotsPer10Min })
+    .select({ per10: companies.screenshotsPer10Min, blur: companies.blurScreenshots })
     .from(companies)
     .where(eq(companies.id, viewer.companyId));
   if (!company) throw notFound();
   if (company.per10 <= 0) throw new AppError('screenshots_disabled', 403);
-  return company.per10;
+  return { limit: company.per10, blur: company.blur };
+}
+
+/**
+ * Blurring is the company's rule, not the client's: while it is on, a new screenshot must say it
+ * is blurred (a client with stale settings, or a queue filled offline, would otherwise upload a
+ * sharp image).
+ */
+function assertBlurred(blur: boolean, blurred: boolean | undefined): void {
+  if (blur && blurred !== true) throw validation();
 }
 
 /** The stored screenshot with this id, if any; somebody else's is `not_found`. */
@@ -186,13 +198,14 @@ export async function requestScreenshotUpload(
 
   await db.transaction(async (tx) => {
     await lockMember(tx, viewer.membershipId);
-    const limit = await writableSettings(tx, viewer);
+    const { limit, blur } = await writableSettings(tx, viewer);
     // Never hand out links for an id that exists: they would overwrite its image or orphan keys.
     const existing = await existingById(tx, viewer, id);
     if (existing) {
       if (!samePayload(existing, blockStart, takenAt)) throw validation();
       throw new AppError('screenshot_registered', 409);
     }
+    assertBlurred(blur, data.blurred);
     await assertTiming(tx, viewer, blockStart, takenAt, now);
     if ((await countInBlock(tx, viewer, blockStart)) >= limit) {
       throw new AppError('screenshot_limit', 409);
@@ -266,7 +279,7 @@ export async function registerScreenshot(
 
   const row = await db.transaction(async (tx) => {
     await lockMember(tx, viewer.membershipId);
-    const limit = await writableSettings(tx, viewer);
+    const { limit, blur } = await writableSettings(tx, viewer);
     const existing = await existingById(tx, viewer, id);
     if (existing) {
       if (
@@ -279,6 +292,7 @@ export async function registerScreenshot(
       }
       return existing;
     }
+    assertBlurred(blur, data.blurred);
     await assertTiming(tx, viewer, blockStart, takenAt, now);
     if ((await countInBlock(tx, viewer, blockStart)) >= limit) {
       throw new AppError('screenshot_limit', 409);

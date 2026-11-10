@@ -643,6 +643,8 @@ describe('SyncEngine', () => {
         takenAt: '2026-11-08T09:53:21.000Z',
         bytes: 9,
         thumbBytes: 5,
+        // The server checks blurring before it hands out links (api.ts).
+        blurred: true,
       })
       expect(client.putObject.mock.calls.map(([url, headers, body]) => [url, headers, Buffer.from(body).toString()])).toEqual([
         ['https://store.test/full', { 'content-type': 'image/webp' }, 'FULL-WEBP'],
