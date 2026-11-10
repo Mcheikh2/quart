@@ -1,4 +1,5 @@
-/* The kit's `.fld.sel`: the field box, the value on the left and a steel chevron on the right. */
+/* The kit's `.fld.sel`: the field box, the value on the left and a steel chevron on the right.
+   Focused, it turns cobalt with the 2 px cobalt ring, 2 px out, like every control. */
 .field {
   display: inline-flex;
   flex-direction: column;
@@ -34,17 +35,15 @@
   font-size: 13px;
   text-overflow: ellipsis;
   cursor: pointer;
-  transition:
-    border-color 120ms ease,
-    box-shadow 120ms ease;
+  transition: border-color 120ms ease;
 }
 .select:hover {
   border-color: var(--steel);
 }
 .select:focus-visible {
-  outline: none;
   border-color: var(--cobalt);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--cobalt) 16%, transparent);
+  outline: 2px solid var(--cobalt);
+  outline-offset: 2px;
 }
 .select:disabled {
   border-color: var(--rule);

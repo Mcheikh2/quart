@@ -9,7 +9,10 @@ export interface SelectProps extends SelectHTMLAttributes<HTMLSelectElement> {
   options: Array<{ value: string; label: string }>;
 }
 
-/** A native select in the kit's field box, with a chevron. Other props go to the `<select>`. */
+/**
+ * A native select in the kit's field box, with a chevron. `className` styles the wrapper (label and
+ * box: set its width there); every other prop goes to the `<select>`.
+ */
 export function Select({ label, options, id, className, ...select }: SelectProps) {
   const auto = useId();
   const selectId = id ?? auto;

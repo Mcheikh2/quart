@@ -79,6 +79,19 @@ describe('/kit', () => {
     expect(kitEnabled({ NODE_ENV: 'production' })).toBe(false);
     expect(kitEnabled({ NODE_ENV: 'production', QUART_SHOW_KIT: '' })).toBe(false);
     expect(kitEnabled({ NODE_ENV: 'production', QUART_SHOW_KIT: '1' })).toBe(true);
+    expect(kitEnabled({ NODE_ENV: 'production', QUART_SHOW_KIT: 'true' })).toBe(true);
+  });
+
+  it('stays off in production for any other value: QUART_SHOW_KIT=0 means off', () => {
+    for (const value of ['0', 'false', 'no', 'off', 'yes', ' 1']) {
+      expect(kitEnabled({ NODE_ENV: 'production', QUART_SHOW_KIT: value }), value).toBe(false);
+    }
+  });
+
+  it('is a 404 in production with QUART_SHOW_KIT=0', async () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    vi.stubEnv('QUART_SHOW_KIT', '0');
+    await expect(Kit()).rejects.toMatchObject({ digest: expect.stringMatching(/404/) });
   });
 
   it('is a 404 in production without QUART_SHOW_KIT', async () => {

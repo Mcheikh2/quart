@@ -27,7 +27,7 @@ import { getRequestLocale } from '@/server/locale';
 import { LangSwitch } from '../(auth)/LangSwitch';
 import { StatusPage } from '../StatusPage';
 import status from '../status.module.css';
-import { DialogDemo, ToastDemo, ToastSpecimen } from './demos';
+import { DialogChoiceDemo, DialogDemo, ToastDemo, ToastSpecimen } from './demos';
 import { kitEnabled } from './enabled';
 import s from './kit.module.css';
 
@@ -496,9 +496,10 @@ export default async function Kit() {
           <Group label="Toast: floats at the bottom of the window, closes after 8 s unless hovered or focused">
             <ToastDemo />
           </Group>
-          <Group label="Dialog: native <dialog>, showModal(); Escape, the close button or the backdrop close it">
+          <Group label="Dialog: native <dialog>, showModal(); Tab stays inside (one stop per radio group); Escape, the close button or a click on the backdrop close it">
             <div className={s.line}>
               <DialogDemo />
+              <DialogChoiceDemo />
             </div>
           </Group>
         </Sheet>

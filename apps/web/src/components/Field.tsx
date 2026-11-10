@@ -17,7 +17,8 @@ export interface FieldProps extends InputHTMLAttributes<HTMLInputElement> {
 
 /**
  * A labelled text input. The label, hint and error are tied to the input by id
- * (`aria-describedby`), and an error sets `aria-invalid`. Other props go to the `<input>`.
+ * (`aria-describedby`), and an error sets `aria-invalid`. `className` styles the wrapper (label,
+ * box and messages: set its width there); every other prop goes to the `<input>`.
  */
 export function Field({ label, hint, error, icon, labelHidden, id, className, ...input }: FieldProps) {
   const auto = useId();
@@ -26,8 +27,8 @@ export function Field({ label, hint, error, icon, labelHidden, id, className, ..
   const errorId = error ? `${inputId}-error` : undefined;
   const describedBy = [input['aria-describedby'], hintId, errorId].filter(Boolean).join(' ') || undefined;
   return (
-    <div className={cx(s.field, className)}>
-      <label className={labelHidden ? s.visuallyHidden : s.label} htmlFor={inputId}>
+    <div className={cx(s.field, className)} data-label-hidden={labelHidden ? 'true' : undefined}>
+      <label className={s.label} htmlFor={inputId}>
         {label}
       </label>
       <span className={s.box} data-invalid={error ? 'true' : undefined}>

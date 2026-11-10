@@ -1,5 +1,6 @@
-/* A labelled input, as the kit's `.fld`: 32 px, a rule2 outline, cobalt and a soft ring when
-   focused. The box shows the focus, so the input itself draws no outline. */
+/* A labelled input, as the kit's `.fld`: 32 px with a rule2 outline. Focused, the box turns
+   cobalt and shows the 2 px cobalt ring, 2 px out, like every control; the input itself draws
+   no outline. */
 .field {
   display: flex;
   flex-direction: column;
@@ -14,7 +15,8 @@
   color: var(--ink);
 }
 
-.visuallyHidden {
+/* labelHidden: the label stays for assistive tech, out of sight */
+.field[data-label-hidden] > .label {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -33,22 +35,19 @@
   border-radius: var(--r-ctl);
   background: var(--paper);
   color: var(--ink);
-  transition:
-    border-color 120ms ease,
-    box-shadow 120ms ease;
+  transition: border-color 120ms ease;
 }
 .box:hover {
   border-color: var(--steel);
 }
-.box:focus-within {
-  border-color: var(--cobalt);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--cobalt) 16%, transparent);
-}
 .box[data-invalid] {
   border-color: var(--verm);
 }
-.box[data-invalid]:focus-within {
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--verm) 16%, transparent);
+/* last of the three on purpose: same specificity, so focus wins over hover and invalid */
+.box:focus-within {
+  border-color: var(--cobalt);
+  outline: 2px solid var(--cobalt);
+  outline-offset: 2px;
 }
 .box:has(.input:disabled) {
   border-color: var(--rule);

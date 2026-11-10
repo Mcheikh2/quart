@@ -8,6 +8,8 @@ import s from './Toast.module.css';
 
 /** How long a toast stays while nobody points at it or works inside it. */
 const TOAST_MS = 8000;
+/** The live region is on the page empty first and gets the message this long after, so it is announced. */
+const ANNOUNCE_MS = 100;
 
 export interface ToastProps {
   /** What just happened ("Temps manuel approuvé pour Camille Roux."). */
@@ -19,14 +21,22 @@ export interface ToastProps {
 }
 
 /**
- * A graphite confirmation floating at the bottom of the window (`role="status"`, announced
- * politely). It goes after 8 s, held while hovered or focused so its action stays reachable.
+ * A graphite confirmation floating at the bottom of the window. Its message is announced
+ * politely: a `role="status"` region rendered empty receives it just after mount (a region that
+ * arrives already filled is often not read), and the buttons stay outside it. It goes after 8 s,
+ * held while hovered or focused so its action stays reachable.
  */
 export function Toast({ message, action, onClose }: ToastProps) {
   const locale = useDocumentLocale();
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
+  const [announced, setAnnounced] = useState('');
   const expire = useEffectEvent(() => onClose());
+
+  useEffect(() => {
+    const timer = setTimeout(() => setAnnounced(message), ANNOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [message]);
 
   useEffect(() => {
     if (hovered || focused) return;
@@ -36,7 +46,6 @@ export function Toast({ message, action, onClose }: ToastProps) {
 
   return (
     <div
-      role="status"
       className={s.toast}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
@@ -49,7 +58,13 @@ export function Toast({ message, action, onClose }: ToastProps) {
       }}
     >
       <Icon name="check" className={s.icon} />
-      <span className={s.message}>{message}</span>
+      {/* what is seen; assistive tech reads the live region instead, once */}
+      <span className={s.message} aria-hidden="true">
+        {message}
+      </span>
+      <span role="status" className={s.live}>
+        {announced}
+      </span>
       {action && (
         <button type="button" className={s.action} onClick={action.onClick}>
           {action.label}

@@ -40,6 +40,15 @@ const textOf = (markup: string, id: string) => {
 
 const noop = () => {};
 
+/** The plain `selector { body }` rules of a stylesheet, in order (comments dropped, at-rules skipped). */
+function rules(css: string): Array<{ selector: string; body: string }> {
+  const plain = css.replace(/\/\*[\s\S]*?\*\//g, '');
+  return [...plain.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => ({ selector: m[1]!.trim(), body: m[2]! }));
+}
+
+const componentCss = (file: string) =>
+  readFileSync(fileURLToPath(new URL(`../src/components/${file}`, import.meta.url)), 'utf8');
+
 describe('StatusPill', () => {
   const expected: Record<BoardStatus, { icon: IconName; tone: string }> = {
     working: { icon: 'dot', tone: 'work' },
@@ -132,11 +141,16 @@ describe('Field', () => {
 
   it('can hide its label from view and keep it for assistive tech (a search box)', () => {
     const out = html(<Field label="Rechercher une entreprise" labelHidden icon="search" />);
+    // the label is still there, named and tied to the input...
     const [label] = tags(out, 'label');
-    expect(attr(label!, 'class')).toMatch(/visuallyHidden/);
     expect(attr(label!, 'for')).toBe(attr(tags(out, 'input')[0]!, 'id'));
-    expect(out).toContain('Rechercher une entreprise');
-    expect(attr(tags(html(<Field label="Nom" />), 'label')[0]!, 'class')).not.toMatch(/visuallyHidden/);
+    expect(out).toMatch(/<label[^>]*>Rechercher une entreprise<\/label>/);
+    // ...and the field says its label is hidden, which its stylesheet turns into a visually hidden label
+    expect(attr(tags(out, 'div')[0]!, 'data-label-hidden')).toBe('true');
+    expect(attr(tags(html(<Field label="Nom" />), 'div')[0]!, 'data-label-hidden')).toBeUndefined();
+    const hidden = rules(componentCss('Field.module.css')).find((r) => r.selector.includes('[data-label-hidden]') && r.selector.includes('.label'));
+    expect(hidden?.body).toMatch(/clip-path:\s*inset\(50%\)/);
+    expect(hidden?.body).toMatch(/position:\s*absolute/);
   });
 
   it('keeps a given id and shows the icon', () => {
@@ -164,6 +178,32 @@ describe('Select', () => {
     expect(attr(tags(out, 'label')[0]!, 'for')).toBe(attr(select!, 'id'));
     expect(tags(out, 'option').map((o) => attr(o, 'value'))).toEqual(['a', 'b']);
     expect(tags(out, 'option')[1]).toContain('selected');
+  });
+});
+
+describe('focus ring on Field and Select', () => {
+  const ring = (body: string) =>
+    /outline:\s*2px solid var\(--cobalt\)/.test(body) && /outline-offset:\s*2px/.test(body);
+
+  it('a focused Field shows the 2 px cobalt ring, 2 px out, and focus beats the invalid look', () => {
+    const all = rules(componentCss('Field.module.css'));
+    const focus = all.findIndex((r) => r.selector.includes(':focus') && ring(r.body));
+    expect(focus, 'a :focus rule with the ring').toBeGreaterThanOrEqual(0);
+    expect(all[focus]!.body).toMatch(/border-color:\s*var\(--cobalt\)/);
+    // same specificity, so the later rule wins: every invalid rule must come before the focus one
+    const invalid = all.flatMap((r, i) => (r.selector.includes('[data-invalid]') && !r.selector.includes(':focus') ? [i] : []));
+    expect(invalid.length).toBeGreaterThan(0);
+    for (const i of invalid) expect(i, all[i]!.selector).toBeLessThan(focus);
+    // and no invalid rule restyles the focused box afterwards
+    for (const r of all.slice(focus + 1)) {
+      if (r.selector.includes('[data-invalid]')) expect(r.body, r.selector).not.toMatch(/outline|border-color/);
+    }
+  });
+
+  it('a focused Select shows the 2 px cobalt ring, 2 px out', () => {
+    const focus = rules(componentCss('Select.module.css')).find((r) => r.selector.includes(':focus') && ring(r.body));
+    expect(focus, 'a :focus rule with the ring').toBeTruthy();
+    expect(focus!.body).not.toMatch(/outline:\s*none/);
   });
 });
 
@@ -215,16 +255,27 @@ describe('Segmented', () => {
 });
 
 describe('Toast', () => {
-  it('is a status message with its action and a way to close it', () => {
+  it('shows the message with its action and a way to close it', () => {
     const out = html(
       <Toast message="Temps manuel approuvé." action={{ label: 'Annuler', onClick: noop }} onClose={noop} />,
     );
-    expect(out).toMatch(/^<div[^>]*role="status"/);
     expect(out).toContain('Temps manuel approuvé.');
     const buttons = tags(out, 'button');
     expect(buttons).toHaveLength(2);
     expect(out).toMatch(/<button[^>]*>Annuler<\/button>/);
     expect(attr(buttons[1]!, 'aria-label')).toBeTruthy();
+  });
+
+  it('renders its live region empty, apart from the buttons, so the message is announced when it arrives', () => {
+    const out = html(
+      <Toast message="Temps manuel approuvé." action={{ label: 'Annuler', onClick: noop }} onClose={noop} />,
+    );
+    // the status region is there from the first render, with nothing in it yet (test/dialog.dom.test.tsx
+    // checks the message lands in it after mount)
+    expect(out).toMatch(/<(\w+)[^>]*role="status"[^>]*><\/\1>/);
+    expect(out.match(/role="status"/g)).toHaveLength(1);
+    // the visible copy is not read a second time
+    expect(out).toMatch(/<\w+[^>]*aria-hidden="true"[^>]*>Temps manuel approuvé\.<\/\w+>/);
   });
 });
 
@@ -296,6 +347,8 @@ describe('Sheet and Table', () => {
     expect(out).toMatch(/<caption[^>]*>Entreprises<\/caption>/);
     expect(tags(out, 'th').map((th) => attr(th, 'scope'))).toEqual(['col', 'col', 'row', 'row']);
     expect(tags(out, 'tr').map((tr) => attr(tr, 'data-selected'))).toEqual([undefined, undefined, 'true']);
+    // the selected row is told to assistive tech too, not only drawn
+    expect(tags(out, 'tr').map((tr) => attr(tr, 'aria-current'))).toEqual([undefined, undefined, 'true']);
     expect(tags(out, 'td').map((td) => attr(td, 'data-align'))).toEqual(['end', 'end']);
   });
 });
@@ -335,13 +388,51 @@ describe('Icon', () => {
 });
 
 describe('component CSS', () => {
-  it('takes every colour from a custom property: no hex, rgb() or hsl() literals', () => {
+  /** CSS named and system colours; only transparent, currentColor and inherit are allowed. */
+  const NAMED = `aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue blueviolet
+    brown burlywood cadetblue chartreuse chocolate coral cornflowerblue cornsilk crimson cyan darkblue darkcyan
+    darkgoldenrod darkgray darkgreen darkgrey darkkhaki darkmagenta darkolivegreen darkorange darkorchid darkred
+    darksalmon darkseagreen darkslateblue darkslategray darkslategrey darkturquoise darkviolet deeppink
+    deepskyblue dimgray dimgrey dodgerblue firebrick floralwhite forestgreen fuchsia gainsboro ghostwhite gold
+    goldenrod gray green greenyellow grey honeydew hotpink indianred indigo ivory khaki lavender lavenderblush
+    lawngreen lemonchiffon lightblue lightcoral lightcyan lightgoldenrodyellow lightgray lightgreen lightgrey
+    lightpink lightsalmon lightseagreen lightskyblue lightslategray lightslategrey lightsteelblue lightyellow lime
+    limegreen linen magenta maroon mediumaquamarine mediumblue mediumorchid mediumpurple mediumseagreen
+    mediumslateblue mediumspringgreen mediumturquoise mediumvioletred midnightblue mintcream mistyrose moccasin
+    navajowhite navy oldlace olive olivedrab orange orangered orchid palegoldenrod palegreen paleturquoise
+    palevioletred papayawhip peachpuff peru pink plum powderblue purple rebeccapurple red rosybrown royalblue
+    saddlebrown salmon sandybrown seagreen seashell sienna silver skyblue slateblue slategray slategrey snow
+    springgreen steelblue tan teal thistle tomato turquoise violet wheat white whitesmoke yellow yellowgreen
+    accentcolor accentcolortext activetext buttonborder buttonface buttontext canvas canvastext field fieldtext
+    graytext highlight highlighttext linktext mark marktext selecteditem selecteditemtext visitedtext`
+    .split(/\s+/)
+    .filter(Boolean);
+  const named = new RegExp(`(?<![\\w-])(${NAMED.join('|')})(?![\\w-])`, 'i');
+  const functions = /(?<![\w-])(rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(/i;
+
+  /** Every declared value of a stylesheet, custom-property references removed. */
+  const values = (css: string) =>
+    [...css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/[\w-]+\s*:\s*([^;{}]+);/g)].map((m) =>
+      m[1]!.replace(/var\(--[\w-]+\)/g, 'var()'),
+    );
+
+  it('the guard itself catches every colour literal form', () => {
+    const caught = ['#fff', 'rgb(0 0 0)', 'rgba(0,0,0,.5)', 'hsl(0 0% 0%)', 'oklch(70% 0.1 250)', 'lab(50 0 0)', 'color(srgb 1 0 0)', 'red', 'Gray', 'white'];
+    for (const v of caught) expect(functions.test(v) || named.test(v) || /#[0-9a-f]{3,8}\b/i.test(v), v).toBe(true);
+    const allowed = ['transparent', 'currentColor', 'inherit', 'color-mix(in srgb, var() 16%, transparent)', 'nowrap', 'ease-out'];
+    for (const v of allowed) expect(functions.test(v) || named.test(v) || /#[0-9a-f]{3,8}\b/i.test(v), v).toBe(false);
+  });
+
+  it('takes every colour from a custom property: no hex, colour functions or named colours', () => {
     const dir = fileURLToPath(new URL('../src/components/', import.meta.url));
     const files = readdirSync(dir).filter((f) => f.endsWith('.module.css'));
     expect(files.length).toBeGreaterThanOrEqual(10);
     for (const f of files) {
-      const css = readFileSync(`${dir}${f}`, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
-      expect(css, f).not.toMatch(/#[0-9a-f]{3,8}\b|\brgba?\(|\bhsla?\(|(?<![\w-])(white|black)(?![\w-])/i);
+      for (const v of values(readFileSync(`${dir}${f}`, 'utf8'))) {
+        expect(v, `${f}: ${v}`).not.toMatch(/#[0-9a-f]{3,8}\b/i);
+        expect(v, `${f}: ${v}`).not.toMatch(functions);
+        expect(v, `${f}: ${v}`).not.toMatch(named);
+      }
     }
   });
 });

@@ -12,7 +12,7 @@ export interface TableProps {
 }
 
 export interface TableRowProps extends HTMLAttributes<HTMLTableRowElement> {
-  /** The row open in a side panel: wash, with a cobalt edge. */
+  /** The row open in a side panel: wash with a cobalt edge, and `aria-current` for assistive tech. */
   selected?: boolean;
 }
 
@@ -40,7 +40,14 @@ export function Table({ label, head, children }: TableProps) {
 }
 
 function Row({ selected, className, ...rest }: TableRowProps) {
-  return <tr {...rest} className={cx(s.row, className)} data-selected={selected ? 'true' : undefined} />;
+  return (
+    <tr
+      {...rest}
+      className={cx(s.row, className)}
+      data-selected={selected ? 'true' : undefined}
+      aria-current={selected ? true : rest['aria-current']}
+    />
+  );
 }
 
 function Cell({ header, align = 'start', className, ...rest }: TableCellProps) {

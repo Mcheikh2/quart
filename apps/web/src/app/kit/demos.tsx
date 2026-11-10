@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { Button, Dialog, Toast } from '@/components';
+import { Button, Dialog, Segmented, Toast } from '@/components';
 import s from './kit.module.css';
 
 /** The kit's toast, held in place for the specimen: closing it does nothing here. */
@@ -50,11 +50,39 @@ export function DialogDemo() {
         <p>Le suivi s’arrête pour les 7 membres. Les données restent consultables.</p>
         <footer>
           {/* the safe choice gets the focus */}
-          <Button autoFocus onClick={() => setOpen(false)}>
+          <Button data-autofocus onClick={() => setOpen(false)}>
             Annuler
           </Button>
           <Button variant="danger" icon="no-entry" onClick={() => setOpen(false)}>
             Suspendre
+          </Button>
+        </footer>
+      </Dialog>
+    </>
+  );
+}
+
+/** A dialog that starts with a radio group (Task 12's trial extension): Tab stays inside. */
+export function DialogChoiceDemo() {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <Button onClick={() => setOpen(true)}>Prolonger l’essai</Button>
+      <Dialog open={open} title="Prolonger l’essai de Carthage Studio" onClose={() => setOpen(false)}>
+        <Segmented
+          label="Durée"
+          name="days"
+          value="14"
+          items={[
+            { value: '7', label: '7 j' },
+            { value: '14', label: '14 j' },
+            { value: '30', label: '30 j' },
+          ]}
+        />
+        <footer>
+          <Button onClick={() => setOpen(false)}>Annuler</Button>
+          <Button variant="primary" onClick={() => setOpen(false)}>
+            Prolonger
           </Button>
         </footer>
       </Dialog>

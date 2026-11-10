@@ -43,6 +43,16 @@
   margin-right: 12px;
 }
 
+/* the live region: read, not seen (the message above is seen) */
+.live {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 .action,
 .close {
   display: inline-flex;
