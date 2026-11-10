@@ -5,7 +5,9 @@ Time-tracking SaaS for companies, in French and English. A pnpm monorepo.
 ## Layout
 
 - `packages/shared` - `@quart/shared`: code shared by every app (constants, types, API schemas, rules)
+- `packages/ui-tokens` - `@quart/ui-tokens`: the Graduation design tokens, font and mark
 - `apps/web` - the web app and the public tracking API (`/api/v1`)
+- `apps/desktop` - `@quart/desktop`: the Electron desktop tracker (Windows now, macOS later)
 - `docs/` - design direction
 
 ## Run it locally
@@ -25,7 +27,7 @@ pnpm install
 
    `APP_URL` is the app's public address, without a trailing slash: invitation links are built from it (default `http://localhost:3000`). Set it to the real address anywhere else.
 
-2. Fill it with the demo company (this also applies the migrations). Stop `pnpm dev` first: a PGlite folder is opened by one process at a time.
+2. Fill it with the demo company (this also applies the migrations). Stop `pnpm dev` first: a PGlite folder is opened by one process at a time. With local storage (the default) it also writes a placeholder image for each demo screenshot.
 
    ```sh
    pnpm --filter @quart/web seed:demo
@@ -52,6 +54,34 @@ pnpm typecheck   # tsc --noEmit in every package
 pnpm --filter @quart/web build
 ```
 
+## Desktop app (Windows)
+
+Run it in development against the local web app (seed the demo first):
+
+```sh
+pnpm --filter @quart/web dev        # the server, http://localhost:3000
+pnpm --filter @quart/desktop dev    # the app
+```
+
+Log in as `sara@demo.quart` / `demo-password-1`. The timer window opens; closing it hides it to the tray icon, where tracking goes on. Quit from the tray menu.
+
+**Server address.** The app talks to `http://localhost:3000` unless told otherwise:
+
+- `QUART_API_URL` sets the default for a launch or a build, e.g. `QUART_API_URL=https://quart.example.com pnpm --filter @quart/desktop dev`.
+- In the app, on the sign-in screen: "Avancé" / "Advanced", then the server address. It is saved in `%APPDATA%\@quart\desktop\config.json`. It must be https, except on localhost, and it can't change while someone is signed in or while changes for the current server are still waiting to be sent.
+
+**Installer.**
+
+```sh
+pnpm --filter @quart/desktop dist:win
+```
+
+This gives `apps/desktop/dist/Quart Setup <version>.exe`: an NSIS installer, per user (no administrator rights), into `%LOCALAPPDATA%\Programs\Quart`; `/S` installs silently. It is not signed yet, so SmartScreen warns and an antivirus may block it (see the walkthrough). The installer exits with code 2 and says so if some of its files could not be written.
+
+Uninstall from Windows Settings › Apps, or with `"Uninstall Quart.exe" /S`. Uninstalling removes the app's data, `%APPDATA%\@quart\desktop` (sign-in, unsent changes, screenshots not uploaded yet); an update keeps it. `apps/desktop/scripts/check-uninstall.ps1` uninstalls, waits for the uninstaller to really finish, and lists anything left behind.
+
+`pnpm --filter @quart/desktop smoke:native` checks that the native modules (input hook, active window, sharp) load. The Windows walkthrough, with what works and what's left for the Mac, is [docs/desktop-walkthrough.md](docs/desktop-walkthrough.md).
+
 ## Simulate a desktop app
 
 `simulate:device` plays the part of the desktop app using only the public API: it signs in as a device, starts a timer on the first project and task, uploads 10-minute activity blocks, sends a heartbeat, then stops the timer. It is the reference client for the desktop app.
@@ -72,3 +102,8 @@ Sign-up with a 14-day trial, log-in, invitations, people and roles, teams, proje
 
 Not in Plan 1: the desktop app, the browser extension, screenshots upload, timesheets and reports, billing, and real email delivery. They follow in later plans.
 
+Plan 2 (branch `plan-2-desktop`) adds the Windows desktop app, screenshots (upload, thumbnails, deleting your own) and the employee's own totals.
+
+## Docs
+
+- Desktop walkthrough on Windows: [docs/desktop-walkthrough.md](docs/desktop-walkthrough.md)
