@@ -78,14 +78,24 @@ const lc = (id: string) => id.toLowerCase()
 /**
  * The running server entry `x` is this device's own continuation of `ref`, not another
  * machine's timer: the same id (a trim: a screenshot deletion moved its start), or the split
- * tail of `ref` as the server stores it now (`stale`; `isSplitTail`: a deletion cut a slot out
- * of it, so it ends exactly 600 s before `x` starts, with the same project, task and source).
- * Without `stale` only a trim can match.
+ * tail of `ref` as the server stores it now (`stale`; `isSplitTail`: slots were cut out of it,
+ * so it ends a whole number of 10-minute slots before `x` starts, with the same project, task
+ * and source). Without `stale` only a trim can match.
+ *
+ * For a stop (`ref.at`): when `stale` ends at that very instant, the server took this device's
+ * stop and the entry was closed then, not cut while it ran, so nothing running now is its tail
+ * (even a stop that fell exactly on a boundary).
  */
-export function isOwnTail(x: EntryDto, ref: { entryId: string }, stale: EntryDto | null | undefined): boolean {
+export function isOwnTail(
+  x: EntryDto,
+  ref: { entryId: string; at?: string },
+  stale: EntryDto | null | undefined,
+): boolean {
   if (x.source !== 'desktop' || x.endedAt !== null) return false
   if (lc(x.id) === lc(ref.entryId)) return true
-  return stale !== null && stale !== undefined && lc(stale.id) === lc(ref.entryId) && isSplitTail(x, stale)
+  if (stale === null || stale === undefined || lc(stale.id) !== lc(ref.entryId)) return false
+  if (ref.at !== undefined && stale.endedAt !== null && Date.parse(stale.endedAt) === Date.parse(ref.at)) return false
+  return isSplitTail(x, stale)
 }
 
 /** Could be `ref`'s split tail, so `ref` as stored is worth fetching: a desktop timer on the grid with its project and task. */

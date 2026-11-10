@@ -515,18 +515,21 @@ const lower = (id: string) => id.toLowerCase()
 const heldIds = (...entries: Array<EntryDto | null>) => entries.flatMap((e) => (e ? [e.id] : []))
 
 /**
- * `tail` is the split tail of `stale`, as a screenshot deletion leaves it (api.ts,
- * ScreenshotDeleteResponse): `stale` ends at the start of the deleted 10-minute slot and `tail`,
- * another id, runs from that slot's end, exactly 600 s later, on the grid, with the same
- * project, task and source. Another machine's timer never matches: starting one closes the
- * running entry at its own start (no gap), and its blocks are that machine's.
+ * `tail` is the split tail of `stale`, as cutting 10-minute slots out of a running entry leaves
+ * it (api.ts, ScreenshotDeleteResponse): `stale` ends at the start of the first cut slot and
+ * `tail`, another id, runs from the end of the last one, a whole number of slots later (one for
+ * a single deletion; more after several deletions, or an admin's cut on the web), on the grid,
+ * with the same project, task and source. Another machine's timer never matches: starting one
+ * closes the running entry at its own start (no gap at all), and its blocks are that machine's.
  */
 export function isSplitTail(tail: EntryDto, stale: EntryDto): boolean {
   if (tail.endedAt !== null || stale.endedAt === null || lower(tail.id) === lower(stale.id)) return false
   const start = Date.parse(tail.startedAt)
+  const gap = start - Date.parse(stale.endedAt)
   return (
     start % BLOCK_MS === 0 &&
-    start === Date.parse(stale.endedAt) + BLOCK_MS &&
+    gap >= BLOCK_MS &&
+    gap % BLOCK_MS === 0 &&
     lower(tail.projectId) === lower(stale.projectId) &&
     lower(tail.taskId ?? '') === lower(stale.taskId ?? '') &&
     tail.source === stale.source

@@ -820,21 +820,32 @@ export class Tracker {
     old.timer.detach()
     await old.outbox.close()
     const file = join(this.deps.dataDir, OUTBOX_FILE)
-    if (old.outbox.size() > 0) {
-      const stamp = iso(this.nowMs()).replace(/[:.]/g, '-')
-      const aside = join(this.deps.dataDir, `${setAsidePrefix(previousUserId)}${stamp}.json`)
-      // Written whole (tmp, flush, rename) before the outbox goes: a crash leaves both, never neither.
-      const text = outboxFileText(old.outbox.list(), old.outbox.acceptedEntryIds(), {
-        userId: previousUserId,
-        serverUrl: this.server.url,
-      })
-      await writeAtomic(this.fs, aside, text)
-      await removeWithRetry(this.fs, file)
-      this.log(`Signed in as another person: the previous queue was moved to ${aside}`)
-    } else {
-      await this.fs.rm(file, { force: true })
+    try {
+      if (old.outbox.size() > 0) {
+        const stamp = iso(this.nowMs()).replace(/[:.]/g, '-')
+        const aside = join(this.deps.dataDir, `${setAsidePrefix(previousUserId)}${stamp}.json`)
+        // Written whole (tmp, flush, rename) before the outbox goes: a crash leaves both, never neither.
+        const text = outboxFileText(old.outbox.list(), old.outbox.acceptedEntryIds(), {
+          userId: previousUserId,
+          serverUrl: this.server.url,
+        })
+        await writeAtomic(this.fs, aside, text)
+        await removeWithRetry(this.fs, file)
+        this.log(`Signed in as another person: the previous queue was moved to ${aside}`)
+      } else {
+        await this.fs.rm(file, { force: true })
+      }
+      await this.fs.rm(join(this.deps.dataDir, TIMER_FILE), { force: true })
+    } catch (e) {
+      // Failed half-way (a full disk, a locked file): nothing is lost, the queue is still on the
+      // disk (in outbox.json, set aside, or both: restoring skips an op it already has). The
+      // tracker must not stay on the closed outbox and the detached timer, or nobody could sign
+      // in any more: the session is opened again from the disk, and this sign-in fails.
+      this.session = null
+      await this.openSession()
+      this.wasRunning = this.session!.timer.state().status === 'running'
+      throw e
     }
-    await this.fs.rm(join(this.deps.dataDir, TIMER_FILE), { force: true })
     this.resetTracking()
     // The previous person's last project, stop and language are theirs, not the next person's
     // (a language picked on the sign-in screen, by nobody yet, is kept for this sign-in).

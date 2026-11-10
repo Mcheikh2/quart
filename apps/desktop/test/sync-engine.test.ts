@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { BlockUpload, EntryDto, EntryUpsert } from '@quart/shared'
 import { QuartApiError, QuartNetworkError, QuartValidationError } from '../src/main/api/errors'
 import { Outbox, type NewOutboxOp, type OutboxOp } from '../src/main/sync/outbox'
-import { SyncEngine, type SyncClient, type SyncEvent } from '../src/main/sync/sync-engine'
+import { isSplitTail, SyncEngine, type SyncClient, type SyncEvent } from '../src/main/sync/sync-engine'
 
 const E1 = '11111111-1111-4111-8111-111111111111'
 const E2 = '22222222-2222-4222-8222-222222222222'
@@ -560,6 +560,43 @@ describe('SyncEngine', () => {
         expect(outbox.size()).toBe(0)
         expect(client.uploadBlocks).toHaveBeenCalledTimes(1)
       }
+    })
+
+    it('isSplitTail: a whole number of cut slots between the old entry and the tail, never none', () => {
+      const old = dto(E1, { endedAt: at('09:30') })
+      const tailAfter = (minutes: number, over: Partial<EntryDto> = {}) =>
+        dto(E2, { startedAt: new Date(Date.parse(at('09:30')) + minutes * MIN).toISOString(), ...over })
+      // One slot cut by a deletion, two or three cut one after the other (or by an admin on the web).
+      for (const k of [1, 2, 3]) expect(isSplitTail(tailAfter(10 * k), old)).toBe(true)
+      // A takeover: another device's start closed the old entry right there, no gap.
+      expect(isSplitTail(tailAfter(0), old)).toBe(false)
+      // Not a whole number of slots, before the end, another task or source, or not running.
+      expect(isSplitTail(tailAfter(15), old)).toBe(false)
+      expect(isSplitTail(tailAfter(-10), old)).toBe(false)
+      expect(isSplitTail(tailAfter(10, { taskId: E3 }), old)).toBe(false)
+      expect(isSplitTail(tailAfter(10, { source: 'extension' }), old)).toBe(false)
+      expect(isSplitTail(tailAfter(10, { endedAt: at('09:50') }), old)).toBe(false)
+      expect(isSplitTail(tailAfter(10), dto(E1))).toBe(false) // the old entry still runs
+    })
+
+    it('block_outside_entry: blocks go to a tail two cut slots later too', async () => {
+      t = Date.parse(at('10:05'))
+      const { outbox, client, engine, events } = await setup()
+      await outbox.enqueue(blocksOp([block(E1, at('09:30')), block(E1, at('09:40')), block(E1, at('09:50'))], 'A'))
+      // Two slots, [09:30, 09:50), were cut out of E1: it ends at 09:30, its tail E2 runs from 09:50.
+      const tail = dto(E2, { startedAt: at('09:50') })
+      client.uploadBlocks.mockResolvedValueOnce({
+        accepted: 0,
+        rejected: [0, 1, 2].map((index) => ({ index, code: 'block_outside_entry' as const })),
+      })
+      client.running.mockResolvedValueOnce({ entry: tail })
+      client.getEntry.mockResolvedValueOnce(dto(E1, { endedAt: at('09:30') }))
+      expect(await engine.tick()).toBe('progress')
+      expect(events).toEqual([
+        { type: 'dropped', reason: 'block_outside_entry', count: 2 }, // the cut slots' own blocks
+        { type: 'running_adopted', staleEntryId: E1, entry: tail, staleEntry: dto(E1, { endedAt: at('09:30') }) },
+      ])
+      expect(blocksOf(outbox.head()).map((b) => [b.entryId, b.blockStart])).toEqual([[E2, at('09:50')]])
     })
 
     it('block_outside_entry: the stale entry must be known before any block moves', async () => {

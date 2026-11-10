@@ -223,6 +223,14 @@ describe('TimerService.onSyncEvent', () => {
     expect(saved.at(-1)).toEqual(t.state())
   })
 
+  it('adopts the tail after several cut slots (deletions one after the other, or an admin cut on the web)', async () => {
+    for (const start of ['2026-11-08T09:30:00.000Z', '2026-11-08T09:40:00.000Z']) {
+      const t = await make(RUNNING)
+      await t.onSyncEvent(adopted(dto(E2, { startedAt: start }), cutAt('2026-11-08T09:10:00.000Z')))
+      expect(t.state()).toMatchObject({ status: 'running', entryId: E2, startedAt: start })
+    }
+  })
+
   it('adopts a trim (same id, new startedAt), comparing ids case-insensitively', async () => {
     const t = await make(RUNNING)
     await t.onSyncEvent({
@@ -242,7 +250,6 @@ describe('TimerService.onSyncEvent', () => {
       [dto(E2, { startedAt: '2026-11-08T09:20:00.000Z', taskId: 'x' }), cut], // other task
       // Started on the grid elsewhere, which closed E1 right there (no deleted slot in between).
       [dto(E2, { startedAt: '2026-11-08T09:20:00.000Z' }), cutAt('2026-11-08T09:20:00.000Z')],
-      [dto(E2, { startedAt: '2026-11-08T09:30:00.000Z' }), cut], // two slots after E1's end
       [dto(E2, { startedAt: '2026-11-08T09:20:00.000Z' }), null], // E1 as stored unknown
     ] as const) {
       const t = await make(RUNNING)
@@ -309,7 +316,9 @@ describe('TimerService.onSyncEvent', () => {
     // A stopped and slept; machine B started E9 meanwhile.
     for (const other of [
       dto(E3, { startedAt: '2026-11-08T11:03:00.000Z' }), // off the grid
-      dto(E3, { startedAt: '2026-11-08T11:10:00.000Z' }), // on the grid, but after the stop
+      // On the grid, a whole number of slots after E1's end, but E1 ended at this device's own stop
+      // (taken by the server, even exactly on a boundary): it was closed, not cut.
+      dto(E3, { startedAt: '2026-11-08T11:10:00.000Z' }),
       dto(E3, { startedAt: '2026-11-08T09:10:00.000Z', projectId: P2 }), // other project
     ]) {
       const t = await make({ status: 'stopped', pendingStop: PEND(E1, '2026-11-08T10:00:00.000Z') })
@@ -570,6 +579,14 @@ describe('TimerService: queued ops, split entries and re-issued stops', () => {
     expect(bodies().at(-1)).toMatchObject({ id: E2, endedAt: '2026-11-08T10:40:01.000Z' })
     expect(t.state()).toMatchObject({ status: 'stopped', pendingStop: { entryId: E2 } })
     expect(t.state()).not.toHaveProperty('otherDevice')
+  })
+
+  it('re-stops the tail when several slots were cut while the stop was still queued', async () => {
+    // stop at 10:35 still queued; [10:30, 11:00) cut on the web: A ends at 10:30, tail B runs from 11:00
+    const t = await make({ status: 'stopped', pendingStop: PEND(E1, '2026-11-08T10:35:00.000Z') })
+    await t.onSyncEvent(adopted(dto(E2, { startedAt: '2026-11-08T11:00:00.000Z' }), dto(E1, { endedAt: '2026-11-08T10:30:00.000Z' })))
+    expect(bodies().at(-1)).toMatchObject({ id: E2, endedAt: '2026-11-08T11:00:01.000Z' })
+    expect(t.state()).toMatchObject({ status: 'stopped', pendingStop: { entryId: E2 } })
   })
 
   it('a stop exactly on a boundary still matches its tail', async () => {

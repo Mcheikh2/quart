@@ -58,7 +58,7 @@ export function statsModel(view: AppView, locale: Locale): StatsModel {
 
 export interface ShotModel {
   id: string
-  /** "11:58, écran principal". */
+  /** "11:58, écran principal", "11:58, 2 écrans", or "11:58" when the screen count isn't known. */
   meta: string
   /** `delete`: the button; `waiting`: its 10 minutes aren't over; `unavailable`: suspended. */
   state: 'delete' | 'waiting' | 'unavailable'
@@ -114,10 +114,14 @@ export function timerModel(view: AppView, locale: Locale, now: Date, tz: string)
 
 function shotModel(view: AppView, shot: ScreenshotDto, locale: Locale, nowMs: number, tz: string): ShotModel {
   const time = clock(shot.takenAt, tz)
+  // The screen count is known only for the screenshots this device took: otherwise, the time alone.
+  const displays = view.lastShotDisplays
   const meta =
-    view.lastShotDisplays !== null && view.lastShotDisplays > 1
-      ? t(locale, 'desktop.shot.meta.many', { time, count: view.lastShotDisplays })
-      : t(locale, 'desktop.shot.meta.one', { time })
+    displays === null
+      ? time
+      : displays > 1
+        ? t(locale, 'desktop.shot.meta.many', { time, count: displays })
+        : t(locale, 'desktop.shot.meta.one', { time })
   const base = { id: shot.id, meta }
   if (companySuspended(view)) return { ...base, state: 'unavailable', text: t(locale, 'desktop.shot.unavailable') }
   const deletableAt = Date.parse(shot.blockStart) + BLOCK_MS

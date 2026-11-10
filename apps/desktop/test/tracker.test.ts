@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events'
 import * as fsp from 'node:fs/promises'
 import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   blockUploadSchema,
@@ -232,6 +232,8 @@ let failOutboxWrites = false
 let busyShotDeletes = 0
 /** Called before each file write with its path and text; a returned promise holds the write. */
 let holdWrite: ((path: string, text: string) => Promise<void> | void) | null = null
+/** A file name whose delete Windows keeps refusing (EBUSY). */
+let lockedFile: string | null = null
 const fs = {
   ...fsp,
   writeFile: (async (...a: Parameters<typeof fsp.writeFile>) => {
@@ -240,6 +242,9 @@ const fs = {
     return fsp.writeFile(...a)
   }) as typeof fsp.writeFile,
   rm: (async (...a: Parameters<typeof fsp.rm>) => {
+    if (lockedFile && basename(String(a[0])) === lockedFile) {
+      throw Object.assign(new Error('resource busy or locked'), { code: 'EBUSY' })
+    }
     if (busyShotDeletes > 0 && String(a[0]).includes('pending-shots')) {
       busyShotDeletes--
       throw Object.assign(new Error('resource busy or locked'), { code: 'EBUSY' })
@@ -346,6 +351,7 @@ beforeEach(async () => {
   failOutboxWrites = false
   busyShotDeletes = 0
   holdWrite = null
+  lockedFile = null
   sampler.sample.mockClear()
   capturer.captureAll.mockClear()
   encode.mockClear()
@@ -1463,6 +1469,61 @@ describe('Tracker: accounts', () => {
       iso('09:10:00'),
     ])
     expect(tr.view()).toMatchObject({ user: { name: 'Sara' }, pending: 0, timer: { status: 'stopped' } })
+    expect((await readdir(dir)).filter((f) => f.startsWith('outbox.prev-'))).toEqual([])
+  })
+
+  it('a set-aside that fails half-way leaves a working outbox: the queue is intact and both people can sign in', async () => {
+    allowedLogs = [/previous queue was moved/, /^Sign-in failed/]
+    const tr = await boot()
+    client.upsertEntry.mockRejectedValue(new QuartNetworkError('offline'))
+    await tr.startTimer(P1, null)
+    const e1 = (tr.view().timer as { entryId: string }).entryId
+    await workUntil('09:02:00')
+    await tr.signOut()
+    const kept = tr.view().pending
+    expect(kept).toBeGreaterThan(0)
+
+    // Noa's sign-in can't set Sara's queue aside: the disk is full.
+    client.upsertEntry.mockImplementation(client.serverUpsert)
+    client.me.mockResolvedValue(meOf(U2))
+    holdWrite = (path) => {
+      if (path.includes('outbox.prev-')) throw new Error('disk full')
+    }
+    expect(await tr.signIn('noa@demo.quart', 'pw')).toMatchObject({ ok: false, code: 'generic' })
+    holdWrite = null
+    expect(tr.view()).toMatchObject({ signedIn: false, pending: kept })
+    expect(client.entries.has(e1)).toBe(false) // nothing of Sara's went out under Noa's token
+
+    // Sara can still sign in, and her queue goes out.
+    client.me.mockResolvedValue(meOf(U1))
+    expect(await tr.signIn('sara@demo.quart', 'pw')).toEqual({ ok: true })
+    await tr.settled()
+    expect(client.entries.get(e1)).toMatchObject({ endedAt: iso('09:02:00') })
+    expect(tr.view().pending).toBe(0)
+
+    // The other half: the set-aside file is written, but outbox.json can't be removed (locked).
+    client.upsertEntry.mockRejectedValue(new QuartNetworkError('offline'))
+    await tr.startTimer(P1, null)
+    await work(MIN)
+    await tr.signOut()
+    client.upsertEntry.mockImplementation(client.serverUpsert)
+    client.me.mockResolvedValue(meOf(U2))
+    lockedFile = 'outbox.json'
+    expect(await tr.signIn('noa@demo.quart', 'pw')).toMatchObject({ ok: false })
+    lockedFile = null
+    expect(tr.view()).toMatchObject({ signedIn: false })
+    expect(tr.view().pending).toBeGreaterThan(0)
+    // Noa tries again: it works, and Sara's changes wait for her (once each, from two set-aside copies).
+    expect(await tr.signIn('noa@demo.quart', 'pw')).toEqual({ ok: true })
+    await tr.settled()
+    expect(tr.view()).toMatchObject({ user: { name: 'Noa' }, pending: 0 })
+    await tr.signOut()
+    client.me.mockResolvedValue(meOf(U1))
+    const sent = client.upsertEntry.mock.calls.length
+    expect(await tr.signIn('sara@demo.quart', 'pw')).toEqual({ ok: true })
+    await tr.settled()
+    expect(tr.view().pending).toBe(0)
+    expect(client.upsertEntry.mock.calls.length - sent).toBe(2) // the start and the stop, once
     expect((await readdir(dir)).filter((f) => f.startsWith('outbox.prev-'))).toEqual([])
   })
 
