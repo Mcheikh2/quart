@@ -30,7 +30,7 @@ import { Outbox, renameWithRetry, type NewOutboxOp, type OutboxFs } from './sync
 import { SyncEngine, type SyncClient, type SyncEvent, type TickResult } from './sync/sync-engine'
 import { ActivityAccumulator } from './tracking/activity'
 import { IdleDetector, type IdleResolution } from './tracking/idle'
-import { createFileTimerStore, TimerService, type TimerState } from './tracking/timer'
+import { createFileTimerStore, TimerService, type OtherDevice, type TimerState } from './tracking/timer'
 import type { Clock } from './util/clock'
 import { ServerSetting } from './config/server-setting'
 import type { AppNotice, AppView, BridgeErrorCode, BridgeHandlers, BridgeResult, NoticeKind } from '../shared/bridge'
@@ -180,6 +180,8 @@ interface StoredNotice {
   id: string
   kind: NoticeKind
   count: number
+  /** `other_device`: whether this device's timer stopped because of it, or nothing ran here. */
+  otherDevice?: OtherDevice
 }
 
 /** What survives a restart besides the token, the outbox and the timer state. */
@@ -929,7 +931,7 @@ export class Tracker {
       this.rememberSelection(s.projectId, s.taskId)
     } else {
       if (this.wasRunning) this.rememberStop(s.pendingStop?.at ?? iso(this.nowMs()), this.stoppingForStatus)
-      if (s.otherDevice) this.addNotice('other_device')
+      if (s.otherDevice) this.showOtherDevice(s.otherDevice)
       if (s.stopRejected) this.addNotice('stop_rejected')
     }
     this.wasRunning = s.status === 'running'
@@ -1834,14 +1836,18 @@ export class Tracker {
   /** A notice as the window shows it: a title and one sentence, in the view's language. */
   private noticeView(n: StoredNotice, locale: Locale): AppNotice {
     const text = (key: MessageKey, vars?: Record<string, string | number>) => t(locale, key, vars)
-    const plain = (key: 'otherDevice' | 'companyReadOnly' | 'signedOut' | 'stopRejected' | 'outboxCorrupt' | 'captureFailed' | 'accountBusy') => ({
+    const plain = (key: 'companyReadOnly' | 'signedOut' | 'stopRejected' | 'outboxCorrupt' | 'captureFailed' | 'accountBusy') => ({
       title: text(`desktop.notice.${key}.title`),
       text: text(`desktop.notice.${key}.body`),
     })
     const base = { id: n.id, kind: n.kind }
     switch (n.kind) {
       case 'other_device':
-        return { ...base, ...plain('otherDevice') }
+        return {
+          ...base,
+          title: text('desktop.notice.otherDevice.title'),
+          text: text(n.otherDevice === 'elsewhere' ? 'desktop.notice.otherDevice.elsewhere' : 'desktop.notice.otherDevice.body'),
+        }
       case 'company_read_only':
         return { ...base, ...plain('companyReadOnly') }
       case 'company_suspended':
@@ -1892,6 +1898,20 @@ export class Tracker {
     if (existing) {
       if (kind === 'dropped') existing.count += count
     } else this.notices.push({ id: kind, kind, count })
+    this.emitView()
+  }
+
+  /** "Stopped here" is the more specific news: it replaces an "elsewhere" notice, never the reverse. */
+  private showOtherDevice(which: OtherDevice): void {
+    const existing = this.notices.find((n) => n.kind === 'other_device')
+    if (existing) {
+      if (which === 'stopped_here' && existing.otherDevice !== which) {
+        existing.otherDevice = which
+        this.emitView()
+      }
+      return
+    }
+    this.notices.push({ id: 'other_device', kind: 'other_device', count: 1, otherDevice: which })
     this.emitView()
   }
 

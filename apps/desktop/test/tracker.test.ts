@@ -816,6 +816,35 @@ describe('Tracker: sync events', () => {
     ])
   })
 
+  it('the other-device notice says this timer stopped only when it ran here', async () => {
+    // First sign-in while the person's timer already runs on another computer: nothing ran here.
+    const elsewhere: EntryDto = { id: E9, projectId: P1, taskId: null, startedAt: iso('08:30:00'), endedAt: null, source: 'desktop', workDay: DAY }
+    client.entries.set(E9, elsewhere)
+    const tr = await boot()
+    expect(tr.view().timer.status).toBe('stopped')
+    expect(tr.view().notices.map((n) => [n.kind, n.text])).toEqual([
+      ['other_device', "Votre temps est suivi sur un autre appareil. Ce poste n'enregistre rien tant que vous n'y démarrez pas le minuteur."],
+    ])
+    await tr.setLocale('en')
+    expect(tr.view().notices[0]!.text).toBe('Your time is being tracked on another device. This computer records nothing unless you start the timer here.')
+    await tr.setLocale('fr')
+
+    // This timer ran, then another device started one: it stopped here.
+    client.entries.delete(E9)
+    await tr.startTimer(P1, null)
+    await work(MIN)
+    const mine = (tr.view().timer as { entryId: string }).entryId
+    client.entries.set(mine, { ...client.entries.get(mine)!, endedAt: iso('09:01:00') })
+    client.entries.set(E9, { ...elsewhere, startedAt: iso('09:01:00') })
+    power.emit('suspend')
+    power.emit('resume') // a reconcile, as after a wake-up
+    await tr.settled()
+    expect(tr.view().timer.status).toBe('stopped')
+    expect(tr.view().notices.map((n) => [n.kind, n.text])).toEqual([
+      ['other_device', "Votre temps est suivi sur un autre appareil, ce minuteur s'est donc arrêté."],
+    ])
+  })
+
   it('company_read_only event stops the timer and shows a notice', async () => {
     const tr = await boot()
     await tr.startTimer(P1, null)

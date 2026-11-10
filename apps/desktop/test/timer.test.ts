@@ -128,7 +128,7 @@ describe('TimerService', () => {
     // stopped locally, another device is tracking
     const t = await make()
     client.running.mockResolvedValue({ entry: dto(E2, { source: 'extension' }) })
-    expect(await t.reconcile()).toEqual({ status: 'stopped', otherDevice: true })
+    expect(await t.reconcile()).toEqual({ status: 'stopped', otherDevice: 'elsewhere' })
     // same id: keep
     const r = await make(RUNNING)
     client.running.mockResolvedValue({ entry: dto(E1) })
@@ -140,7 +140,7 @@ describe('TimerService', () => {
   })
 
   it('reconcile clears otherDevice once the server runs nothing', async () => {
-    const t = await make({ status: 'stopped', otherDevice: true })
+    const t = await make({ status: 'stopped', otherDevice: 'elsewhere' })
     client.running.mockResolvedValue({ entry: null })
     expect(await t.reconcile()).toEqual({ status: 'stopped' })
   })
@@ -214,18 +214,18 @@ describe('TimerService.onSyncEvent', () => {
     ]) {
       const t = await make(RUNNING)
       await t.onSyncEvent(adopted(other))
-      expect(t.state()).toEqual({ status: 'stopped', otherDevice: true })
+      expect(t.state()).toEqual({ status: 'stopped', otherDevice: 'stopped_here' })
     }
   })
 
   it('flags otherDevice when the adopted entry is not desktop or null', async () => {
     const t = await make(RUNNING)
     await t.onSyncEvent(adopted(dto(E2, { source: 'extension' })))
-    expect(t.state()).toEqual({ status: 'stopped', otherDevice: true })
+    expect(t.state()).toEqual({ status: 'stopped', otherDevice: 'stopped_here' })
     expect(saved.at(-1)).toEqual(t.state())
     const u = await make(RUNNING)
     await u.onSyncEvent(adopted(null))
-    expect(u.state()).toEqual({ status: 'stopped', otherDevice: true })
+    expect(u.state()).toEqual({ status: 'stopped', otherDevice: 'stopped_here' })
   })
 
   it('re-issues the stop for an adopted desktop entry when the user had stopped', async () => {
@@ -282,7 +282,8 @@ describe('TimerService.onSyncEvent', () => {
       const t = await make({ status: 'stopped', pendingStop: PEND(E1, '2026-11-08T10:00:00.000Z') })
       await t.onSyncEvent(adopted(other))
       expect(entryOps()).toHaveLength(0)
-      expect(t.state()).toEqual({ status: 'stopped', otherDevice: true })
+      // The person had stopped this timer: the other device didn't stop it.
+      expect(t.state()).toEqual({ status: 'stopped', otherDevice: 'elsewhere' })
     }
   })
 
@@ -335,7 +336,7 @@ describe('TimerService.onSyncEvent', () => {
       const pending = PEND(E1, '2026-11-08T09:30:00.000Z')
       const t = await make({ status: 'stopped', pendingStop: pending })
       client.running.mockResolvedValue({ entry: dto(E3, { startedAt: '2026-11-08T09:41:00.000Z' }) })
-      expect(await t.reconcile()).toEqual({ status: 'stopped', otherDevice: true, pendingStop: pending })
+      expect(await t.reconcile()).toEqual({ status: 'stopped', otherDevice: 'elsewhere', pendingStop: pending })
       expect(entryOps()).toHaveLength(0)
     })
 
@@ -349,7 +350,7 @@ describe('TimerService.onSyncEvent', () => {
     it('running: another machine\'s entry flags otherDevice, nothing is stopped', async () => {
       const t = await make(RUNNING)
       await pair(t, dto(E3, { startedAt: '2026-11-08T09:41:00.000Z', source: 'extension' }))
-      expect(t.state()).toEqual({ status: 'stopped', otherDevice: true })
+      expect(t.state()).toEqual({ status: 'stopped', otherDevice: 'stopped_here' })
       expect(entryOps()).toHaveLength(0)
     })
 
@@ -372,7 +373,7 @@ describe('TimerService.onSyncEvent', () => {
   })
 
   it('does not re-stop when stopped because of another device', async () => {
-    const t = await make({ status: 'stopped', otherDevice: true })
+    const t = await make({ status: 'stopped', otherDevice: 'stopped_here' })
     await t.onSyncEvent(adopted(dto(E2)))
     expect(entryOps()).toHaveLength(0)
   })
@@ -585,5 +586,15 @@ describe('createFileTimerStore', () => {
     expect(await createFileTimerStore(file).load()).toEqual(RUNNING)
     await writeFile(file, '{nope')
     expect(await store.load()).toEqual({ status: 'stopped' })
+  })
+
+  it('a state saved by an older app (otherDevice: true) means this timer was stopped here', async () => {
+    const file = join(dir, 'old.json')
+    await writeFile(file, JSON.stringify({ status: 'stopped', otherDevice: true }))
+    expect(await createFileTimerStore(file).load()).toEqual({ status: 'stopped', otherDevice: 'stopped_here' })
+    await writeFile(file, JSON.stringify({ status: 'stopped', otherDevice: 'elsewhere' }))
+    expect(await createFileTimerStore(file).load()).toEqual({ status: 'stopped', otherDevice: 'elsewhere' })
+    await writeFile(file, JSON.stringify({ status: 'stopped', otherDevice: 'nope' }))
+    expect(await createFileTimerStore(file).load()).toEqual({ status: 'stopped' })
   })
 })

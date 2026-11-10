@@ -24,10 +24,11 @@ export interface StopRef {
 /**
  * What this device is tracking right now.
  *
- * `otherDevice` is set on `stopped` when the local timer was stopped because the server shows
- * the person tracking somewhere else (another device or source), so the UI can say "another
- * device is tracking". It is cleared by the next state change or when reconcile sees nothing
- * running on the server.
+ * `otherDevice` is set on `stopped` when the server shows the person tracking somewhere else
+ * (another device or source), so the UI can say "another device is tracking":
+ * - `stopped_here`: this device's timer was running and stopped because of it;
+ * - `elsewhere`: nothing was running here (a first sign-in, or the person had stopped this one).
+ * It is cleared by the next state change or when reconcile sees nothing running on the server.
  *
  * `pendingStop` is the user's stop of an entry, kept (also across restarts) until something
  * new starts, or the server is seen running nothing with the stop sent. If the stop is dropped
@@ -39,8 +40,10 @@ export interface StopRef {
  * same instant, e.g. 422 validation) and the timer stopped retrying; the UI should tell the
  * person that the stop could not be saved. It clears with the next state change.
  */
+export type OtherDevice = 'stopped_here' | 'elsewhere'
+
 export type TimerState =
-  | { status: 'stopped'; otherDevice?: boolean; pendingStop?: StopRef; stopRejected?: boolean }
+  | { status: 'stopped'; otherDevice?: OtherDevice; pendingStop?: StopRef; stopRejected?: boolean }
   | { status: 'running'; entryId: string; projectId: string; taskId: string | null; startedAt: string }
 
 export interface TimerStore {
@@ -195,7 +198,7 @@ export class TimerService {
         if (server === null) return closed ? this.set(STOPPED) : cur
         if (lc(server.id) === lc(cur.entryId) || queued.has(lc(cur.entryId))) return cur
         if (isOwnTail(server, cur)) return this.set(running(server))
-        return this.set({ status: 'stopped', otherDevice: true })
+        return this.set({ status: 'stopped', otherDevice: 'stopped_here' })
       }
       const pending = cur.pendingStop
       const pendingQueued = pending !== undefined && queued.has(lc(pending.entryId))
@@ -211,7 +214,7 @@ export class TimerService {
         return r.blocked && cur.stopRejected ? cur : this.set(this.stoppedAfter(r))
       }
       if (cur.otherDevice) return cur
-      return this.set({ status: 'stopped', otherDevice: true, ...(pending ? { pendingStop: pending } : {}) })
+      return this.set({ status: 'stopped', otherDevice: 'elsewhere', ...(pending ? { pendingStop: pending } : {}) })
     })
   }
 
@@ -248,7 +251,7 @@ export class TimerService {
       if (runRef) {
         this.closedRemotely.delete(stale)
         if (entry && isOwnTail(entry, runRef)) await this.set(running(entry))
-        else await this.set({ status: 'stopped', otherDevice: true })
+        else await this.set({ status: 'stopped', otherDevice: 'stopped_here' })
         return
       }
 
@@ -262,7 +265,8 @@ export class TimerService {
         const r = await this.reissue(entry, ref)
         if (cur.status === 'stopped' && !(r.blocked && cur.stopRejected)) await this.set(this.stoppedAfter(r))
       } else if (cur.status === 'stopped') {
-        await this.set(entry === null ? STOPPED : { status: 'stopped', otherDevice: true })
+        // The person had stopped this timer; another device runs one now.
+        await this.set(entry === null ? STOPPED : { status: 'stopped', otherDevice: 'elsewhere' })
       }
     })
   }
@@ -413,7 +417,10 @@ export function createFileTimerStore(path: string, fs: OutboxFs = nodeFs): Timer
       }
       try {
         const v = JSON.parse(text) as unknown
-        return isState(v) ? v : STOPPED
+        if (!isState(v)) return STOPPED
+        // Saved by an older app, where `true` always meant this timer was stopped by another device.
+        if (v.status === 'stopped' && (v.otherDevice as unknown) === true) return { ...v, otherDevice: 'stopped_here' }
+        return v
       } catch {
         return STOPPED
       }
@@ -440,7 +447,7 @@ function isState(v: unknown): v is TimerState {
   if (o.status === 'stopped') {
     const p = o.pendingStop as Record<string, unknown> | undefined
     return (
-      (o.otherDevice === undefined || typeof o.otherDevice === 'boolean') &&
+      (o.otherDevice === undefined || o.otherDevice === true || o.otherDevice === 'stopped_here' || o.otherDevice === 'elsewhere') &&
       (o.stopRejected === undefined || typeof o.stopRejected === 'boolean') &&
       (p === undefined ||
         (typeof p === 'object' &&

@@ -391,6 +391,8 @@ export const en = {
       otherDevice: {
         title: 'Tracking on another device',
         body: 'Your time is being tracked on another device, so this timer stopped.',
+        /** Nothing ran here: a first sign-in, or the person had stopped this timer. */
+        elsewhere: 'Your time is being tracked on another device. This computer records nothing unless you start the timer here.',
       },
       companyReadOnly: {
         title: 'Company account is read-only',

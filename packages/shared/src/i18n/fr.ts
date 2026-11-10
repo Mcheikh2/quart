@@ -390,6 +390,7 @@ export const fr: Messages = {
       otherDevice: {
         title: 'Suivi sur un autre appareil',
         body: "Votre temps est suivi sur un autre appareil, ce minuteur s'est donc arrêté.",
+        elsewhere: "Votre temps est suivi sur un autre appareil. Ce poste n'enregistre rien tant que vous n'y démarrez pas le minuteur.",
       },
       companyReadOnly: {
         title: 'Entreprise en lecture seule',
