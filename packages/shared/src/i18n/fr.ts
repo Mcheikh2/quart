@@ -261,6 +261,8 @@ export const fr: Messages = {
       copy: 'Copier le lien',
       copied: 'Lien copié',
       linkLabel: "Lien d'invitation",
+      seatLimit:
+        'Toutes les places de votre offre sont prises ({used}\u00a0sur\u00a0{seats}). Libérez une place ou contactez-nous pour en ajouter.',
     },
     teams: {
       title: 'Équipes',

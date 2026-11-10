@@ -259,6 +259,7 @@ export const en = {
       copy: 'Copy link',
       copied: 'Link copied',
       linkLabel: 'Invitation link',
+      seatLimit: 'Every seat on your plan is taken ({used}\u00a0of\u00a0{seats}). Free a seat or contact us to add more.',
     },
     teams: {
       title: 'Teams',

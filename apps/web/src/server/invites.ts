@@ -11,6 +11,7 @@ import { companies, invites, memberships, users, type Role } from '@/server/db/s
 import { AppError } from '@/server/errors';
 import { APP_URL, sendMail } from '@/server/mailer';
 import { assertCan } from '@/server/permissions';
+import { seatUsage } from '@/server/seats';
 
 export const INVITE_DAYS = 7;
 const DAY_MS = 86_400_000;
@@ -34,51 +35,77 @@ export async function createInvite(
     .limit(1);
   if (member) throw new AppError('already_member', 409);
 
-  const [company] = await db
-    .select({ name: companies.name })
-    .from(companies)
-    .where(eq(companies.id, viewer.companyId))
-    .limit(1);
-  if (!company) throw new AppError('not_found', 404);
-
   const token = randomBytes(32).toString('base64url');
   const expiresAt = new Date(input.now.getTime() + INVITE_DAYS * DAY_MS);
 
-  const inviteId = await db.transaction(async (tx) => {
-    // Re-inviting replaces the pending invite: the old row is deleted so its link stops working.
-    await tx
-      .delete(invites)
-      .where(
-        and(
-          eq(invites.companyId, viewer.companyId),
-          eq(invites.email, email),
-          isNull(invites.acceptedAt),
-        ),
-      );
-    const [row] = await tx
-      .insert(invites)
-      .values({
+  const { inviteId, companyName } = await db
+    .transaction(async (tx) => {
+      // Invites for one company queue on its row, so each one counts the seats the one before it
+      // took: two invites at the last seat can't both pass.
+      const [company] = await tx
+        .select({ name: companies.name })
+        .from(companies)
+        .where(eq(companies.id, viewer.companyId))
+        .for('update');
+      if (!company) throw new AppError('not_found', 404);
+      const usage = await seatUsage(tx as unknown as Db, viewer.companyId, input.now);
+
+      // Re-inviting replaces the pending invite: the old row is deleted so its link stops working.
+      const replaced = await tx
+        .delete(invites)
+        .where(
+          and(
+            eq(invites.companyId, viewer.companyId),
+            eq(invites.email, email),
+            isNull(invites.acceptedAt),
+          ),
+        )
+        .returning({ expiresAt: invites.expiresAt });
+      // A replaced invite that hadn't expired already holds its seat: it isn't counted twice.
+      const held = replaced.filter((r) => r.expiresAt > input.now).length;
+      if (usage.seats !== null && usage.used - held >= usage.seats) {
+        // Thrown inside, so the delete above rolls back and the earlier invite stays as it was.
+        throw new AppError('seat_limit', 409, { used: usage.used, seats: usage.seats });
+      }
+
+      const [row] = await tx
+        .insert(invites)
+        .values({
+          companyId: viewer.companyId,
+          email,
+          role: input.role,
+          tokenHash: hashToken(token),
+          invitedByUserId: viewer.userId,
+          expiresAt,
+        })
+        .returning({ id: invites.id });
+      await audit(tx as unknown as Db, {
         companyId: viewer.companyId,
-        email,
-        role: input.role,
-        tokenHash: hashToken(token),
-        invitedByUserId: viewer.userId,
-        expiresAt,
-      })
-      .returning({ id: invites.id });
-    await audit(tx as unknown as Db, {
-      companyId: viewer.companyId,
-      actorUserId: viewer.userId,
-      action: 'invite.created',
-      targetType: 'invite',
-      targetId: row!.id,
-      meta: { email, role: input.role },
+        actorUserId: viewer.userId,
+        action: 'invite.created',
+        targetType: 'invite',
+        targetId: row!.id,
+        meta: { email, role: input.role },
+      });
+      return { inviteId: row!.id, companyName: company.name };
+    })
+    .catch(async (err: unknown) => {
+      if (err instanceof AppError && err.code === 'seat_limit') {
+        // After the rollback, so the refusal stays on record. Counts only, never the address.
+        await audit(db, {
+          companyId: viewer.companyId,
+          actorUserId: viewer.userId,
+          action: 'invite.seat_limit_refused',
+          targetType: 'company',
+          targetId: viewer.companyId,
+          meta: { seats: err.details!.seats, used: err.details!.used },
+        });
+      }
+      throw err;
     });
-    return row!.id;
-  });
 
   const url = `${APP_URL}/invite/${token}`;
-  const vars = { inviter: viewer.name, company: company.name, url, days: INVITE_DAYS };
+  const vars = { inviter: viewer.name, company: companyName, url, days: INVITE_DAYS };
   await sendMail({
     to: email,
     subject: t(viewer.locale, 'invite.subject', vars),

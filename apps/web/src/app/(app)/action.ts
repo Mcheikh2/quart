@@ -30,6 +30,9 @@ export function errorMessage(locale: Locale, err: unknown, validation?: Key): st
         return t(locale, 'team.error.alreadyMember');
       case 'company_read_only':
         return t(locale, 'errors.readOnly');
+      case 'seat_limit':
+        // createInvite sends the counts: { used, seats }.
+        return t(locale, 'team.invite.seatLimit', err.details);
     }
   }
   return t(locale, 'errors.generic');

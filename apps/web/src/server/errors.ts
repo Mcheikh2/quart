@@ -18,12 +18,17 @@ export type AppErrorCode =
   | 'screenshot_limit'
   | 'screenshot_registered'
   | 'screenshot_block_open'
-  | 'screenshot_locked';
+  | 'screenshot_locked'
+  | 'seat_limit';
+
+/** What a refusal's message needs, e.g. `{ used, seats }` for `seat_limit`. Never personal data. */
+export type AppErrorDetails = Readonly<Record<string, string | number>>;
 
 export class AppError extends Error {
   constructor(
     public code: AppErrorCode | (string & {}),
     public status: 400 | 401 | 403 | 404 | 409 | 413 | 422,
+    public details?: AppErrorDetails,
   ) {
     super(code);
     this.name = 'AppError';
