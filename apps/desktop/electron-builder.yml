@@ -23,6 +23,10 @@ nsis:
   oneClick: false
   perMachine: false
   allowToChangeInstallationDirectory: true
+  # A real uninstall removes %APPDATA%\@quart\desktop: the sign-in token, changes not sent yet and
+  # screenshots not uploaded yet do not outlive the app. An update keeps it (the old uninstaller
+  # runs with --updated). build/installer.nsh then removes the empty %APPDATA%\@quart.
+  deleteAppDataOnUninstall: true
 mac:
   target: dmg
   category: public.app-category.productivity
