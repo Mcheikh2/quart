@@ -8,6 +8,7 @@
  * it changes, so index.ts re-reads it here on that message.
  */
 import { execFile } from 'node:child_process'
+import { win32 } from 'node:path'
 import { promisify } from 'node:util'
 
 export const TASKBAR_THEME_KEY = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize'
@@ -27,10 +28,18 @@ export function parseTaskbarDark(regOutput: string): boolean | null {
   return null
 }
 
+/**
+ * reg.exe by its full path: a bare "reg" is also looked for in the current folder, which may be
+ * a user-writable one such as Downloads.
+ */
+function regExe(): string {
+  return win32.join(process.env['SystemRoot'] || 'C:\\Windows', 'System32', 'reg.exe')
+}
+
 /** Never throws: null means "keep what you had". */
 export async function readTaskbarDark(run: RunFile = runReg): Promise<boolean | null> {
   try {
-    const { stdout } = await run('reg', ['query', TASKBAR_THEME_KEY, '/v', 'SystemUsesLightTheme'])
+    const { stdout } = await run(regExe(), ['query', TASKBAR_THEME_KEY, '/v', 'SystemUsesLightTheme'])
     return parseTaskbarDark(stdout)
   } catch {
     return null

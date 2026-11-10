@@ -1,7 +1,8 @@
-import { BrowserWindow, shell, type BrowserWindowConstructorOptions } from 'electron'
+import { app, BrowserWindow, shell, type BrowserWindowConstructorOptions } from 'electron'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { isAppUrl, isExternalAllowed, type NavigationPolicy } from './navigation-policy'
+import { secureWebPreferences } from './web-preferences'
 
 const EXTERNAL_ALLOW_LIST: readonly string[] = []
 
@@ -22,17 +23,20 @@ export function isTrustedRendererUrl(url: string): boolean {
   return isAppUrl(url, appPolicy())
 }
 
-/** Every renderer window is created through this: fixed security prefs plus navigation guards. */
-export function createSecureWindow(opts: BrowserWindowConstructorOptions = {}): BrowserWindow {
+/**
+ * Every renderer window is created through this: fixed security prefs (no DevTools once
+ * packaged, see web-preferences.ts) plus navigation guards.
+ */
+export function createSecureWindow(
+  opts: BrowserWindowConstructorOptions = {},
+  packaged: boolean = app.isPackaged
+): BrowserWindow {
   const win = new BrowserWindow({
     ...opts,
-    webPreferences: {
-      ...opts.webPreferences,
+    webPreferences: secureWebPreferences(opts.webPreferences ?? {}, {
       preload: join(import.meta.dirname, '../preload/index.cjs'),
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: true
-    }
+      packaged
+    })
   })
   const policy = appPolicy()
   win.webContents.setWindowOpenHandler(({ url }) => {

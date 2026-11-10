@@ -16,10 +16,18 @@ describe('taskbar theme (Windows)', () => {
     expect(parseTaskbarDark(regOutput('0x2'))).toBeNull()
   })
 
-  it('asks reg.exe for that one value, and a failure gives null instead of throwing', async () => {
+  it('asks reg.exe, by its full path, for that one value, and a failure gives null instead of throwing', async () => {
+    const saved = process.env['SystemRoot']
+    process.env['SystemRoot'] = 'C:\\Windows'
     const run = vi.fn(async () => ({ stdout: regOutput('0x1') }))
-    expect(await readTaskbarDark(run)).toBe(false)
-    expect(run).toHaveBeenCalledWith('reg', ['query', TASKBAR_THEME_KEY, '/v', 'SystemUsesLightTheme'])
+    try {
+      expect(await readTaskbarDark(run)).toBe(false)
+    } finally {
+      if (saved === undefined) delete process.env['SystemRoot']
+      else process.env['SystemRoot'] = saved
+    }
+    // never a bare "reg", which Windows would also look for in the current folder
+    expect(run).toHaveBeenCalledWith('C:\\Windows\\System32\\reg.exe', ['query', TASKBAR_THEME_KEY, '/v', 'SystemUsesLightTheme'])
     expect(TASKBAR_THEME_KEY.split('\\')).toEqual(['HKCU', 'Software', 'Microsoft', 'Windows', 'CurrentVersion', 'Themes', 'Personalize'])
     expect(await readTaskbarDark(async () => { throw new Error('reg failed') })).toBeNull()
   })

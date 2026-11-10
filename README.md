@@ -76,11 +76,26 @@ Log in as `sara@demo.quart` / `demo-password-1`. The timer window opens; closing
 pnpm --filter @quart/desktop dist:win
 ```
 
-This gives `apps/desktop/dist/Quart Setup <version>.exe`: an NSIS installer, per user (no administrator rights), into `%LOCALAPPDATA%\Programs\Quart`; `/S` installs silently. It is not signed yet, so SmartScreen warns and an antivirus may block it (see the walkthrough). The installer exits with code 2 and says so if some of its files could not be written.
+This gives `apps/desktop/dist/Quart Setup <version>.exe`, an NSIS installer.
 
-Uninstall from Windows Settings › Apps, or with `"Uninstall Quart.exe" /S`. Uninstalling removes the app's data, `%APPDATA%\@quart\desktop` (sign-in, unsent changes, screenshots not uploaded yet); an update keeps it. `apps/desktop/scripts/check-uninstall.ps1` uninstalls, waits for the uninstaller to really finish, and lists anything left behind.
+- **Per user only.** There is no "all users" choice and no folder choice, and no administrator rights are needed. It always installs into `%LOCALAPPDATA%\Programs\Quart`, because uninstalling deletes that folder.
+- **Silent install:** `/S`.
+- **Not signed yet**, so SmartScreen warns and an antivirus may block it (see the walkthrough).
+- **A failed install says so:** the installer exits with code 2 and shows a message if some of its files could not be written.
 
-`pnpm --filter @quart/desktop smoke:native` checks that the native modules (input hook, active window, sharp) load. The Windows walkthrough, with what works and what's left for the Mac, is [docs/desktop-walkthrough.md](docs/desktop-walkthrough.md).
+**The build checks what it packed.** `apps/desktop/build/after-pack.cjs` fails `dist:win` / `dist:mac` when a native binary is missing from the packed app. On Windows it also runs the packed app's `--smoke`. The binaries it checks are sharp's, get-windows' Windows binding and the input hook's.
+
+**Uninstall** from Windows Settings › Apps, or with `"Uninstall Quart.exe" /S`.
+
+- It removes the app's data, `%APPDATA%\@quart\desktop` (sign-in, unsent changes, screenshots not uploaded yet), and the installer's copy kept for updates. An update keeps both.
+- With `/S` the uninstaller's own exit code doesn't reach you: it runs from a copy in `%TEMP%`.
+- `apps/desktop/scripts/check-uninstall.ps1` lists anything of Quart left on the computer, and only reads. With `-RunUninstaller` it uninstalls first and waits for that copy to finish.
+
+**Native modules.** `pnpm --filter @quart/desktop smoke:native` checks that the native modules (input hook, active window, sharp) load in development.
+
+Note that `pnpm install` downloads get-windows' Windows binding from GitHub (its install script, which `pnpm.onlyBuiltDependencies` allows). Offline, or behind a firewall that blocks GitHub, it falls back to compiling it, which needs a C++ toolchain (Visual Studio Build Tools). Without either, the active-window module finds no window and app usage is never recorded.
+
+The Windows walkthrough, with what works and what's left for the Mac, is [docs/desktop-walkthrough.md](docs/desktop-walkthrough.md); the Mac checklist is [docs/desktop-macos-checklist.md](docs/desktop-macos-checklist.md).
 
 ## Simulate a desktop app
 

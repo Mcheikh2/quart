@@ -12,7 +12,7 @@ It ran on a Windows 11 PC with three screens on 9 and 10 November 2026, against 
 - stopping, after which nothing more is recorded;
 - the tray icon: a click opens the window, and its menu works.
 
-The owner's Today page shows all of it. The installer installs per user, runs, and uninstalls without leaving anything behind.
+The owner's Today page shows all of it. The installer installs per user (now the only mode), runs, and uninstalls without leaving anything behind.
 
 **What didn't work, and is now fixed** (each with tests):
 
@@ -22,27 +22,31 @@ The owner's Today page shows all of it. The installer installs per user, runs, a
    - The installer left out sharp's Windows binary, so every screenshot would have failed.
    - The active-window module had no Windows binary at all, in development too. Without it, it doesn't fail; it just never finds a window.
    
-   Both binaries are now installed and shipped. A test checks for them, and the `--smoke` check now fails when no window is found.
+   Both binaries are now installed and shipped.
+   - A test checks the development install.
+   - The build checks the packed app: `apps/desktop/build/after-pack.cjs` fails `dist:win` when a native binary is missing from it, then runs the packed app's `--smoke`. That check now fails when the active-window module's binding is missing or won't load.
+   - The gate was checked both ways on 10 November: a normal build passes, and a build that left out the get-windows binding failed.
 4. **The tray icon didn't follow a light taskbar.** It stayed white on a light taskbar and was almost invisible. Electron never reports the taskbar colour change, so the app now reads it from Windows when Windows announces a settings change.
 5. **The installer could fail without saying so, and uninstalling left 130 MB behind.**
    - An antivirus blocked `Quart.exe`, and the installer still exited "success" with no app installed. It now stops with exit code 2 and a message in French and English.
    - The uninstaller also says so when files stay behind.
    - The uninstaller now removes the installer's 130 MB copy kept for updates. It still keeps it during an update.
    - `apps/desktop/scripts/check-uninstall.ps1` lists anything left.
+   - **Since then:** the installer is per user only, with no folder choice. Before, a chosen folder whose path already contained "quart" (say `C:\Users\Jacquart\Documents`) was used as is, and uninstalling would have deleted it.
 
 **Before selling it:**
 
 - **Code signing, and antivirus vendors.** An antivirus flagged the unsigned app as a threat on 9 November and quarantined it. It removed `Quart.exe`, the uninstaller, the installer and the shortcuts, which is why an earlier uninstall left 166 files behind. It then blocked those exact paths for a while. Customers' antivirus software can do the same. Before selling, Quart needs:
   - a code-signing certificate (EV is best for SmartScreen);
   - false-positive submissions to the big antivirus vendors.
-- **Uninstalling now deletes the app's data on this computer**: the sign-in, changes not sent yet, and screenshots not uploaded yet. Leaving screen captures and a live sign-in behind after removing the app seemed worse than losing unsent changes, which only exist after time offline. An update keeps the data. It's one switch, `deleteAppDataOnUninstall` in `apps/desktop/electron-builder.yml`, if you prefer to keep it.
+- **Uninstalling now deletes the app's data on this computer**: the sign-in, changes not sent yet, and screenshots not uploaded yet. Leaving screen captures and a live sign-in behind after removing the app seemed worse than losing unsent changes, which only exist after time offline. An update keeps the data. To keep it on uninstall too, delete the `RMDir /r "$APPDATA\@quart\desktop"` line in `apps/desktop/build/installer.nsh`. electron-builder's own `deleteAppDataOnUninstall` stays off: it would also delete `%APPDATA%\Quart`, which isn't Quart's.
 
-**What's left for the Mac**:
+**What's left for the Mac** (now in [desktop-macos-checklist.md](desktop-macos-checklist.md), sections 3.1 and 3.2):
 
 - the menu-bar icon and its elapsed time;
 - the Screen Recording and Accessibility permission prompts;
 - the minimal app menu (About, Hide, Quit, Edit);
-- sharp's and get-windows' Mac binaries in the dmg (the same packaging trap as on Windows);
+- sharp's Mac binaries in the dmg: two packages per architecture (the same packaging trap as on Windows), and `--smoke` on the packaged `.app`;
 - the dmg, signing and notarisation;
 - this whole walkthrough on a real Mac.
 
@@ -61,7 +65,7 @@ The owner's Today page shows all of it. The installer installs per user, runs, a
 
 ### 1. Demo data: "Dernière capture" works
 
-After the seed fix, the first sign-in shows the demo's last screenshot (the placeholder image) with Delete ([02](desktop-walkthrough/02-demo-last-screenshot.png)). Before the fix the list answered 500 for every demo member.
+The sign-in screen ([01](desktop-walkthrough/01-sign-in.png)) takes Sara's demo login. After the seed fix, the first sign-in shows the demo's last screenshot (the placeholder image) with Delete ([02](desktop-walkthrough/02-demo-last-screenshot.png)). Before the fix the list answered 500 for every demo member.
 
 ### 2. Tracking run (10 November, 12:54 → 13:27, 33 minutes, block boundaries 13:00, 13:10 and 13:20)
 
@@ -94,11 +98,11 @@ Read from the page itself ([before](desktop-walkthrough/07a-today-before-delete.
 - the **project switch**: a new entry from 13:09:39 (Today shows entries, not project names);
 - work from 13:10.
 
-There were **3 screenshot dots** (12:59:29, 13:03:38 and 13:09:30), and the total was 4 h 44.
+There were **3 screenshot dots** (12:59:29, 13:03:38 and 13:09:30), and the total was 4 h 44 at 13:21.
 
 **After deleting the 13:09 screenshot in the desktop app:**
 
-- The total dropped by **10 minutes** (4 h 45 → 4 h 35), and the app's "Aujourd'hui" by the same.
+- The total dropped by **10 minutes**. By the delete at 13:22 the running timer had added another minute, so the total went from 4 h 45 to 4 h 35, and the app's "Aujourd'hui" fell by the same.
 - The 13:00–13:10 slot is gone from the bar, and the running entry now says "Démarré à 13:10".
 - **Two dots went**, 13:03 and 13:09: both screenshots were in the same 10-minute block, and deleting one removes its block, as designed.
 
@@ -141,12 +145,18 @@ Installer built with `pnpm --filter @quart/desktop dist:win`, under another file
    - Reinstalling over it kept the sign-in and the data, as an update does.
 4. **5-minute run** of the installed app against the server, 13:56:04 → 14:01:22. It started already signed in as Sara and tracked. It took **2 screenshots** (13:58 and 14:00, encoded by sharp), and both were uploaded when the timer stopped. Its log had no errors.
 5. **Single instance.** With the window hidden, a second `Quart.exe` exited at once (code 0); the first instance's window came back and took the focus. Same 4 processes before and after.
-6. **Uninstall** with `apps/desktop/scripts/check-uninstall.ps1` (the uninstaller with `/S`, then a wait for its copy in `%TEMP%`, then the checks):
+6. **Uninstall** with `apps/desktop/scripts/check-uninstall.ps1`: the uninstaller with `/S`, then a wait for its copy in `%TEMP%`, then the checks. The script is now read-only by default; this needs `-RunUninstaller`.
    - install folder, Start-menu and desktop shortcuts, both registry keys (`…\Uninstall\34324c2c-…` and `HKCU\Software\34324c2c-…`), `%APPDATA%\@quart\desktop` and `%APPDATA%\@quart`: **all gone**;
    - **left behind**: `%LOCALAPPDATA%\@quartdesktop-updater\installer.exe`, the installer's own 130 MB copy, which electron-builder never removes. It is now removed on uninstall (not on update) and checked by the script. A second install and uninstall came back **clean**;
    - not counted: NSIS's own copy in `%TEMP%\~nsu.tmp`, which Windows deletes at the next restart.
 
-The menu fix in the packaged app was checked by its tests and by trying Ctrl+R and Ctrl+Shift+I through DevTools: no reload, and no DevTools window. That proves little, though: a control window with Electron's default menu didn't react to those DevTools key presses either. A real check needs real keystrokes in a focused Quart window, and the PC was in use.
+The menu fix in the packaged app was checked by its tests and by trying Ctrl+R and Ctrl+Shift+I through DevTools: no reload, and no DevTools window. That proves little, though: a control window with Electron's default menu didn't react to those DevTools key presses either. A real check needs real keystrokes in a focused Quart window. Packaged builds now also turn DevTools off in every window's settings, so no shortcut, menu or later code can open them.
+
+**Later on 10 November (built, not installed):**
+- `dist:win` rebuilt with the afterPack gate: "native binaries present (win32-x64)", then the packed app's "native ok: uiohook, get-windows, sharp".
+- **The file check fails when it should.** A build that left the get-windows binding out (a temporary `files` exclusion) failed with "The packed app is missing native binaries … get-windows binding (win32-x64)".
+- **The smoke run fails when it should.** A build that didn't unpack get-windows failed in the packed app's `--smoke`.
+- **Why the smoke check runs on a copy.** It runs from a copy of the exe (`Quart-smoke-<pid>.exe`, deleted afterwards). After running the packed `Quart.exe` itself, electron-builder could no longer write to it ("UNKNOWN: unknown error, open …\Quart.exe"); the antivirus is the likely cause.
 
 ## Surprises
 

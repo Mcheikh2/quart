@@ -15,18 +15,24 @@ extraResources:
 npmRebuild: false
 asarUnpack:
   - "**/node_modules/{uiohook-napi,sharp,@img,get-windows}/**"
+# Fails the build when a native binary is missing from the packed app, and on Windows runs the
+# packed app's --smoke (build/after-pack.cjs).
+afterPack: build/after-pack.cjs
 win:
   target:
     - target: nsis
       arch: [x64]
 nsis:
   oneClick: false
+  # Per user only: build/installer.nsh also takes the "all users" choice off the install-mode page.
   perMachine: false
-  allowToChangeInstallationDirectory: true
-  # A real uninstall removes %APPDATA%\@quart\desktop: the sign-in token, changes not sent yet and
-  # screenshots not uploaded yet do not outlive the app. An update keeps it (the old uninstaller
-  # runs with --updated). build/installer.nsh then removes the empty %APPDATA%\@quart.
-  deleteAppDataOnUninstall: true
+  # Never a folder of the user's choosing: the uninstaller and every update delete the install
+  # folder recursively, so it must always be Quart's own (%LOCALAPPDATA%\Programs\Quart).
+  allowToChangeInstallationDirectory: false
+  # Off: electron-builder would also delete %APPDATA%\Quart, which isn't Quart's (its data is in
+  # %APPDATA%\@quart\desktop). build/installer.nsh removes only that folder, on a real uninstall;
+  # an update keeps it.
+  deleteAppDataOnUninstall: false
 mac:
   target: dmg
   category: public.app-category.productivity

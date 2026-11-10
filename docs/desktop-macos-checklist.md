@@ -62,6 +62,39 @@ spctl --assess --type execute --verbose apps/desktop/dist/mac-arm64/Quart.app   
 xcrun stapler validate apps/desktop/dist/Quart-*.dmg
 ```
 
+### 3.1 Native binaries in the packaged app
+
+Added after the Windows walkthrough (`docs/desktop-walkthrough.md`), where the installer twice shipped without a native binary while every test was green.
+
+- [ ] **sharp needs two packages per architecture on macOS:**
+  - `@img/sharp-darwin-<arch>`, the binding;
+  - `@img/sharp-libvips-darwin-<arch>`, libvips itself.
+  
+  Both are optional dependencies of optional dependencies, which is exactly what electron-builder left out on Windows. The Windows fix, `@img/sharp-win32-x64` as a direct optional dependency of `@quart/desktop`, is not enough here: add both darwin packages (each architecture you build, pinned to the version the installed sharp expects) as direct optional dependencies, and extend `test/native-deps.test.ts` to check them on a Mac.
+- [ ] **The afterPack gate must pass.** `build/after-pack.cjs` fails `dist:mac` when `Contents/Resources/app.asar.unpacked/node_modules` lacks:
+  - the two sharp packages for each built architecture;
+  - `get-windows/main` (on macOS get-windows runs this helper, not a `.node` binding);
+  - `uiohook-napi/prebuilds/darwin-<arch>`.
+  
+  On a universal build it wants both architectures. The darwin file patterns are written from the package layouts, not yet seen in a real `.app` (**unsure**). Fix them if a good build fails.
+- [ ] **Run the smoke check on the packaged app.** The gate runs it on Windows only:
+
+  ```bash
+  apps/desktop/dist/mac-arm64/Quart.app/Contents/MacOS/Quart --smoke
+  # expect: native ok: uiohook, get-windows, sharp (...)
+  ```
+
+  On macOS the smoke check only loads get-windows: asking for the active window could bring up the Accessibility prompt.
+
+### 3.2 The application menu
+
+The packaged app has a minimal menu (`src/main/app-menu.ts`): Quart (About, Hide, Hide Others, Show All, Quit) and Edit. DevTools are also off in packaged builds (`webPreferences.devTools`).
+
+- [ ] Cmd+R does nothing (no reload), and Cmd+Opt+I does nothing (no DevTools).
+- [ ] Edit › Copy and Paste work in the sign-in fields, with the keys and from the menu.
+- [ ] The labels follow the app language (FR | EN in the window footer).
+- [ ] Cmd+Q quits (the timer stops first). Cmd+W and Cmd+M do nothing: there is no Window menu. Decide whether Cmd+W should hide the window to the menu bar.
+
 ## 4. Entitlements (`apps/desktop/build/entitlements.mac.plist`)
 
 The hardened runtime blocks things Electron needs, so each line below lifts one restriction.
@@ -136,7 +169,7 @@ The tracking state must always be visible. No tray code exists yet in `apps/desk
 
 ### 5.8 Uninstall
 
-- [ ] Quit Quart and drag it to the Trash. Note what stays behind: `~/Library/Application Support/Quart` (outbox, token, timer state) and the permission entries in System Settings. Decide whether to give users a "remove my data" step.
+- [ ] Quit Quart and drag it to the Trash. Note what stays behind: `~/Library/Application Support/@quart/desktop` (outbox, token, timer state; Electron names it after `apps/desktop/package.json`'s name) and the permission entries in System Settings. Decide whether to give users a "remove my data" step.
 - [ ] Reinstall: signing in works again.
 
 ## 6. After it passes
