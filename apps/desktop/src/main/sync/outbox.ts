@@ -226,15 +226,48 @@ function errorCode(e: unknown): string | undefined {
 const TRANSIENT_RENAME = new Set(['EPERM', 'EACCES', 'EBUSY'])
 
 export async function renameWithRetry(fs: OutboxFs, from: string, to: string): Promise<void> {
+  await withRetry(() => fs.rename(from, to))
+}
+
+/**
+ * Deletes a file (a missing one is fine), retrying while Windows refuses for a moment: an
+ * antivirus scans a screenshot it just saw written. A file that stays locked rejects.
+ */
+export async function removeWithRetry(fs: OutboxFs, path: string): Promise<void> {
+  await withRetry(() => fs.rm(path, { force: true }))
+}
+
+/** Five tries over about 0.25 s, only for the transient Windows codes. */
+async function withRetry(op: () => Promise<unknown>): Promise<void> {
   for (let attempt = 0; ; attempt++) {
     try {
-      await fs.rename(from, to)
+      await op()
       return
     } catch (e) {
       if (attempt >= 4 || !TRANSIENT_RENAME.has(errorCode(e) ?? '')) throw e
       await new Promise((resolve) => setTimeout(resolve, 15 * 2 ** attempt))
     }
   }
+}
+
+/**
+ * The queue in an outbox file read without opening it as the outbox (a set-aside one, for
+ * instance): null when the file is missing or isn't an outbox. Other read errors reject.
+ */
+export async function readOutboxFile(
+  fs: OutboxFs,
+  file: string,
+): Promise<{ ops: readonly OutboxOp[]; acceptedEntryIds: readonly string[]; raw: Record<string, unknown> } | null> {
+  let text: string
+  try {
+    text = await fs.readFile(file, 'utf8')
+  } catch (e) {
+    if (errorCode(e) === 'ENOENT') return null
+    throw e
+  }
+  const state = parseOutbox(text)
+  if (!state) return null
+  return { ops: state.ops, acceptedEntryIds: state.accepted, raw: JSON.parse(text) as Record<string, unknown> }
 }
 
 const EMPTY: OutboxState = deepFreeze({ ops: [], accepted: [] })

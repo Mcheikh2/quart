@@ -1,5 +1,5 @@
 import * as nodeFs from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import {
   BLOCK_SECONDS,
   MAX_BLOCKS_PER_UPLOAD,
@@ -26,7 +26,7 @@ import type { EncodedShot } from './capture/encode'
 import { planShots } from './capture/schedule'
 import type { ActiveWindowSampler } from './os/active-window'
 import type { InputHook, InputKind } from './os/input-hook'
-import { Outbox, renameWithRetry, type NewOutboxOp, type OutboxFs } from './sync/outbox'
+import { Outbox, readOutboxFile, removeWithRetry, renameWithRetry, type NewOutboxOp, type OutboxFs } from './sync/outbox'
 import { SyncEngine, type SyncClient, type SyncEvent, type TickResult } from './sync/sync-engine'
 import { ActivityAccumulator } from './tracking/activity'
 import { IdleDetector, type IdleResolution } from './tracking/idle'
@@ -68,10 +68,13 @@ export type EncodeShot = (
   opts: { blur: boolean; layout: CompositeLayout },
 ) => Promise<EncodedShot>
 
+/** The file operations the tracker uses: the outbox's, and listing a folder. */
+export type TrackerFs = OutboxFs & Pick<typeof nodeFs, 'readdir'>
+
 export interface TrackerDeps {
   /** `userData`: holds outbox.json, timer.json, session.json and pending-shots/. */
   dataDir: string
-  fs?: OutboxFs
+  fs?: TrackerFs
   clock: Clock
   /** Calls `fn` every `ms` until the returned function is called. */
   scheduleEvery: (ms: number, fn: () => unknown) => () => void
@@ -247,7 +250,7 @@ const STATE_NOTICES: readonly NoticeKind[] = ['company_read_only', 'company_susp
  *   opens with `idleSince` = the sleep start. The sleep itself is never counted.
  */
 export class Tracker {
-  private readonly fs: OutboxFs
+  private readonly fs: TrackerFs
   private readonly net: TrackerClient
   private readonly log: (message: string, error?: unknown) => void
   private cache: SessionCache = { ...EMPTY_CACHE }
@@ -351,6 +354,7 @@ export class Tracker {
       return null
     })
     await this.openSession()
+    await this.sweepShots()
     this.attachPower()
     const timer = this.session!.timer
     this.wasRunning = timer.state().status === 'running'
@@ -747,7 +751,7 @@ export class Tracker {
       clock,
       onEvent: (e) => void this.syncEvents.push(e),
       readFile: (p) => this.fs.readFile(p),
-      removeFile: (p) => this.fs.rm(p, { force: true }),
+      removeFile: (p) => removeWithRetry(this.fs, p),
     })
     const off = timer.onChange((s) => this.onTimerChange(s))
     this.session = { outbox, timer, engine, off }
@@ -1535,8 +1539,51 @@ export class Tracker {
     this.held = this.held.filter((h) => h !== item)
   }
 
+  /** Best effort, retried while Windows holds a file; a leftover is deleted at the next launch (`sweepShots`). */
   private async removeFiles(paths: string[]): Promise<void> {
-    await Promise.all(paths.map((p) => this.fs.rm(p, { force: true }).catch(() => undefined)))
+    await Promise.all(paths.map((p) => removeWithRetry(this.fs, p).catch(() => undefined)))
+  }
+
+  /**
+   * At launch, before anything is captured: deletes the screenshot files in pending-shots/ that
+   * no queued op refers to, in this outbox or a set-aside one (a crash while they waited for an
+   * idle decision, a delete an antivirus refused). Real screen images never stay on the disk.
+   */
+  private async sweepShots(): Promise<void> {
+    const dir = join(this.deps.dataDir, SHOTS_DIR)
+    let names: string[]
+    try {
+      names = await this.fs.readdir(dir)
+    } catch {
+      return // no folder yet
+    }
+    const kept = new Set<string>()
+    const keep = (ops: readonly { kind: string }[]) => {
+      for (const o of ops as readonly NewOutboxOp[]) {
+        if (o.kind === 'screenshot') kept.add(basename(o.fullPath).toLowerCase()).add(basename(o.thumbPath).toLowerCase())
+      }
+    }
+    keep(this.session?.outbox.list() ?? [])
+    try {
+      for (const file of await this.setAsideFiles()) keep((await readOutboxFile(this.fs, join(this.deps.dataDir, file)))?.ops ?? [])
+    } catch (e) {
+      // A set-aside queue that can't be read now may still refer to some: keep everything.
+      this.log('Could not read a set-aside queue; screenshot files were kept', e)
+      return
+    }
+    const gone = names.filter((n) => !kept.has(n.toLowerCase()))
+    await this.removeFiles(gone.map((n) => join(dir, n)))
+  }
+
+  /** The queues set aside for people who signed out here before another person signed in. */
+  private async setAsideFiles(): Promise<string[]> {
+    let names: string[]
+    try {
+      names = await this.fs.readdir(this.deps.dataDir)
+    } catch {
+      return []
+    }
+    return names.filter((n) => n.startsWith('outbox.prev-') && n.endsWith('.json')).sort()
   }
 
   /* ---------- screenshot deletion ---------- */

@@ -228,12 +228,21 @@ const encode = vi.fn(async (_images: Map<string, Buffer>, opts: { blur: boolean 
 const newId = () => `00000000-0000-4000-8000-${String(++ids).padStart(12, '0')}`
 /** Set to make writes of the outbox fail (a full disk, a locked file). */
 let failOutboxWrites = false
+/** Deletes of screenshot files refused as EBUSY (an antivirus scanning a file it just saw). */
+let busyShotDeletes = 0
 const fs = {
   ...fsp,
   writeFile: (async (...a: Parameters<typeof fsp.writeFile>) => {
     if (failOutboxWrites && String(a[0]).includes("outbox.json")) throw new Error("disk full")
     return fsp.writeFile(...a)
   }) as typeof fsp.writeFile,
+  rm: (async (...a: Parameters<typeof fsp.rm>) => {
+    if (busyShotDeletes > 0 && String(a[0]).includes('pending-shots')) {
+      busyShotDeletes--
+      throw Object.assign(new Error('resource busy or locked'), { code: 'EBUSY' })
+    }
+    return fsp.rm(...a)
+  }) as typeof fsp.rm,
 }
 const deps = (): TrackerDeps => ({
   dataDir: dir,
@@ -332,6 +341,7 @@ beforeEach(async () => {
   trackers = []
   allowedLogs = []
   failOutboxWrites = false
+  busyShotDeletes = 0
   sampler.sample.mockClear()
   capturer.captureAll.mockClear()
   encode.mockClear()
@@ -478,6 +488,42 @@ describe('Tracker: blocks and screenshots', () => {
     expect(client.registerScreenshot.mock.calls.map(([r]) => r.blurred)).toEqual([false, false])
     // Uploaded files are removed from pending-shots.
     expect(await readdir(join(dir, 'pending-shots'))).toEqual([])
+  })
+
+  it('an uploaded screenshot is removed even when its file is held for a moment', async () => {
+    const tr = await boot()
+    busyShotDeletes = 2
+    await tr.startTimer(P1, null)
+    await workUntil('09:06:00')
+    expect(client.registerScreenshot).toHaveBeenCalledTimes(1)
+    expect(busyShotDeletes).toBe(0)
+    expect(await readdir(join(dir, 'pending-shots'))).toEqual([])
+  })
+
+  it('at launch, screenshot files no queued op refers to are deleted; queued and set-aside ones stay', async () => {
+    const shots = join(dir, 'pending-shots')
+    await fsp.mkdir(shots, { recursive: true })
+    const names = ['orphan.webp', 'orphan-thumb.webp', 'queued.webp', 'queued-thumb.webp', 'aside.webp', 'aside-thumb.webp']
+    for (const n of names) await writeFile(join(shots, n), 'webp')
+    const op = (id: string, name: string) => ({
+      id,
+      kind: 'screenshot',
+      screenshotId: S1,
+      blockStart: iso('08:50:00'),
+      takenAt: iso('08:55:00'),
+      blurred: false,
+      fullPath: join(shots, `${name}.webp`),
+      thumbPath: join(shots, `${name}-thumb.webp`),
+      attempts: 0,
+      nextAttemptAt: new Date(0).toISOString(),
+    })
+    await writeFile(join(dir, 'outbox.json'), JSON.stringify({ version: 1, ops: [op('op-1', 'queued')], acceptedEntryIds: [] }))
+    await writeFile(
+      join(dir, `outbox.prev-${U2}-2026-11-08T17-00-00-000Z.json`),
+      JSON.stringify({ version: 1, ops: [op('op-2', 'aside')], acceptedEntryIds: [] }),
+    )
+    await boot({ signedOut: true })
+    expect((await readdir(shots)).sort()).toEqual(['aside-thumb.webp', 'aside.webp', 'queued-thumb.webp', 'queued.webp'])
   })
 })
 

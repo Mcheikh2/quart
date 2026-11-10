@@ -3,7 +3,7 @@ import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { Outbox, type NewOutboxOp, type OutboxFs } from '../src/main/sync/outbox'
+import { Outbox, removeWithRetry, type NewOutboxOp, type OutboxFs } from '../src/main/sync/outbox'
 
 const E1 = '11111111-1111-4111-8111-111111111111'
 const P1 = '22222222-2222-4222-8222-222222222222'
@@ -222,6 +222,36 @@ describe('Outbox', () => {
       expect(again.list().map((o) => o.id)).toEqual(['b'])
     })
   }
+
+  it('removeWithRetry retries a delete Windows refuses for a moment (EBUSY/EPERM/EACCES), then gives up', async () => {
+    const target = join(dir, 'shot.webp')
+    await writeFile(target, 'x')
+    const codes = ['EBUSY', 'EPERM', 'EACCES']
+    let calls = 0
+    const flaky: OutboxFs = {
+      ...fsp,
+      rm: (async (p: string, o?: Parameters<typeof fsp.rm>[1]) => {
+        const code = codes[calls++]
+        if (code) throw Object.assign(new Error('held by an antivirus'), { code })
+        await fsp.rm(p, o)
+      }) as OutboxFs['rm'],
+    }
+    await removeWithRetry(flaky, target)
+    expect(calls).toBe(4)
+    expect(await readdir(dir)).toEqual([])
+    // A missing file is fine; a file that stays locked rejects after a few tries.
+    await removeWithRetry(fsp, target)
+    let tries = 0
+    const stuck: OutboxFs = {
+      ...fsp,
+      rm: (async () => {
+        tries++
+        throw Object.assign(new Error('locked'), { code: 'EBUSY' })
+      }) as OutboxFs['rm'],
+    }
+    await expect(removeWithRetry(stuck, target)).rejects.toThrow('locked')
+    expect(tries).toBe(5)
+  })
 
   it('an unreadable file (not a parse error) fails open instead of being moved aside', async () => {
     await writeFile(file, '{"version":1,"ops":[]}')
