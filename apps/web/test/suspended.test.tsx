@@ -40,7 +40,7 @@ const viewer = (over: Partial<Viewer> = {}): Viewer => ({
   companyId: 'c1',
   role: 'employee',
   companyStatus: 'suspended',
-  companyStatusChangedAt: new Date('2026-10-20T09:00:00Z'),
+  companyFrozenSince: new Date('2026-10-20T09:00:00Z'),
   ...over,
 });
 

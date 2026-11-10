@@ -79,7 +79,7 @@ export function screenshotKeys(
 /**
  * The company's per-block count and whether it blurs screenshots, after the status rule every
  * tracking write shares (`frozenAllows`): while the company is read-only or suspended, only a
- * screenshot taken by the status change, in a block that ended by then too, is still accepted.
+ * screenshot taken before the company froze, in a block that ended by then too, is still accepted.
  * Called under the member's lock.
  */
 async function writableSettings(

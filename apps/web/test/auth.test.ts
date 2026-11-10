@@ -78,12 +78,17 @@ describe('auth', () => {
       companyId: company.id,
       role: 'manager',
       companyStatus: 'active',
-      companyStatusChangedAt: null,
+      companyFrozenSince: null,
     });
-    // after a status change, the viewer carries its instant (the frozen rule needs it)
-    const changedAt = new Date(T0.getTime() - 3_600_000);
-    await db.update(companies).set({ status: 'read_only', statusChangedAt: changedAt }).where(eq(companies.id, company.id));
-    expect(await viewerFromToken(db, token, T0)).toMatchObject({ companyStatus: 'read_only', companyStatusChangedAt: changedAt });
+    // once frozen, the viewer carries the instant the company stopped being active (the frozen
+    // rule's), not that of the latest status change
+    const frozenSince = new Date(T0.getTime() - 3_600_000);
+    const changedAt = new Date(T0.getTime() - 60_000);
+    await db
+      .update(companies)
+      .set({ status: 'suspended', statusChangedAt: changedAt, frozenSince })
+      .where(eq(companies.id, company.id));
+    expect(await viewerFromToken(db, token, T0)).toMatchObject({ companyStatus: 'suspended', companyFrozenSince: frozenSince });
   });
 
   it('user timezone overrides company timezone', async () => {

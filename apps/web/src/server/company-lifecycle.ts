@@ -14,9 +14,13 @@ const FREEZING: readonly CompanyStatus[] = ['read_only', 'suspended'];
 
 /**
  * Sets the company's status, in one transaction:
- * - the status and `status_changed_at = now`. From then on, while the company is read-only or
- *   suspended, tracking writes are refused except stops and work that ended by `now`
- *   (`frozenAllows` in tracking.ts), so an offline laptop's earlier work still arrives.
+ * - the status and `status_changed_at = now`, on every change (the seller's panel shows it).
+ * - `frozen_since`, the instant the frozen rule reads: `now` when the company stops being active,
+ *   kept when it moves between read-only and suspended, null when it is active again. While it
+ *   is frozen, tracking writes are refused except stops and work that ended by then
+ *   (`frozenAllows` in tracking.ts): an offline laptop's earlier work still arrives, but work
+ *   done after the first freeze doesn't, even when it arrives before a later read-only →
+ *   suspended change.
  * - entering `read_only` or `suspended` closes every running entry of the company at `now`
  *   (24 h after its start at most, as every close), marked `status`: the device may still say
  *   once that the person stopped earlier (tracking.ts `settleServerClose`). Leaving them reopens
@@ -39,15 +43,21 @@ export async function setCompanyStatus(
   await db.transaction(async (tx) => {
     // No key update: tracking writes still take their foreign-key share lock on this row meanwhile.
     const [company] = await tx
-      .select({ status: companies.status })
+      .select({ status: companies.status, frozenSince: companies.frozenSince })
       .from(companies)
       .where(eq(companies.id, companyId))
       .for('no key update');
     if (!company) throw new AppError('not_found', 404);
     if (company.status === status) return;
 
-    await tx.update(companies).set({ status, statusChangedAt: now }).where(eq(companies.id, companyId));
-    const closedEntries = FREEZING.includes(status) ? await closeRunningEntries(tx, companyId, now) : 0;
+    const freezes = FREEZING.includes(status);
+    const wasFrozen = FREEZING.includes(company.status);
+    const frozenSince = !freezes ? null : wasFrozen ? company.frozenSince : now;
+    await tx
+      .update(companies)
+      .set({ status, statusChangedAt: now, frozenSince })
+      .where(eq(companies.id, companyId));
+    const closedEntries = freezes ? await closeRunningEntries(tx, companyId, now) : 0;
     await audit(tx, {
       companyId,
       actorUserId,

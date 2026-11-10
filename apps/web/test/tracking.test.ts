@@ -864,23 +864,23 @@ describe('tracking', () => {
       const w = await world();
       const seller = await insertUser(db, { isSuperAdmin: true });
       await setCompanyStatus(db, { companyId: w.company.id, status, actorUserId: seller.id, now: T });
-      return { ...w, frozen: { ...w.viewer, companyStatus: status, companyStatusChangedAt: T } };
+      return { ...w, frozen: { ...w.viewer, companyStatus: status, companyFrozenSince: T } };
     }
     const span = (startedAt: string, endedAt: string | null) => ({ startedAt, endedAt });
 
     it('frozenAllows: active writes anything; frozen, only time that ended by the change', () => {
       const end = (iso: string) => new Date(iso);
-      const active = { companyStatus: 'active' as const, companyStatusChangedAt: null };
+      const active = { companyStatus: 'active' as const, companyFrozenSince: null };
       expect(frozenAllows(active, end('2030-01-01T00:00:00Z'))).toBe(true);
       expect(frozenAllows(active, null)).toBe(true);
       for (const companyStatus of ['read_only', 'suspended'] as const) {
-        const frozen = { companyStatus, companyStatusChangedAt: T };
+        const frozen = { companyStatus, companyFrozenSince: T };
         expect(frozenAllows(frozen, end('2026-11-05T10:00:00Z'))).toBe(true);
         expect(frozenAllows(frozen, T)).toBe(true); // at the change instant itself
         expect(frozenAllows(frozen, new Date(T.getTime() + 1))).toBe(false);
         expect(frozenAllows(frozen, null)).toBe(false); // still running: it never ends by then
         // A status changed before the column existed has no instant: nothing passes.
-        expect(frozenAllows({ companyStatus, companyStatusChangedAt: null }, end('2020-01-01T00:00:00Z'))).toBe(false);
+        expect(frozenAllows({ companyStatus, companyFrozenSince: null }, end('2020-01-01T00:00:00Z'))).toBe(false);
       }
     });
 
@@ -1187,7 +1187,7 @@ describe('tracking', () => {
       const T = new Date('2026-11-05T09:35:00Z');
       const seller = await insertUser(db, { isSuperAdmin: true });
       await setCompanyStatus(db, { companyId: w.company.id, status: 'suspended', actorUserId: seller.id, now: T });
-      const frozen = { ...w.viewer, companyStatus: 'suspended' as const, companyStatusChangedAt: T };
+      const frozen = { ...w.viewer, companyStatus: 'suspended' as const, companyFrozenSince: T };
       const block = (blockStart: string, entry = entryId): BlockUpload => ({
         entryId: entry,
         blockStart,
@@ -1397,7 +1397,7 @@ describe('tracking', () => {
       expect(me.company.status).toBe('read_only');
       expect(await viewerFromToken(db, token, NOW, { kind: 'device' })).toMatchObject({
         companyStatus: 'read_only',
-        companyStatusChangedAt: NOW,
+        companyFrozenSince: NOW,
       });
     });
 

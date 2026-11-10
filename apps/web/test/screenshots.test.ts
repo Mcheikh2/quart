@@ -331,7 +331,7 @@ describe('screenshots', () => {
     const T = new Date('2026-11-05T13:35:00Z');
     const seller = await insertUser(db, { isSuperAdmin: true });
     await setCompanyStatus(db, { companyId: company.id, status: 'suspended', actorUserId: seller.id, now: T });
-    const frozen = { ...viewer, companyStatus: 'suspended' as const, companyStatusChangedAt: T };
+    const frozen = { ...viewer, companyStatus: 'suspended' as const, companyFrozenSince: T };
 
     // Block 13:20 ends at 13:30, before the change: the whole flow works, blurred as the company asks.
     const before = upReq({ blurred: true });

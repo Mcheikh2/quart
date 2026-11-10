@@ -35,7 +35,7 @@ const data = vi.hoisted(() => ({
     companyId: 'c1',
     role: 'owner' as const,
     companyStatus: 'active' as const,
-    companyStatusChangedAt: null,
+    companyFrozenSince: null,
   },
 }));
 vi.mock('@/server/web-session', () => ({ requireWebViewer: async () => data.viewer }));

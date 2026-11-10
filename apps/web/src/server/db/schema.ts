@@ -80,8 +80,15 @@ export const companies = pgTable(
     name: text('name').notNull(),
     timezone: text('timezone').notNull().default('Europe/Paris'),
     status: companyStatusEnum('status').notNull().default('active'),
-    /** When the seller last changed `status`; null until then. Work ending by then still counts. */
+    /** When the seller last changed `status`, whatever the change; null until then. */
     statusChangedAt: ts('status_changed_at'),
+    /**
+     * While read-only or suspended: when the company stopped being active, its first freeze (a
+     * later switch between the two keeps it). Offline work ending by then still counts; anything
+     * after it was done while tracking was already frozen. Null while active, and for a company
+     * frozen before Plan 3 recorded the instant (nothing passes but stops).
+     */
+    frozenSince: ts('frozen_since'),
     plan: companyPlanEnum('plan').notNull().default('trial'),
     /**
      * Required on the trial plan (companies_trial_has_end), so anything that puts a company on

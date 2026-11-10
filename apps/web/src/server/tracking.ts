@@ -68,8 +68,8 @@ const ownEntries = (viewer: Viewer) =>
 
 /* ---------- the company's status ---------- */
 
-/** What the frozen rule reads: the company's status, and when the seller last changed it. */
-export type CompanyState = Pick<Viewer, 'companyStatus' | 'companyStatusChangedAt'>;
+/** What the frozen rule reads: the company's status, and since when it is frozen. */
+export type CompanyState = Pick<Viewer, 'companyStatus' | 'companyFrozenSince'>;
 
 /** Read-only and suspended companies can view and export, but not track (spec 8.1). */
 const isFrozen = (state: CompanyState) =>
@@ -77,18 +77,20 @@ const isFrozen = (state: CompanyState) =>
 
 /**
  * The frozen rule (spec §5.3a), the one place it is written. A read-only or suspended company
- * can't track, but work that ended by the status change still counts, so an offline laptop's
- * queue isn't lost: a write is allowed when all of its time ends at or before
- * `companyStatusChangedAt`. `endsAt` is an entry's end, or the end of a block's or a screenshot's
- * 10-minute slot; null is a running entry, which never ends by then. A status changed before
- * Plan 3 recorded the instant (null) lets nothing through. An active company writes anything.
+ * can't track, but work that ended by the moment it stopped being active still counts, so an
+ * offline laptop's queue isn't lost: a write is allowed when all of its time ends at or before
+ * `companyFrozenSince`. That is the first freeze: a later switch between read-only and suspended
+ * doesn't move it, since work after it was done while tracking was already frozen. `endsAt` is
+ * an entry's end, or the end of a block's or a screenshot's 10-minute slot; null is a running
+ * entry, which never ends by then. A freeze from before Plan 3 recorded the instant (null) lets
+ * nothing through. An active company writes anything.
  *
  * Stops are the one other write a frozen company may make (`upsertEntry`), as before Plan 3.
  */
 export function frozenAllows(state: CompanyState, endsAt: Date | null): boolean {
   if (!isFrozen(state)) return true;
-  const changedAt = state.companyStatusChangedAt;
-  return endsAt !== null && changedAt !== null && endsAt.getTime() <= changedAt.getTime();
+  const since = state.companyFrozenSince;
+  return endsAt !== null && since !== null && endsAt.getTime() <= since.getTime();
 }
 
 /**
@@ -99,11 +101,11 @@ export function frozenAllows(state: CompanyState, endsAt: Date | null): boolean 
  */
 export async function companyStateNow(tx: Db, companyId: string): Promise<CompanyState> {
   const [row] = await tx
-    .select({ status: companies.status, changedAt: companies.statusChangedAt })
+    .select({ status: companies.status, frozenSince: companies.frozenSince })
     .from(companies)
     .where(eq(companies.id, companyId));
   if (!row) throw notFound();
-  return { companyStatus: row.status, companyStatusChangedAt: row.changedAt };
+  return { companyStatus: row.status, companyFrozenSince: row.frozenSince };
 }
 
 /** The frozen rule under both reads of the company: the request's viewer, and `companyStateNow`. */
@@ -283,7 +285,7 @@ async function clashes(
  *   closed it, or a stale start, returns it unchanged; anything else is `entry_closed`.
  * Closed entries of the member never overlap (`overlap`).
  * A read-only or suspended company may stop an entry (or retry that stop), and write entries
- * that ended by the status change (`frozenAllows`): an offline laptop's queue arriving late.
+ * that ended by its first freeze (`frozenAllows`): an offline laptop's queue arriving late.
  * Anything else, a new timer above all, is `company_read_only`.
  */
 export async function upsertEntry(
@@ -295,7 +297,7 @@ export async function upsertEntry(
 ): Promise<EntryDto> {
   const entryId = parse(idSchema, id).toLowerCase();
   const data = parse(entryUpsertSchema, input);
-  // A running entry is never a stop, nor over by the change: refused before anything else.
+  // A running entry is never a stop, nor over by the freeze: refused before anything else.
   if (data.endedAt === null && !frozenAllows(viewer, null)) throw readOnly();
   // Manual time is requested and approved on the web (spec 4.3); a device never posts it.
   if (data.source === 'manual') throw validation();
@@ -541,9 +543,9 @@ function privateApps(
  * (`BlocksUploadResponse`): a block in the future is `validation`, one whose entry isn't the
  * viewer's `not_found`, one that doesn't meet its entry as stored `block_outside_entry` (another
  * device closed the entry while this one was offline). While the company is read-only or
- * suspended, a block whose slot ends after the status change is `company_read_only`
+ * suspended, a block whose slot ends after the company froze is `company_read_only`
  * (`frozenAllows`); the ones before it are stored. A request that fails the schema is refused
- * whole, and so is a frozen company's request with no block from before the change (403
+ * whole, and so is a frozen company's request with no block from before the freeze (403
  * `company_read_only`, as before Plan 3). A block replaces any earlier upload of the same
  * 10-minute slot, including its apps, so re-sending after a lost response is safe.
  */
@@ -555,7 +557,7 @@ export async function recordBlocks(
 ): Promise<BlocksUploadResponse> {
   const batch = parse(blockBatchSchema, blocks);
   const slotEnd = (b: BlockUpload) => new Date(Date.parse(b.blockStart) + BLOCK_MS);
-  // A frozen company with nothing in it from before the change: refused whole, without the lock.
+  // A frozen company with nothing in it from before the freeze: refused whole, without the lock.
   if (isFrozen(viewer) && !batch.some((b) => frozenAllows(viewer, slotEnd(b)))) throw readOnly();
   if (batch.length === 0) return { accepted: 0, rejected: [] };
   const entryIds = [...new Set(batch.map((b) => b.entryId.toLowerCase()))];

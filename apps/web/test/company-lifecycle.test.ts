@@ -106,7 +106,7 @@ describe('setCompanyStatus', () => {
     expect(await w.row(stale)).toMatchObject({ endedAt: at('2026-11-05T06:00:00Z'), closedReason: 'status' });
     expect(await w.row(closed)).toEqual(closedBefore);
     expect(await w.row(theirs)).toMatchObject({ endedAt: null, closedReason: null });
-    expect(await w.companyRow()).toMatchObject({ status: 'suspended', statusChangedAt: NOW });
+    expect(await w.companyRow()).toMatchObject({ status: 'suspended', statusChangedAt: NOW, frozenSince: NOW });
 
     const rows = await w.audits();
     expect(rows).toHaveLength(1);
@@ -145,13 +145,13 @@ describe('setCompanyStatus', () => {
     await w.set('active', later);
 
     expect(await w.row(running)).toMatchObject({ endedAt: NOW, closedReason: 'status' });
-    expect(await w.companyRow()).toMatchObject({ status: 'active', statusChangedAt: later });
+    expect(await w.companyRow()).toMatchObject({ status: 'active', statusChangedAt: later, frozenSince: null });
     expect((await w.audits()).map((r) => r.meta)).toEqual([
       { from: 'active', to: 'read_only', closedEntries: 1 },
       { from: 'read_only', to: 'active', closedEntries: 0 },
     ]);
     // Tracking is open again: a new timer starts.
-    const viewer = viewerFor(a, { companyStatus: 'active', companyStatusChangedAt: later });
+    const viewer = viewerFor(a, { companyStatus: 'active', companyFrozenSince: null });
     const entry: EntryUpsert = {
       projectId: w.project.id,
       taskId: null,
@@ -169,13 +169,84 @@ describe('setCompanyStatus', () => {
     await w.set('suspended', new Date(NOW.getTime() + HOUR));
     expect(await w.audits()).toHaveLength(1);
     // The change instant stays the first one: nothing changed the second time.
-    expect((await w.companyRow()).statusChangedAt).toEqual(NOW);
+    expect(await w.companyRow()).toMatchObject({ statusChangedAt: NOW, frozenSince: NOW });
 
     // Active on an active company: nothing at all.
     const v = await world(db);
     await v.set('active');
-    expect(await v.companyRow()).toMatchObject({ status: 'active', statusChangedAt: null });
+    expect(await v.companyRow()).toMatchObject({ status: 'active', statusChangedAt: null, frozenSince: null });
     expect(await v.audits()).toHaveLength(0);
+  });
+
+  it('read_only at T1 then suspended at T2: offline work counts only up to T1, the first freeze', async () => {
+    // Read-only at 10:00, suspended at 12:00. Tracking stopped at 10:00: work done after it,
+    // even before the suspension, happened while the company was already frozen.
+    const w = await world(db);
+    const a = await w.member();
+    const T1 = at('2026-11-05T10:00:00Z');
+    const T2 = NOW;
+    await w.set('read_only', T1);
+    await w.set('suspended', T2);
+    expect(await w.companyRow()).toMatchObject({ status: 'suspended', statusChangedAt: T2, frozenSince: T1 });
+
+    // A laptop offline since 08:00 sends its queue at 13:00.
+    const viewer = viewerFor(a, { companyStatus: 'suspended', companyFrozenSince: T1 });
+    const after = new Date(T2.getTime() + HOUR);
+    const closed = (startedAt: string, endedAt: string): EntryUpsert => ({
+      projectId: w.project.id,
+      taskId: null,
+      startedAt,
+      endedAt,
+      source: 'desktop',
+    });
+    const before = await upsertEntry(db, viewer, randomUUID(), closed('2026-11-05T08:00:00Z', '2026-11-05T09:30:00Z'), after);
+    expect(before.endedAt).toBe('2026-11-05T09:30:00.000Z');
+    // ends between T1 and T2: refused
+    await expectCode(
+      upsertEntry(db, viewer, randomUUID(), closed('2026-11-05T10:30:00Z', '2026-11-05T11:00:00Z'), after),
+      'company_read_only',
+      403,
+    );
+    // also for a request whose viewer was read before any of it: the database's freeze decides
+    await expectCode(
+      upsertEntry(db, viewerFor(a), randomUUID(), closed('2026-11-05T10:30:00Z', '2026-11-05T11:00:00Z'), after),
+      'company_read_only',
+      403,
+    );
+    // blocks too: the 09:20 slot is stored; the 10:30 slot (over by T2, not by T1) is refused
+    const block = (blockStart: string) => ({
+      entryId: before.id,
+      blockStart,
+      trackedSeconds: 600,
+      activeSeconds: 300,
+      keyboardSeconds: 100,
+      mouseSeconds: 200,
+      idleSeconds: 0,
+      apps: [],
+    });
+    expect(await recordBlocks(db, viewer, [block('2026-11-05T09:20:00Z'), block('2026-11-05T10:30:00Z')], after)).toEqual({
+      accepted: 1,
+      rejected: [{ index: 1, code: 'company_read_only' }],
+    });
+  });
+
+  it('back to active clears the freeze; the next freeze starts its own', async () => {
+    const w = await world(db);
+    const T1 = at('2026-11-05T09:00:00Z');
+    const T2 = at('2026-11-05T10:00:00Z');
+    const T3 = at('2026-11-05T11:00:00Z');
+    await w.set('suspended', T1);
+    expect(await w.companyRow()).toMatchObject({ statusChangedAt: T1, frozenSince: T1 });
+    await w.set('active', T2);
+    expect(await w.companyRow()).toMatchObject({ status: 'active', statusChangedAt: T2, frozenSince: null });
+    await w.set('read_only', T3);
+    expect(await w.companyRow()).toMatchObject({ status: 'read_only', statusChangedAt: T3, frozenSince: T3 });
+    // read_only ↔ suspended keeps it
+    const T4 = NOW;
+    const T5 = new Date(NOW.getTime() + HOUR);
+    await w.set('suspended', T4);
+    await w.set('read_only', T5);
+    expect(await w.companyRow()).toMatchObject({ status: 'read_only', statusChangedAt: T5, frozenSince: T3 });
   });
 
   it('a timer started a little ahead of the server clock ends 1 s after its start', async () => {
@@ -202,7 +273,7 @@ describe('setCompanyStatus', () => {
     };
     await upsertEntry(db, viewer, id, start, at('2026-11-05T08:00:30Z'));
     await w.set('suspended'); // closes it at 12:00
-    const frozen = { ...viewer, companyStatus: 'suspended' as const, companyStatusChangedAt: NOW };
+    const frozen = { ...viewer, companyStatus: 'suspended' as const, companyFrozenSince: NOW };
     const after = new Date(NOW.getTime() + 3 * HOUR);
 
     // The laptop stopped at 11:15 while offline; its queued stop arrives after the suspension.
@@ -222,7 +293,7 @@ describe('setCompanyStatus', () => {
     const viewer = viewerFor(a);
     const id = await w.entry(a, '2026-11-05T08:00:00Z', null);
     await w.set('read_only');
-    const frozen = { ...viewer, companyStatus: 'read_only' as const, companyStatusChangedAt: NOW };
+    const frozen = { ...viewer, companyStatus: 'read_only' as const, companyFrozenSince: NOW };
     const start: EntryUpsert = {
       projectId: w.project.id,
       taskId: null,
@@ -327,7 +398,7 @@ describe('the locks a status change takes (code path, on PGlite)', () => {
       const begin = log.indexOf('BEGIN');
       const inTx = log.slice(begin + 1, log.indexOf('COMMIT'));
       expect(inTx[0]).toMatch(MEMBER_LOCK);
-      expect(inTx[1]).toMatch(/^select "status", "status_changed_at" from "companies" where "companies"\."id" = \$1/);
+      expect(inTx[1]).toMatch(/^select "status", "frozen_since" from "companies" where "companies"\."id" = \$1/);
     } finally {
       await close();
     }
@@ -396,7 +467,7 @@ describe.runIf(PG_URL)('a status change racing a tracking write, on PostgreSQL (
       await seller.begin(async (sql) => {
         // the change holds the member's lock while it commits the new status
         await sql`select pg_advisory_xact_lock(hashtext(${`tracking:${a.id}`}))`;
-        await sql`update companies set status = 'suspended', status_changed_at = ${NOW.toISOString()} where id = ${w.company.id}`;
+        await sql`update companies set status = 'suspended', status_changed_at = ${NOW.toISOString()}, frozen_since = ${NOW.toISOString()} where id = ${w.company.id}`;
         const entry: EntryUpsert = {
           projectId: w.project.id,
           taskId: null,

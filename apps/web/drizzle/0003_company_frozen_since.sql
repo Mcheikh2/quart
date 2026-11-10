@@ -1,0 +1,3 @@
+ALTER TABLE "companies" ADD COLUMN "frozen_since" timestamp with time zone;--> statement-breakpoint
+-- Hand-placed backfill: a company frozen since Task 9 has one recorded change, its freeze; one frozen before any instant was recorded keeps null (nothing passes but stops), and an active company is not frozen.
+UPDATE "companies" SET "frozen_since" = "status_changed_at" WHERE "status" IN ('read_only', 'suspended');
