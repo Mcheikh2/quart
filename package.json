@@ -19,7 +19,8 @@
       "uiohook-napi",
       "sharp",
       "esbuild",
-      "electron-winstaller"
+      "electron-winstaller",
+      "get-windows"
     ]
   }
 }

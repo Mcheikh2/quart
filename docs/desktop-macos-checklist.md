@@ -62,6 +62,46 @@ spctl --assess --type execute --verbose apps/desktop/dist/mac-arm64/Quart.app   
 xcrun stapler validate apps/desktop/dist/Quart-*.dmg
 ```
 
+### 3.1 Native binaries in the packaged app
+
+Added after the Windows walkthrough (`docs/desktop-walkthrough.md`), where the installer twice shipped without a native binary while every test was green.
+
+- [ ] **sharp needs two packages per architecture on macOS:**
+  - `@img/sharp-darwin-<arch>`, the binding;
+  - `@img/sharp-libvips-darwin-<arch>`, libvips itself.
+  
+  Both are optional dependencies of optional dependencies, which is exactly what electron-builder left out on Windows. The Windows fix, `@img/sharp-win32-x64` as a direct optional dependency of `@quart/desktop`, is not enough here: add both darwin packages (each architecture you build, pinned to the version the installed sharp expects) as direct optional dependencies, and extend `test/native-deps.test.ts` to check them on a Mac.
+- [ ] **pnpm skips the other architecture's packages.** Even as direct optional dependencies, pnpm installs only the packages for the CPU it runs on. On an Apple-silicon Mac, an x64 or universal build then finds no `@img/sharp-darwin-x64` or `@img/sharp-libvips-darwin-x64`, and the afterPack gate fails the build (correctly, but with no hint why). Either set, in the root `package.json`:
+
+  ```json
+  "pnpm": { "supportedArchitectures": { "os": ["current"], "cpu": ["arm64", "x64"] } }
+  ```
+
+  then run `pnpm install` again, or build each architecture on a Mac of that architecture.
+- [ ] **The afterPack gate must pass.** `build/after-pack.cjs` fails `dist:mac` when `Contents/Resources/app.asar.unpacked/node_modules` lacks:
+  - the two sharp packages for each built architecture;
+  - `get-windows/main` (on macOS get-windows runs this helper, not a `.node` binding);
+  - `uiohook-napi/prebuilds/darwin-<arch>`.
+  
+  On a universal build it wants both architectures. The darwin file patterns are written from the package layouts, not yet seen in a real `.app` (**unsure**). Fix them if a good build fails.
+- [ ] **Run the smoke check on the packaged app.** The gate runs it on Windows only:
+
+  ```bash
+  apps/desktop/dist/mac-arm64/Quart.app/Contents/MacOS/Quart --smoke
+  # expect: native ok: uiohook, get-windows, sharp (...)
+  ```
+
+  On macOS the smoke check only loads get-windows: asking for the active window could bring up the Accessibility prompt.
+
+### 3.2 The application menu
+
+The packaged app has a minimal menu (`src/main/app-menu.ts`): Quart (About, Hide, Hide Others, Show All, Quit) and Edit. DevTools are also off in packaged builds (`webPreferences.devTools`).
+
+- [ ] Cmd+R does nothing (no reload), and Cmd+Opt+I does nothing (no DevTools).
+- [ ] Edit › Copy and Paste work in the sign-in fields, with the keys and from the menu.
+- [ ] The labels follow the app language (FR | EN in the window footer).
+- [ ] Cmd+Q quits (the timer stops first). Cmd+W and Cmd+M do nothing: there is no Window menu. Decide whether Cmd+W should hide the window to the menu bar.
+
 ## 4. Entitlements (`apps/desktop/build/entitlements.mac.plist`)
 
 The hardened runtime blocks things Electron needs, so each line below lifts one restriction.
@@ -86,7 +126,7 @@ Do this on a clean user account, or reset permissions first: `tccutil reset Scre
 
 - [ ] Open the dmg, drag Quart to Applications, launch it. No "damaged" or "unidentified developer" warning (that proves signing and notarization).
 - [ ] The app opens; French or English follows the system language.
-- [ ] Sign in with a real company account (a local web build or a staging server; set `QUART_API_URL`).
+- [ ] Sign in with a real company account (a local web build or a staging server). A packaged app takes its default server from `QUART_API_URL` at build time only (`QUART_API_URL=https://… pnpm --filter @quart/desktop dist:mac`); otherwise type the address under "Advanced" on the sign-in screen.
 
 ### 5.2 Permission prompts
 
@@ -127,16 +167,17 @@ The tracking state must always be visible. No tray code exists yet in `apps/desk
 
 - [ ] Closing the window leaves the app running (macOS convention); the timer keeps going.
 - [ ] Quit (Command Q) with the timer running: the time is saved; relaunch shows the entry closed and synced.
+- [ ] **Log Out, Restart and Shut Down** (Apple menu) with the timer running. Quart holds the end for a few seconds to stop the timer and send it (`powerMonitor` 'shutdown', then `before-quit`, in `quitFlow`). Check that **macOS doesn't cancel the log-out** ("Quart canceled log out") and needs no second try. Quart quits within about 5 s. After logging back in, the web shows the entry stopped at that time. If macOS cancels, shorten `SESSION_END_LIMIT_MS` / `QUIT_LIMIT_MS` in `apps/desktop/src/main/windows/lifecycle.ts`, or stop holding `before-quit` while the system is shutting down.
 - [ ] Clicking the dock icon with no window open opens one.
 
 ### 5.7 Updates
 
-- [ ] Set `QUART_UPDATE_URL` to a static folder that serves `latest-mac.yml`, the zip and the dmg of a newer version. Launch an older packaged build: it finds, downloads and offers the update.
+- [ ] Build both versions with `QUART_UPDATE_URL` set to an https static folder that serves `latest-mac.yml`, the zip and the dmg of the newer one (the feed is fixed in the build; a packaged app ignores the variable at run time, and an http feed fails the build). Launch the older packaged build: it finds, downloads and offers the update.
 - [ ] After the update the app is still signed and notarized (run `spctl --assess` again) and the permissions persist. If macOS asks for the permissions again after an update, the signing identity changed between versions; fix the certificate or Team ID.
 
 ### 5.8 Uninstall
 
-- [ ] Quit Quart and drag it to the Trash. Note what stays behind: `~/Library/Application Support/Quart` (outbox, token, timer state) and the permission entries in System Settings. Decide whether to give users a "remove my data" step.
+- [ ] Quit Quart and drag it to the Trash. Note what stays behind: `~/Library/Application Support/@quart/desktop` (outbox, token, timer state; Electron names it after `apps/desktop/package.json`'s name) and the permission entries in System Settings. Decide whether to give users a "remove my data" step.
 - [ ] Reinstall: signing in works again.
 
 ## 6. After it passes

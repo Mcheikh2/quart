@@ -25,6 +25,7 @@ import {
   type Membership,
   type Team,
 } from '@/server/db/schema';
+import { screenshotKeys } from '@/server/screenshots';
 import {
   addTeamMember,
   insertCompany,
@@ -294,14 +295,17 @@ export async function seedMockupDay(
       if (idleSeconds * 2 > trackedSeconds) continue;
       if (worked++ % 3 !== 0) continue;
       const takenAt = Math.round((b.from + (b.to - b.from) / 2) / 1000) * 1000;
-      const key = `mockup/${membership.id}/${b.slot}`;
+      // The keys the API gives an upload, so the storage layer accepts them.
+      const shotId = randomUUID();
+      const { key, thumbKey } = screenshotKeys(company.id, membership.id, new Date(b.slot), shotId);
       shotRows.push({
+        id: shotId,
         companyId: company.id,
         membershipId: membership.id,
         blockStart: new Date(b.slot),
         takenAt: new Date(takenAt),
-        storageKey: `${key}.webp`,
-        thumbKey: `${key}-thumb.webp`,
+        storageKey: key,
+        thumbKey,
       });
     }
   }

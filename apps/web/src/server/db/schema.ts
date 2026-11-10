@@ -28,6 +28,12 @@ export const SCHEDULE_SCOPES = ['company', 'team', 'member'] as const;
 export const SESSION_KINDS = ['web', 'device'] as const;
 export const USAGE_KINDS = ['app', 'domain'] as const;
 export const LOCALES = ['fr', 'en'] as const;
+/**
+ * Who closed a time entry: its own device or extension (`device`), the server because the
+ * person started a timer elsewhere (`takeover`), or the server because the company's status
+ * changed (`status`, Plan 3). Null for entries closed before the column existed.
+ */
+export const ENTRY_CLOSE_REASONS = ['device', 'takeover', 'status'] as const;
 
 export type Role = (typeof ROLES)[number];
 export type CompanyStatus = (typeof COMPANY_STATUSES)[number];
@@ -36,6 +42,7 @@ export type MembershipStatus = (typeof MEMBERSHIP_STATUSES)[number];
 export type ScheduleScope = (typeof SCHEDULE_SCOPES)[number];
 export type SessionKind = (typeof SESSION_KINDS)[number];
 export type UsageKind = (typeof USAGE_KINDS)[number];
+export type EntryCloseReason = (typeof ENTRY_CLOSE_REASONS)[number];
 
 export const roleEnum = pgEnum('role', ROLES);
 export const companyStatusEnum = pgEnum('company_status', COMPANY_STATUSES);
@@ -45,6 +52,7 @@ export const scheduleScopeEnum = pgEnum('schedule_scope', SCHEDULE_SCOPES);
 export const sessionKindEnum = pgEnum('session_kind', SESSION_KINDS);
 export const usageKindEnum = pgEnum('usage_kind', USAGE_KINDS);
 export const localeEnum = pgEnum('locale', LOCALES);
+export const entryCloseReasonEnum = pgEnum('entry_close_reason', ENTRY_CLOSE_REASONS);
 
 /* ---------- helpers ---------- */
 
@@ -311,6 +319,8 @@ export const timeEntries = pgTable(
     taskId: uuid('task_id'),
     startedAt: ts('started_at').notNull(),
     endedAt: ts('ended_at'),
+    /** Why it was closed (ENTRY_CLOSE_REASONS); null while it runs, and for older rows. */
+    closedReason: entryCloseReasonEnum('closed_reason'),
     source: entrySourceEnum('source').notNull(),
     workDay: date('work_day', { mode: 'string' }).notNull(),
     createdAt: createdAt(),

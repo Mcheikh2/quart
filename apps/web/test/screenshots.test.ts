@@ -227,6 +227,27 @@ describe('screenshots', () => {
     );
   });
 
+  it('while the company blurs screenshots, an unblurred one is refused before upload and at register', async () => {
+    const { viewer, company } = await setup({ blurScreenshots: true });
+    // Not blurred, or not saying so: no upload links, so the image never reaches storage.
+    expect(await code(requestScreenshotUpload(db, viewer, upReq({ blurred: false }), NOW))).toBe('validation:422');
+    expect(await code(requestScreenshotUpload(db, viewer, upReq(), NOW))).toBe('validation:422');
+    expect(store.puts).toEqual([]);
+    const r = upReq({ blurred: true });
+    expect(await code(requestScreenshotUpload(db, viewer, r, NOW))).toBe('ok');
+    const k = keysOf(viewer, r);
+    store.objects.set(k.key, r.bytes);
+    store.objects.set(k.thumbKey, r.thumbBytes);
+    // Links handed out before the company turned blurring on: register refuses too.
+    expect(await code(registerScreenshot(db, viewer, regOf(r, false), NOW))).toBe('validation:422');
+    expect(await code(registerScreenshot(db, viewer, regOf(r, true), NOW))).toBe('ok');
+    expect(await db.select().from(screenshots)).toHaveLength(1);
+
+    // Blurring off: an unblurred one is fine.
+    await db.update(companies).set({ blurScreenshots: false }).where(eq(companies.id, company.id));
+    expect(await code(fullFlow(viewer, { blurred: false }))).toBe('ok');
+  });
+
   it('fourth screenshot in a block with setting 3 → 409 screenshot_limit', async () => {
     const { viewer } = await setup();
     for (let i = 0; i < 3; i++) await fullFlow(viewer);

@@ -133,11 +133,18 @@ export async function planDemoReset(db: Db): Promise<DemoPlan> {
   return { companyId, userIds, blockers };
 }
 
-/** Deletes the demo company, its rows and its demo users, following a plan with no blockers. */
-async function removeDemo(db: Db, plan: DemoPlan): Promise<void> {
+/**
+ * Deletes the demo company, its rows and its demo users, following a plan with no blockers.
+ * Returns the storage keys of its screenshots, whose images go once the transaction commits.
+ */
+async function removeDemo(db: Db, plan: DemoPlan): Promise<string[]> {
   if (plan.blockers.length) throw new Error([...plan.blockers, RESET_HINT].join('\n'));
-  if (plan.companyId === null) return;
+  if (plan.companyId === null) return [];
   const ids = [plan.companyId];
+  const shots = await db
+    .select({ key: screenshots.storageKey, thumbKey: screenshots.thumbKey })
+    .from(screenshots)
+    .where(inArray(screenshots.companyId, ids));
   // Children before parents: every company foreign key restricts deletes.
   for (const table of [
     screenshots,
@@ -165,22 +172,30 @@ async function removeDemo(db: Db, plan: DemoPlan): Promise<void> {
     .delete(users)
     .where(and(inArray(users.id, plan.userIds), inArray(users.email, [...DEMO_EMAILS])));
   await db.delete(companies).where(inArray(companies.id, ids));
+  return shots.flatMap((s) => [s.key, s.thumbKey]);
+}
+
+/** The screenshot images the seed changes: write one per new screenshot, remove the replaced ones. */
+export interface DemoObjects {
+  write: Array<{ key: string; thumbKey: string }>;
+  remove: string[];
 }
 
 /**
  * (Re)creates the demo company with the mockup day for today in `timezone`, as one transaction.
  * The owner and Sara get `passwordHash`; the company schedule covers all seven days so the demo
- * has late people on a weekend too.
+ * has late people on a weekend too. The screenshot images are left to `storeDemoImages`
+ * (scripts/demo-images.ts), after the commit.
  */
 export async function seedDemo(
   db: Db,
   opts: { now: Date; timezone: string; passwordHash: string },
-): Promise<{ day: string; replaced: boolean; ids: MockupIds }> {
+): Promise<{ day: string; replaced: boolean; ids: MockupIds; objects: DemoObjects }> {
   const day = DateTime.fromJSDate(opts.now, { zone: opts.timezone }).toISODate()!;
   return db.transaction(async (transaction) => {
     const tx = transaction as unknown as Db;
     const plan = await planDemoReset(tx);
-    await removeDemo(tx, plan);
+    const remove = await removeDemo(tx, plan);
 
     const ids = await seedMockupDay(tx, {
       day,
@@ -198,6 +213,10 @@ export async function seedDemo(
       .update(schedules)
       .set({ weekdays: [1, 2, 3, 4, 5, 6, 7] })
       .where(and(eq(schedules.companyId, ids.companyId), eq(schedules.scope, 'company')));
-    return { day, replaced: plan.companyId !== null, ids };
+    const write = await tx
+      .select({ key: screenshots.storageKey, thumbKey: screenshots.thumbKey })
+      .from(screenshots)
+      .where(eq(screenshots.companyId, ids.companyId));
+    return { day, replaced: plan.companyId !== null, ids, objects: { write, remove } };
   });
 }

@@ -428,6 +428,7 @@ export const fr: Messages = {
       otherDevice: {
         title: 'Suivi sur un autre appareil',
         body: "Votre temps est suivi sur un autre appareil, ce minuteur s'est donc arrêté.",
+        elsewhere: "Votre temps est suivi sur un autre appareil. Ce poste n'enregistre rien tant que vous n'y démarrez pas le minuteur.",
       },
       companyReadOnly: {
         title: 'Entreprise en lecture seule',
@@ -489,11 +490,32 @@ export const fr: Messages = {
       alreadySignedIn: 'Une session est déjà ouverte.',
       serverUrl: 'Entrez une adresse https, par exemple https://quart.exemple.fr.',
       serverWhileSignedIn: "Déconnectez-vous avant de changer l'adresse du serveur.",
+      serverChangesWaiting:
+        "Des modifications attendent encore d'être envoyées à ce serveur. Reconnectez-vous pour les envoyer avant de changer d'adresse.",
     },
     window: {
       minimize: 'Réduire',
       close: 'Fermer',
       language: 'Langue',
+    },
+    /** The macOS application menu, in the system's own French wording. */
+    menu: {
+      about: 'À propos de Quart',
+      hide: 'Masquer Quart',
+      hideOthers: 'Masquer les autres',
+      showAll: 'Tout afficher',
+      quit: 'Quitter Quart',
+      edit: 'Édition',
+      undo: 'Annuler',
+      redo: 'Rétablir',
+      cut: 'Couper',
+      copy: 'Copier',
+      paste: 'Coller',
+      selectAll: 'Tout sélectionner',
+    },
+    startFailed: {
+      title: "Quart n'a pas pu démarrer",
+      body: "Fermez cette fenêtre et rouvrez Quart. Si cela se reproduit, redémarrez l'ordinateur.",
     },
     signIn: {
       lede: "Utilisez votre compte Quart. Rien n'est enregistré tant que le minuteur est arrêté.",

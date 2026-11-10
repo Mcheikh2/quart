@@ -78,6 +78,20 @@ export interface DeviceLoginResponse {
  * the switch. The server closes the running entry at that instant, so the time before the switch
  * stays on the old project. Re-labelling the running entry (the same id with another projectId)
  * moves the whole entry, the time before the switch included, to the new project.
+ *
+ * Closed entries are final: a retry of the stop that closed it (or a stale start) returns it
+ * unchanged, and any other change is 409 `entry_closed`. One exception, for entries the server
+ * closed rather than their own device:
+ * - a takeover: a new running entry closes the person's other running entry at its start (the
+ *   person started a timer on another device, or in the extension);
+ * - a status change: from Plan 3, suspending a company or making it read-only closes its
+ *   running entries.
+ * The device may know the person stopped earlier: a stop it queued offline, or the last sign of
+ * life before a sleep, a crash, a shutdown or an idle span nobody answered. So ONE stop of such
+ * an entry from the device (the same start, source, project and task, with `endedAt` after the
+ * start and not later than the stored end) is accepted, also while the company is read-only:
+ * the entry then ends there, and is the device's like any other closed entry. A stop later than
+ * the stored end is `entry_closed`: the server never extends an entry this way.
  */
 export interface EntryUpsert {
   projectId: string;
@@ -184,20 +198,25 @@ export const MAX_THUMB_BYTES = 200_000;
 /**
  * Screenshots reach the server in three steps, so the image bytes never pass through the API:
  * 1. `POST /api/v1/screenshots/upload-url` with a `ScreenshotUploadRequest` (the client-generated
- *    `screenshotId`, the 10-minute `blockStart`, the `takenAt` instant and both byte sizes). The
- *    answer holds two signed links, valid for 10 minutes. Errors: 403 `screenshots_disabled`
+ *    `screenshotId`, the 10-minute `blockStart`, the `takenAt` instant, both byte sizes and
+ *    whether the image is `blurred`). The answer holds two signed links, valid for 10 minutes.
+ *    Errors: 403 `screenshots_disabled`
  *    (the company setting is 0), 403 `company_read_only`, 409 `screenshot_limit` (the block
  *    already holds the allowed count), 409 `screenshot_registered` (this id is already
  *    stored with the same block and instant: skip the upload and call register, which is idempotent
  *    and returns the screenshot; no links are ever issued for a stored id), 422 `validation`
  *    (also a stored or deleted id with another payload; `takenAt` outside the block or outside
- *    every entry of the person, in the future, sizes above the limits), 404 `not_found` (the id
- *    belongs to someone else).
+ *    every entry of the person, in the future, sizes above the limits; an image not `blurred`
+ *    while the company blurs screenshots), 404 `not_found` (the id belongs to someone else).
  * 2. `PUT` the WebP bytes to each link, sending the returned headers as they are.
  * 3. `POST /api/v1/screenshots` with a `ScreenshotRegisterRequest`. The server derives the storage
  *    keys itself, checks that both objects exist and fit the limits (422 `validation` otherwise),
  *    and stores the row. Registering the same id with the same payload again is safe and returns
  *    the same `ScreenshotDto`.
+ *
+ * Blurring is enforced by the server: while the company's `blurScreenshots` is on, a new
+ * screenshot that isn't `blurred` is refused at both steps with 422 `validation` (the client
+ * drops it), whatever settings the client last fetched. One already stored stays.
  * `GET /api/v1/screenshots?day=YYYY-MM-DD` lists the person's own screenshots of a work day.
  * `DELETE /api/v1/screenshots/:id` deletes one, with its 10-minute slot of time: see
  * ScreenshotDeleteResponse.
@@ -211,6 +230,8 @@ export interface ScreenshotUploadRequest {
   takenAt: string;
   bytes: number;
   thumbBytes: number;
+  /** The image was blurred on the device. Leaving it out counts as false. */
+  blurred?: boolean;
 }
 
 export interface SignedUpload {
@@ -365,6 +386,7 @@ export const screenshotUploadSchema: z.ZodType<ScreenshotUploadRequest> = z.obje
   takenAt: instant,
   bytes: z.number().int().min(1).max(MAX_SCREENSHOT_BYTES),
   thumbBytes: z.number().int().min(1).max(MAX_THUMB_BYTES),
+  blurred: z.boolean().optional(),
 });
 
 export const screenshotRegisterSchema: z.ZodType<ScreenshotRegisterRequest> = z.object({

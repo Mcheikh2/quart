@@ -4,6 +4,7 @@ import {
   formatTimer,
   idlePromptModel,
   initials,
+  startupFailureModel,
   isDismissible,
   noticeTone,
   orderNotices,
@@ -98,10 +99,18 @@ describe('view helpers', () => {
   })
 
   it('the last screenshot: its time and screens, and Delete only once its 10 minutes are over', () => {
-    const done = timerModel(makeView({ lastShot: shot('2026-11-09T10:50:00.000Z', '2026-11-09T10:58:00.000Z') }), 'fr', NOW, TZ)
+    const done = timerModel(
+      makeView({ lastShotDisplays: 1, lastShot: shot('2026-11-09T10:50:00.000Z', '2026-11-09T10:58:00.000Z') }),
+      'fr',
+      NOW,
+      TZ,
+    )
     expect(done.shot).toEqual({ id: S1, meta: '11:58, écran principal', state: 'delete', text: 'Supprimer' })
+    // Taken on another computer, or before a restart: how many screens it holds isn't known.
+    const unknown = timerModel(makeView({ lastShot: shot('2026-11-09T10:50:00.000Z', '2026-11-09T10:58:00.000Z') }), 'fr', NOW, TZ)
+    expect(unknown.shot).toMatchObject({ meta: '11:58' })
     const two = timerModel(
-      makeView({ displays: 2, lastShot: shot('2026-11-09T10:50:00.000Z', '2026-11-09T10:58:00.000Z') }),
+      makeView({ lastShotDisplays: 2, lastShot: shot('2026-11-09T10:50:00.000Z', '2026-11-09T10:58:00.000Z') }),
       'en',
       NOW,
       TZ,
@@ -109,7 +118,7 @@ describe('view helpers', () => {
     expect(two.shot).toMatchObject({ meta: '11:58, 2 screens', text: 'Delete' })
     // Taken at 14:23 in the 14:20 block: deletable from 14:30.
     const open = timerModel(makeView({ lastShot: shot('2026-11-09T13:20:00.000Z', '2026-11-09T13:23:00.000Z') }), 'fr', NOW, TZ)
-    expect(open.shot).toEqual({ id: S1, meta: '14:23, écran principal', state: 'waiting', text: 'Supprimable à partir de 14:30' })
+    expect(open.shot).toEqual({ id: S1, meta: '14:23', state: 'waiting', text: 'Supprimable à partir de 14:30' })
     expect(timerModel(makeView(), 'fr', NOW, TZ).shot).toBeNull()
   })
 
@@ -222,6 +231,18 @@ describe('view helpers', () => {
     })
     expect(m.cut.left).toBeCloseTo(20 / 34, 5)
     expect(m.cut.width).toBeCloseTo(10 / 34, 5)
+  })
+
+  it('a failed start still has a title bar for this platform, in the system language', () => {
+    const win = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) quart/0.1.0 Chrome/140 Electron/45.2.3 Safari/537.36'
+    const mac = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Electron/45.2.3'
+    expect(startupFailureModel('fr-FR', win)).toEqual({
+      locale: 'fr',
+      platform: 'windows',
+      title: "Quart n'a pas pu démarrer",
+      body: "Fermez cette fenêtre et rouvrez Quart. Si cela se reproduit, redémarrez l'ordinateur.",
+    })
+    expect(startupFailureModel('en-GB', mac)).toMatchObject({ locale: 'en', platform: 'macos', title: "Quart couldn't start" })
   })
 
   it('initials for the account button', () => {

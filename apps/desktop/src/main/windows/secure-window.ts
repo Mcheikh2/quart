@@ -1,7 +1,9 @@
-import { BrowserWindow, shell, type BrowserWindowConstructorOptions } from 'electron'
+import { app, BrowserWindow, shell, type BrowserWindowConstructorOptions } from 'electron'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { devRendererUrl } from '../config/app-config'
 import { isAppUrl, isExternalAllowed, type NavigationPolicy } from './navigation-policy'
+import { secureWebPreferences } from './web-preferences'
 
 const EXTERNAL_ALLOW_LIST: readonly string[] = []
 
@@ -9,9 +11,14 @@ function rendererDirUrl(): string {
   return pathToFileURL(join(import.meta.dirname, '../renderer') + '/').href
 }
 
+/** electron-vite's dev server, in development only: a packaged app loads and trusts its own files alone. */
+function devServerUrl(): string | undefined {
+  return devRendererUrl(app.isPackaged, process.env)
+}
+
 function appPolicy(): NavigationPolicy {
   return {
-    devServerUrl: process.env['ELECTRON_RENDERER_URL'],
+    devServerUrl: devServerUrl(),
     rendererDirUrl: rendererDirUrl(),
     externalAllowList: EXTERNAL_ALLOW_LIST
   }
@@ -22,17 +29,20 @@ export function isTrustedRendererUrl(url: string): boolean {
   return isAppUrl(url, appPolicy())
 }
 
-/** Every renderer window is created through this: fixed security prefs plus navigation guards. */
-export function createSecureWindow(opts: BrowserWindowConstructorOptions = {}): BrowserWindow {
+/**
+ * Every renderer window is created through this: fixed security prefs (no DevTools once
+ * packaged, see web-preferences.ts) plus navigation guards.
+ */
+export function createSecureWindow(
+  opts: BrowserWindowConstructorOptions = {},
+  packaged: boolean = app.isPackaged
+): BrowserWindow {
   const win = new BrowserWindow({
     ...opts,
-    webPreferences: {
-      ...opts.webPreferences,
+    webPreferences: secureWebPreferences(opts.webPreferences ?? {}, {
       preload: join(import.meta.dirname, '../preload/index.cjs'),
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: true
-    }
+      packaged
+    })
   })
   const policy = appPolicy()
   win.webContents.setWindowOpenHandler(({ url }) => {
@@ -48,7 +58,7 @@ export function createSecureWindow(opts: BrowserWindowConstructorOptions = {}): 
 }
 
 export function loadRenderer(win: BrowserWindow): void {
-  const dev = process.env['ELECTRON_RENDERER_URL']
+  const dev = devServerUrl()
   if (dev) void win.loadURL(dev)
   else void win.loadFile(join(import.meta.dirname, '../renderer/index.html'))
 }

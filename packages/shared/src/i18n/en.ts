@@ -429,6 +429,8 @@ export const en = {
       otherDevice: {
         title: 'Tracking on another device',
         body: 'Your time is being tracked on another device, so this timer stopped.',
+        /** Nothing ran here: a first sign-in, or the person had stopped this timer. */
+        elsewhere: 'Your time is being tracked on another device. This computer records nothing unless you start the timer here.',
       },
       companyReadOnly: {
         title: 'Company account is read-only',
@@ -491,11 +493,31 @@ export const en = {
       alreadySignedIn: 'A session is already open.',
       serverUrl: 'Enter an https address, for example https://quart.example.com.',
       serverWhileSignedIn: 'Log out before changing the server address.',
+      serverChangesWaiting: 'Some changes are still waiting to be sent to this server. Log in to send them before changing the address.',
     },
     window: {
       minimize: 'Minimize',
       close: 'Close',
       language: 'Language',
+    },
+    /** The macOS application menu. */
+    menu: {
+      about: 'About Quart',
+      hide: 'Hide Quart',
+      hideOthers: 'Hide Others',
+      showAll: 'Show All',
+      quit: 'Quit Quart',
+      edit: 'Edit',
+      undo: 'Undo',
+      redo: 'Redo',
+      cut: 'Cut',
+      copy: 'Copy',
+      paste: 'Paste',
+      selectAll: 'Select All',
+    },
+    startFailed: {
+      title: "Quart couldn't start",
+      body: 'Close this window and open Quart again. If it happens again, restart the computer.',
     },
     signIn: {
       lede: 'Use your Quart account. Nothing is recorded while the timer is stopped.',

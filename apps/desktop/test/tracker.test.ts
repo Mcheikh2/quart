@@ -1,8 +1,8 @@
 import { EventEmitter } from 'node:events'
 import * as fsp from 'node:fs/promises'
-import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   blockUploadSchema,
@@ -228,12 +228,29 @@ const encode = vi.fn(async (_images: Map<string, Buffer>, opts: { blur: boolean 
 const newId = () => `00000000-0000-4000-8000-${String(++ids).padStart(12, '0')}`
 /** Set to make writes of the outbox fail (a full disk, a locked file). */
 let failOutboxWrites = false
+/** Deletes of screenshot files refused as EBUSY (an antivirus scanning a file it just saw). */
+let busyShotDeletes = 0
+/** Called before each file write with its path and text; a returned promise holds the write. */
+let holdWrite: ((path: string, text: string) => Promise<void> | void) | null = null
+/** A file name whose delete Windows keeps refusing (EBUSY). */
+let lockedFile: string | null = null
 const fs = {
   ...fsp,
   writeFile: (async (...a: Parameters<typeof fsp.writeFile>) => {
     if (failOutboxWrites && String(a[0]).includes("outbox.json")) throw new Error("disk full")
+    if (holdWrite) await holdWrite(String(a[0]), String(a[1]))
     return fsp.writeFile(...a)
   }) as typeof fsp.writeFile,
+  rm: (async (...a: Parameters<typeof fsp.rm>) => {
+    if (lockedFile && basename(String(a[0])) === lockedFile) {
+      throw Object.assign(new Error('resource busy or locked'), { code: 'EBUSY' })
+    }
+    if (busyShotDeletes > 0 && String(a[0]).includes('pending-shots')) {
+      busyShotDeletes--
+      throw Object.assign(new Error('resource busy or locked'), { code: 'EBUSY' })
+    }
+    return fsp.rm(...a)
+  }) as typeof fsp.rm,
 }
 const deps = (): TrackerDeps => ({
   dataDir: dir,
@@ -332,6 +349,9 @@ beforeEach(async () => {
   trackers = []
   allowedLogs = []
   failOutboxWrites = false
+  busyShotDeletes = 0
+  holdWrite = null
+  lockedFile = null
   sampler.sample.mockClear()
   capturer.captureAll.mockClear()
   encode.mockClear()
@@ -479,6 +499,42 @@ describe('Tracker: blocks and screenshots', () => {
     // Uploaded files are removed from pending-shots.
     expect(await readdir(join(dir, 'pending-shots'))).toEqual([])
   })
+
+  it('an uploaded screenshot is removed even when its file is held for a moment', async () => {
+    const tr = await boot()
+    busyShotDeletes = 2
+    await tr.startTimer(P1, null)
+    await workUntil('09:06:00')
+    expect(client.registerScreenshot).toHaveBeenCalledTimes(1)
+    expect(busyShotDeletes).toBe(0)
+    expect(await readdir(join(dir, 'pending-shots'))).toEqual([])
+  })
+
+  it('at launch, screenshot files no queued op refers to are deleted; queued and set-aside ones stay', async () => {
+    const shots = join(dir, 'pending-shots')
+    await fsp.mkdir(shots, { recursive: true })
+    const names = ['orphan.webp', 'orphan-thumb.webp', 'queued.webp', 'queued-thumb.webp', 'aside.webp', 'aside-thumb.webp']
+    for (const n of names) await writeFile(join(shots, n), 'webp')
+    const op = (id: string, name: string) => ({
+      id,
+      kind: 'screenshot',
+      screenshotId: S1,
+      blockStart: iso('08:50:00'),
+      takenAt: iso('08:55:00'),
+      blurred: false,
+      fullPath: join(shots, `${name}.webp`),
+      thumbPath: join(shots, `${name}-thumb.webp`),
+      attempts: 0,
+      nextAttemptAt: new Date(0).toISOString(),
+    })
+    await writeFile(join(dir, 'outbox.json'), JSON.stringify({ version: 1, ops: [op('op-1', 'queued')], acceptedEntryIds: [] }))
+    await writeFile(
+      join(dir, `outbox.prev-${U2}-2026-11-08T17-00-00-000Z.json`),
+      JSON.stringify({ version: 1, ops: [op('op-2', 'aside')], acceptedEntryIds: [] }),
+    )
+    await boot({ signedOut: true })
+    expect((await readdir(shots)).sort()).toEqual(['aside-thumb.webp', 'aside.webp', 'queued-thumb.webp', 'queued.webp'])
+  })
 })
 
 describe('Tracker: sleep and idle', () => {
@@ -621,17 +677,18 @@ describe('Tracker: sleep and idle', () => {
 
   it('an adopted tail while the prompt is open keeps the prompt open and sensing off', async () => {
     const tr = await boot()
-    const tail: EntryDto = { id: E9, projectId: P1, taskId: null, startedAt: iso('09:00:00'), endedAt: null, source: 'desktop', workDay: DAY }
+    // A deletion on the web cut [09:10, 09:20) out of the entry: it ends at 09:10, its tail runs from 09:20.
+    const tail: EntryDto = { id: E9, projectId: P1, taskId: null, startedAt: iso('09:20:00'), endedAt: null, source: 'desktop', workDay: DAY }
     client.upsertEntry.mockRejectedValue(new QuartApiError(503, 'unavailable'))
     await tr.startTimer(P1, null)
     await workUntil('09:01:00')
-    await until('09:06:00')
+    await until('09:21:00')
     expect(tr.view().idlePrompt).toEqual({ idleSince: iso('09:01:00') })
-    // The queued start is finally answered "closed elsewhere"; the server's tail is adopted
+    // The queued start is finally answered "closed"; the server's tail is adopted
     // (entry_reconciled + running_adopted in one batch).
-    client.upsertEntry.mockImplementation(async (id, body) => ({ ...body, id, workDay: DAY, endedAt: iso('09:05:00') }))
+    client.upsertEntry.mockImplementation(async (id, body) => ({ ...body, id, workDay: DAY, endedAt: iso('09:10:00') }))
     client.running.mockResolvedValue({ entry: tail })
-    await until('09:12:00')
+    await until('09:28:00')
     expect(tr.view().timer).toMatchObject({ status: 'running', entryId: E9 })
     expect(tr.view().idlePrompt).toEqual({ idleSince: iso('09:01:00') })
     expect(hook.active).toBe(false)
@@ -667,6 +724,32 @@ describe('Tracker: sleep and idle', () => {
       expect(await readdir(join(dir, 'pending-shots'))).toEqual([])
     })
   }
+
+  it('a session end (Windows shutting down) queues the stop at that instant and the open block, once', async () => {
+    const tr = await boot()
+    await tr.startTimer(P1, null)
+    const e1 = (tr.view().timer as { entryId: string }).entryId
+    await workUntil('09:07:30')
+    // The network hangs: a session that ends now can't wait for it, the queue must hold it all.
+    let release!: () => void
+    const hang = new Promise<never>((_, reject) => {
+      release = () => reject(new QuartNetworkError('offline'))
+    })
+    client.upsertEntry.mockImplementation(() => hang)
+    client.uploadBlocks.mockImplementation(() => hang)
+    // Windows asks, then ends the session while the first shutdown still runs.
+    const first = tr.shutdown({ drainMs: 0 })
+    expect(tr.shutdown({ drainMs: 0 })).toBe(first)
+    await first
+    release()
+    expect(await queuedEntries()).toEqual([expect.objectContaining({ id: e1, endedAt: iso('09:07:30') })])
+    const { ops } = JSON.parse(await readFile(join(dir, 'outbox.json'), 'utf8')) as { ops: Array<{ kind: string; blocks?: BlockUpload[] }> }
+    expect(ops.filter((o) => o.kind === 'blocks').flatMap((o) => o.blocks!).map((b) => [b.blockStart, b.trackedSeconds])).toEqual([
+      [iso('09:00:00'), 450],
+    ])
+    expect(hook.active).toBe(false)
+    expect(time.active()).toBe(0)
+  })
 
   it('nothing is recorded after the Stop press, even while the stop is being written', async () => {
     const tr = await boot()
@@ -798,13 +881,14 @@ describe('Tracker: settings', () => {
 describe('Tracker: sync events', () => {
   it('a refused entry and its adoption are applied together, never the stop in between', async () => {
     const tr = await boot()
-    const tail: EntryDto = { id: E9, projectId: P1, taskId: null, startedAt: iso('09:00:00'), endedAt: null, source: 'desktop', workDay: DAY }
-    client.upsertEntry
-      .mockRejectedValueOnce(new QuartApiError(503, 'unavailable'))
-      .mockImplementation(async (id, body) => ({ ...body, id, workDay: DAY, endedAt: iso('09:00:03') }))
-    client.running.mockResolvedValue({ entry: tail })
+    // A deletion on the web cut [09:10, 09:20) out of the entry: it ends at 09:10, its tail runs from 09:20.
+    const tail: EntryDto = { id: E9, projectId: P1, taskId: null, startedAt: iso('09:20:00'), endedAt: null, source: 'desktop', workDay: DAY }
+    client.upsertEntry.mockRejectedValue(new QuartApiError(503, 'unavailable'))
     await tr.startTimer(P1, null)
-    await workUntil('09:00:10') // the retry at 09:00:05 is answered "closed elsewhere"
+    await workUntil('09:21:00')
+    client.upsertEntry.mockImplementation(async (id, body) => ({ ...body, id, workDay: DAY, endedAt: iso('09:10:00') }))
+    client.running.mockResolvedValue({ entry: tail })
+    await workUntil('09:28:00') // the next retry is answered "closed"
 
     // entry_reconciled stops the timer, running_adopted adopts the tail: one change for the tracker.
     expect(tr.view().timer).toMatchObject({ status: 'running', entryId: E9 })
@@ -814,6 +898,162 @@ describe('Tracker: sync events', () => {
     expect(tr.view().notices.map((n) => [n.kind, n.text])).toEqual([
       ['dropped', "Le serveur ne l'a pas acceptée et elle ne sera pas renvoyée. Vérifiez votre feuille de temps sur le web."],
     ])
+  })
+
+  it('the other-device notice says this timer stopped only when it ran here', async () => {
+    // First sign-in while the person's timer already runs on another computer: nothing ran here.
+    const elsewhere: EntryDto = { id: E9, projectId: P1, taskId: null, startedAt: iso('08:30:00'), endedAt: null, source: 'desktop', workDay: DAY }
+    client.entries.set(E9, elsewhere)
+    const tr = await boot()
+    expect(tr.view().timer.status).toBe('stopped')
+    expect(tr.view().notices.map((n) => [n.kind, n.text])).toEqual([
+      ['other_device', "Votre temps est suivi sur un autre appareil. Ce poste n'enregistre rien tant que vous n'y démarrez pas le minuteur."],
+    ])
+    await tr.setLocale('en')
+    expect(tr.view().notices[0]!.text).toBe('Your time is being tracked on another device. This computer records nothing unless you start the timer here.')
+    await tr.setLocale('fr')
+
+    // This timer ran, then another device started one: it stopped here.
+    client.entries.delete(E9)
+    await tr.startTimer(P1, null)
+    await work(MIN)
+    const mine = (tr.view().timer as { entryId: string }).entryId
+    client.entries.set(mine, { ...client.entries.get(mine)!, endedAt: iso('09:01:00') })
+    client.entries.set(E9, { ...elsewhere, startedAt: iso('09:01:00') })
+    power.emit('suspend')
+    power.emit('resume') // a reconcile, as after a wake-up
+    await tr.settled()
+    expect(tr.view().timer.status).toBe('stopped')
+    expect(tr.view().notices.map((n) => [n.kind, n.text])).toEqual([
+      ['other_device', "Votre temps est suivi sur un autre appareil, ce minuteur s'est donc arrêté."],
+    ])
+  })
+
+  it('taken over while nobody was here: the stop goes out at the idle start, not at the takeover', async () => {
+    const tr = await boot()
+    await tr.startTimer(P1, null)
+    const e1 = (tr.view().timer as { entryId: string }).entryId
+    await workUntil('09:01:00')
+    await until('09:06:00')
+    expect(tr.view().idlePrompt).toEqual({ idleSince: iso('09:01:00') })
+    // Sara walked to the office PC and started there at 09:30, which closed this entry at 09:30.
+    await until('09:35:00')
+    client.entries.set(e1, { ...client.entries.get(e1)!, endedAt: iso('09:30:00') })
+    client.entries.set(E9, { id: E9, projectId: P1, taskId: null, startedAt: iso('09:30:00'), endedAt: null, source: 'desktop', workDay: DAY })
+    power.emit('suspend')
+    power.emit('resume') // any reconcile
+    await tr.settled()
+    expect(upserts().filter((u) => u.id === e1).map((u) => u.endedAt)).toEqual([null, iso('09:01:00')])
+    expect(tr.view()).toMatchObject({ timer: { status: 'stopped' }, idlePrompt: null, lastStoppedAt: iso('09:01:00') })
+    expect(tr.view().notices.map((n) => [n.kind, n.text])).toEqual([
+      ['other_device', "Votre temps est suivi sur un autre appareil, ce minuteur s'est donc arrêté."],
+    ])
+    expect(hook.active).toBe(false)
+  })
+
+  it('a timer started on another device stops this one within a minute, the idle prompt open or not', async () => {
+    const office = (start: string): EntryDto => ({ id: E9, projectId: P2, taskId: null, startedAt: iso(start), endedAt: null, source: 'desktop', workDay: DAY })
+    const takeOver = (entryId: string, start: string) => {
+      client.entries.set(entryId, { ...client.entries.get(entryId)!, endedAt: iso(start) })
+      client.entries.set(E9, office(start))
+    }
+    const tr = await boot()
+    await tr.startTimer(P1, null)
+    const e1 = (tr.view().timer as { entryId: string }).entryId
+    await workUntil('09:02:10')
+    takeOver(e1, '09:02:10')
+    const runningCalls = client.running.mock.calls.length
+    await workUntil('09:03:05') // the minute tick at 09:03
+    expect(client.running.mock.calls.length).toBeGreaterThan(runningCalls)
+    expect(tr.view().timer.status).toBe('stopped')
+    expect(tr.view().notices.map((n) => n.kind)).toEqual(['other_device'])
+    expect(hook.active).toBe(false)
+    // No reconcile while stopped: one GET a minute only while a timer runs here.
+    const stoppedCalls = client.running.mock.calls.length
+    await until('09:10:00')
+    expect(client.running.mock.calls.length).toBe(stoppedCalls)
+
+    // With the idle prompt open: it closes as discarded, the stop at its start.
+    client.entries.delete(E9)
+    await tr.startTimer(P1, null)
+    const e2 = (tr.view().timer as { entryId: string }).entryId
+    await workUntil('09:11:00')
+    await until('09:17:00')
+    expect(tr.view().idlePrompt).toEqual({ idleSince: iso('09:11:00') })
+    takeOver(e2, '09:17:00')
+    await until('09:18:30')
+    expect(tr.view()).toMatchObject({ timer: { status: 'stopped' }, idlePrompt: null })
+    expect(upserts().filter((u) => u.id === e2).map((u) => u.endedAt)).toEqual([null, iso('09:11:00')])
+  })
+
+  for (const how of ['stop', 'discard_stop'] as const) {
+    it(`a ${how} while a refused entry and its adoption are applied stops the adopted tail, never leaves it running`, async () => {
+      const tr = await boot()
+      // A deletion on the web cut [09:10, 09:20) out of the entry: it ends at 09:10, its tail runs from 09:20.
+      const tail: EntryDto = { id: E9, projectId: P1, taskId: null, startedAt: iso('09:20:00'), endedAt: null, source: 'desktop', workDay: DAY }
+      client.upsertEntry.mockRejectedValue(new QuartApiError(503, 'unavailable'))
+      await tr.startTimer(P1, null)
+      await workUntil('09:01:00')
+      await until('09:21:00')
+      expect(tr.view().idlePrompt).toEqual({ idleSince: iso('09:01:00') })
+      client.upsertEntry.mockImplementation(async (id, body) =>
+        id === E9 ? client.serverUpsert(id, body) : { ...body, id, workDay: DAY, endedAt: iso('09:10:00') },
+      )
+      client.running.mockResolvedValue({ entry: tail })
+      // Hold the timer between the two events: its transient "stopped" is being saved.
+      let release!: () => void
+      const held = new Promise<void>((r) => {
+        release = r
+      })
+      let inBetween = false
+      holdWrite = async (path, text) => {
+        if (!path.includes('timer.json') || inBetween || !text.includes('"stopped"')) return
+        inBetween = true
+        await held
+      }
+      power.emit('suspend')
+      power.emit('resume') // the queued start goes out now, and is answered "closed"
+      await vi.waitFor(() => expect(inBetween).toBe(true))
+      const pressed = how === 'stop' ? tr.stop() : tr.resolveIdle('discard_stop')
+      release()
+      await pressed
+      await tr.settled()
+      expect(tr.view()).toMatchObject({ timer: { status: 'stopped' }, idlePrompt: null })
+      // The tail stops at once: the idle span is not billed.
+      expect(upserts().filter((u) => u.id === E9).map((u) => u.endedAt)).toEqual([iso('09:20:01')])
+      expect(hook.active).toBe(false)
+    })
+  }
+
+  it('"discard and continue" goes through the start rules: no new entry while the company turns read-only', async () => {
+    const tr = await boot()
+    await tr.startTimer(P1, null)
+    const e1 = (tr.view().timer as { entryId: string }).entryId
+    await workUntil('09:01:00')
+    await until('09:06:00')
+    expect(tr.view().idlePrompt).toEqual({ idleSince: iso('09:01:00') })
+    // The company turns read-only; its stop (of the open prompt, at idleSince) is being written.
+    client.me.mockResolvedValue(meOf(U1, { status: 'read_only' }))
+    let release!: () => void
+    const held = new Promise<void>((r) => {
+      release = r
+    })
+    let writing = false
+    holdWrite = async (path, text) => {
+      if (!path.includes('outbox.json') || writing || !text.includes(iso('09:01:00'))) return
+      writing = true
+      await held
+    }
+    power.emit('suspend')
+    power.emit('resume')
+    await vi.waitFor(() => expect(writing).toBe(true))
+    const answered = tr.resolveIdle('discard_continue')
+    release()
+    await answered
+    await tr.settled()
+    expect(tr.view().timer.status).toBe('stopped')
+    expect([...upserts(), ...(await queuedEntries())].filter((u) => u.id !== e1)).toEqual([])
+    expect(tr.view().notices.map((n) => n.kind)).toContain('company_read_only')
   })
 
   it('company_read_only event stops the timer and shows a notice', async () => {
@@ -884,18 +1124,18 @@ describe('Tracker: screenshot deletion', () => {
     await until('09:31:00') // a quiet minute and a half: the 09:20 block still waits
     expect(lastBlocks().has(iso('09:20:00'))).toBe(false)
     expect(tr.view().lastShot?.id).toBe(S1)
-    client.deleteScreenshot.mockResolvedValue({
-      removedSeconds: 600,
-      entries: [
-        { id: e1, projectId: P1, taskId: null, startedAt: iso('09:00:00'), endedAt: iso('09:10:00'), source: 'desktop', workDay: DAY },
-        { id: E9, projectId: P1, taskId: null, startedAt: iso('09:20:00'), endedAt: null, source: 'desktop', workDay: DAY },
-      ],
-      deletedEntryIds: [],
-      runningEntryId: E9,
+    const head: EntryDto = { id: e1, projectId: P1, taskId: null, startedAt: iso('09:00:00'), endedAt: iso('09:10:00'), source: 'desktop', workDay: DAY }
+    const tail: EntryDto = { id: E9, projectId: P1, taskId: null, startedAt: iso('09:20:00'), endedAt: null, source: 'desktop', workDay: DAY }
+    client.deleteScreenshot.mockImplementation(async () => {
+      // Like the server: the slot [09:10, 09:20) is cut out, E1 ends at 09:10, E9 runs from 09:20.
+      client.entries.set(e1, head)
+      client.entries.set(E9, tail)
+      return { removedSeconds: 600, entries: [head, tail], deletedEntryIds: [], runningEntryId: E9 }
     })
     const upsertsBefore = client.upsertEntry.mock.calls.length
     const blockCallsBefore = client.blockCalls.length
-    const runningCalls = client.running.mock.calls.length
+    // A repair by the engine fetches the old entry as stored (the minute's reconcile doesn't, here).
+    const getEntryCalls = client.getEntry.mock.calls.length
 
     expect(await tr.deleteScreenshot(S1)).toEqual({ ok: true })
     expect(client.deleteScreenshot).toHaveBeenCalledWith(S1)
@@ -907,7 +1147,7 @@ describe('Tracker: screenshot deletion', () => {
     // The block that waited goes to the new entry the first time: nothing for the engine to repair.
     const sent20 = client.blockCalls.flatMap((c) => c.blocks).filter((b) => b.blockStart === iso('09:20:00'))
     expect(sent20).toEqual([expect.objectContaining({ entryId: E9, trackedSeconds: 600 })])
-    expect(client.running).toHaveBeenCalledTimes(runningCalls)
+    expect(client.getEntry).toHaveBeenCalledTimes(getEntryCalls)
     expect(upserts().at(-1)).toMatchObject({ id: E9, startedAt: iso('09:20:00'), endedAt: iso('09:32:00') })
     // Nothing more was sent for the old entry or the deleted slot.
     expect(upserts().slice(upsertsBefore).filter((u) => u.id === e1)).toEqual([])
@@ -1050,6 +1290,264 @@ describe('Tracker: accounts', () => {
     expect(client.upsertEntry).toHaveBeenCalledTimes(sentBefore)
   })
 
+  it('the language picked in the app is the person’s: it never passes to the next person', async () => {
+    allowedLogs = [/previous queue was moved/]
+    const tr = await boot()
+    expect(tr.view().locale).toBe('fr')
+    await tr.setLocale('en')
+    expect(tr.view().locale).toBe('en')
+    // Signed out, the sign-in screen keeps Sara's choice; Noa's sign-in doesn't.
+    await tr.signOut()
+    expect(tr.view().locale).toBe('en')
+    client.me.mockResolvedValue(meOf(U2))
+    expect(await tr.signIn('noa@demo.quart', 'pw')).toEqual({ ok: true })
+    expect(tr.view().locale).toBe('fr')
+
+    // A choice made on the sign-in screen is for the sign-in that follows, and then stays that person's.
+    await tr.signOut()
+    await tr.setLocale('en')
+    expect(tr.view().locale).toBe('en')
+    client.me.mockResolvedValue(meOf(U1))
+    expect(await tr.signIn('sara@demo.quart', 'pw')).toEqual({ ok: true })
+    expect(tr.view().locale).toBe('en')
+    await tr.settled()
+    tr.dispose()
+    const again = new Tracker(deps())
+    trackers.push(again)
+    time.settle = () => again.settled()
+    await again.start()
+    expect(again.view().locale).toBe('en')
+    await again.signOut()
+    client.me.mockResolvedValue(meOf(U2))
+    expect(await again.signIn('noa@demo.quart', 'pw')).toEqual({ ok: true })
+    expect(again.view().locale).toBe('fr')
+  })
+
+  it('a language saved by an older app, with nobody known to have chosen it, is not applied', async () => {
+    const first = await boot()
+    await first.settled()
+    first.dispose()
+    const file = join(dir, 'session.json')
+    const cached = JSON.parse(await readFile(file, 'utf8')) as Record<string, unknown>
+    delete cached['localeFor']
+    cached['locale'] = 'en'
+    await writeFile(file, JSON.stringify(cached))
+    const tr = new Tracker(deps())
+    trackers.push(tr)
+    time.settle = () => tr.settled()
+    await tr.start()
+    expect(tr.view().locale).toBe('fr')
+  })
+
+  describe('answers to a finished session (session epoch)', () => {
+    const gate = <T,>() => {
+      let open!: (v: T) => void
+      const p = new Promise<T>((r) => {
+        open = r
+      })
+      return { p, open }
+    }
+    const summaryOf = (worked: number): OwnSummary => ({ today: { workDay: DAY, workedSeconds: worked, activity: 0.5 }, week: { workedSeconds: worked } })
+    const sarasShot: ScreenshotDto = {
+      id: S1,
+      blockStart: iso('09:00:00'),
+      takenAt: iso('09:05:00'),
+      blurred: false,
+      thumbUrl: 'https://store.test/sara',
+      deletable: true,
+    }
+
+    it("Sara's late me, summary and screenshot list never reach Noa's session", async () => {
+      allowedLogs = [/previous queue was moved/]
+      const tr = await boot()
+      await tr.startTimer(P1, null)
+      await work(MIN)
+      const lateMe = gate<MeResponse>()
+      const lateSummary = gate<OwnSummary>()
+      client.me.mockImplementationOnce(() => lateMe.p)
+      client.ownSummary.mockImplementationOnce(() => lateSummary.p)
+      power.emit('suspend')
+      power.emit('resume') // refreshes `me`: in flight
+      const summaries = client.ownSummary.mock.calls.length
+      await tr.stop() // fetches the summary after the stop: in flight
+      await vi.waitFor(() => expect(client.ownSummary.mock.calls.length).toBe(summaries + 1))
+      await tr.signOut()
+
+      client.me.mockResolvedValue(meOf(U2))
+      client.ownSummary.mockResolvedValue(summaryOf(1200))
+      expect(await tr.signIn('noa@demo.quart', 'pw')).toEqual({ ok: true })
+      await vi.waitFor(() => expect(tr.view().today.workedSeconds).toBe(1200))
+      // Sara's answers land now, under Noa.
+      client.listScreenshots.mockResolvedValue([sarasShot])
+      lateMe.open({ ...meOf(U1), company: { ...meOf(U1).company, name: 'Sara Co' } })
+      lateSummary.open(summaryOf(9999))
+      await tr.settled()
+      expect(tr.view()).toMatchObject({ user: { name: 'Noa' }, company: { name: 'Demo' }, lastShot: null })
+      expect(tr.view().today.workedSeconds).toBe(1200)
+    })
+
+    it("a late 401 for the previous token neither signs the next session out nor deletes its token", async () => {
+      const tr = await boot()
+      await tr.startTimer(P1, null)
+      await work(MIN)
+      const late = gate<void>()
+      client.heartbeat.mockImplementationOnce(async () => {
+        await late.p
+        throw new QuartApiError(401, 'unauthorized')
+      })
+      const minute = time.fire(MIN) // the heartbeat is in flight
+      await vi.waitFor(() => expect(client.heartbeat).toHaveBeenCalled())
+      await tr.signOut()
+      expect(await tr.signIn('sara@demo.quart', 'pw')).toEqual({ ok: true })
+      late.open()
+      await minute
+      await tr.settled()
+      expect(tr.view().signedIn).toBe(true)
+      expect(tokens.value).toBe('tok-sara@demo.quart')
+      expect(tr.view().notices.map((n) => n.kind)).not.toContain('signed_out')
+    })
+
+    it("the previous person's timer never writes over the next person's timer.json", async () => {
+      allowedLogs = [/previous queue was moved/]
+      const tr = await boot()
+      const late = gate<{ entry: EntryDto | null }>()
+      client.running.mockImplementationOnce(() => late.p)
+      power.emit('suspend')
+      power.emit('resume') // Sara's reconcile: in flight
+      await vi.waitFor(() => expect(client.running).toHaveBeenCalled())
+      await tr.signOut()
+      client.me.mockResolvedValue(meOf(U2))
+      expect(await tr.signIn('noa@demo.quart', 'pw')).toEqual({ ok: true })
+      await tr.startTimer(P1, null)
+      // Sara's answer: her timer runs on another computer.
+      late.open({ entry: { id: E9, projectId: P1, taskId: null, startedAt: iso('08:00:00'), endedAt: null, source: 'extension', workDay: DAY } })
+      await tr.settled()
+      expect(JSON.parse(await readFile(join(dir, 'timer.json'), 'utf8'))).toMatchObject({ status: 'running', projectId: P1 })
+      expect(tr.view().timer.status).toBe('running')
+      expect(tr.view().notices).toEqual([])
+    })
+  })
+
+  it("another person's sign-in sets the queue aside, and its owner's next sign-in sends it", async () => {
+    allowedLogs = [/previous queue was moved/]
+    const tr = await boot()
+    const offline = async (): Promise<never> => {
+      throw new QuartNetworkError('offline')
+    }
+    client.upsertEntry.mockImplementation(offline)
+    client.uploadBlocks.mockImplementation(offline)
+    await tr.startTimer(P1, null)
+    const e1 = (tr.view().timer as { entryId: string }).entryId
+    await workUntil('09:12:00')
+    await tr.signOut()
+    // The sign-in screen says how many changes are kept on this computer.
+    expect(tr.view()).toMatchObject({ signedIn: false })
+    expect(tr.view().pending).toBeGreaterThanOrEqual(3)
+
+    // Noa signs in, online: none of Sara's changes go out under Noa's token.
+    client.upsertEntry.mockImplementation(client.serverUpsert)
+    client.uploadBlocks.mockImplementation(async (blocks) => {
+      client.blockCalls.push({ at: time.now, blocks })
+      return { accepted: blocks.length, rejected: [] }
+    })
+    client.me.mockResolvedValue(meOf(U2))
+    expect(await tr.signIn('noa@demo.quart', 'pw')).toEqual({ ok: true })
+    await tr.settled()
+    expect(tr.view()).toMatchObject({ user: { name: 'Noa' }, pending: 0 })
+    expect(client.entries.has(e1)).toBe(false)
+    expect(client.blockCalls.flatMap((c) => c.blocks).filter((b) => b.entryId === e1)).toEqual([])
+    expect((await readdir(dir)).filter((f) => f.startsWith(`outbox.prev-${U1}-`))).toHaveLength(1)
+    await tr.signOut()
+
+    // Sara signs in again on this computer: her queue goes out first, under her token.
+    client.me.mockResolvedValue(meOf(U1))
+    expect(await tr.signIn('sara@demo.quart', 'pw')).toEqual({ ok: true })
+    await tr.settled()
+    expect(client.entries.get(e1)).toMatchObject({ startedAt: iso('09:00:00'), endedAt: iso('09:12:00') })
+    expect([...lastBlocks().values()].filter((b) => b.entryId === e1).map((b) => b.blockStart)).toEqual([
+      iso('09:00:00'),
+      iso('09:10:00'),
+    ])
+    expect(tr.view()).toMatchObject({ user: { name: 'Sara' }, pending: 0, timer: { status: 'stopped' } })
+    expect((await readdir(dir)).filter((f) => f.startsWith('outbox.prev-'))).toEqual([])
+  })
+
+  it('a set-aside that fails half-way leaves a working outbox: the queue is intact and both people can sign in', async () => {
+    allowedLogs = [/previous queue was moved/, /^Sign-in failed/]
+    const tr = await boot()
+    client.upsertEntry.mockRejectedValue(new QuartNetworkError('offline'))
+    await tr.startTimer(P1, null)
+    const e1 = (tr.view().timer as { entryId: string }).entryId
+    await workUntil('09:02:00')
+    await tr.signOut()
+    const kept = tr.view().pending
+    expect(kept).toBeGreaterThan(0)
+
+    // Noa's sign-in can't set Sara's queue aside: the disk is full.
+    client.upsertEntry.mockImplementation(client.serverUpsert)
+    client.me.mockResolvedValue(meOf(U2))
+    holdWrite = (path) => {
+      if (path.includes('outbox.prev-')) throw new Error('disk full')
+    }
+    expect(await tr.signIn('noa@demo.quart', 'pw')).toMatchObject({ ok: false, code: 'generic' })
+    holdWrite = null
+    expect(tr.view()).toMatchObject({ signedIn: false, pending: kept })
+    expect(client.entries.has(e1)).toBe(false) // nothing of Sara's went out under Noa's token
+
+    // Sara can still sign in, and her queue goes out.
+    client.me.mockResolvedValue(meOf(U1))
+    expect(await tr.signIn('sara@demo.quart', 'pw')).toEqual({ ok: true })
+    await tr.settled()
+    expect(client.entries.get(e1)).toMatchObject({ endedAt: iso('09:02:00') })
+    expect(tr.view().pending).toBe(0)
+
+    // The other half: the set-aside file is written, but outbox.json can't be removed (locked).
+    client.upsertEntry.mockRejectedValue(new QuartNetworkError('offline'))
+    await tr.startTimer(P1, null)
+    await work(MIN)
+    await tr.signOut()
+    client.upsertEntry.mockImplementation(client.serverUpsert)
+    client.me.mockResolvedValue(meOf(U2))
+    lockedFile = 'outbox.json'
+    expect(await tr.signIn('noa@demo.quart', 'pw')).toMatchObject({ ok: false })
+    lockedFile = null
+    expect(tr.view()).toMatchObject({ signedIn: false })
+    expect(tr.view().pending).toBeGreaterThan(0)
+    // Noa tries again: it works, and Sara's changes wait for her (once each, from two set-aside copies).
+    expect(await tr.signIn('noa@demo.quart', 'pw')).toEqual({ ok: true })
+    await tr.settled()
+    expect(tr.view()).toMatchObject({ user: { name: 'Noa' }, pending: 0 })
+    await tr.signOut()
+    client.me.mockResolvedValue(meOf(U1))
+    const sent = client.upsertEntry.mock.calls.length
+    expect(await tr.signIn('sara@demo.quart', 'pw')).toEqual({ ok: true })
+    await tr.settled()
+    expect(tr.view().pending).toBe(0)
+    expect(client.upsertEntry.mock.calls.length - sent).toBe(2) // the start and the stop, once
+    expect((await readdir(dir)).filter((f) => f.startsWith('outbox.prev-'))).toEqual([])
+  })
+
+  it('a queue set aside for another server stays aside', async () => {
+    allowedLogs = [/previous queue was moved/, /set aside for another server/]
+    const tr = await boot()
+    client.upsertEntry.mockRejectedValue(new QuartNetworkError('offline'))
+    await tr.startTimer(P1, null)
+    await work(MIN)
+    await tr.signOut()
+    client.upsertEntry.mockImplementation(client.serverUpsert)
+    client.me.mockResolvedValue(meOf(U2))
+    expect(await tr.signIn('noa@demo.quart', 'pw')).toEqual({ ok: true })
+    await tr.signOut()
+    // Changed while nothing was waiting for this server any more.
+    expect(await tr.setServerUrl('https://other.example.com')).toEqual({ ok: true })
+    client.me.mockResolvedValue(meOf(U1))
+    const sent = client.upsertEntry.mock.calls.length
+    expect(await tr.signIn('sara@demo.quart', 'pw')).toEqual({ ok: true })
+    await tr.settled()
+    expect(client.upsertEntry.mock.calls.length).toBe(sent)
+    expect((await readdir(dir)).filter((f) => f.startsWith(`outbox.prev-${U1}-`))).toHaveLength(1)
+  })
+
   it('a failed sign-in returns a translated error', async () => {
     const tr = await boot({ signedOut: true })
     client.deviceLogin.mockRejectedValue(new QuartApiError(401, 'unauthorized'))
@@ -1099,6 +1597,58 @@ describe('Tracker: loops and view', () => {
     await until('09:03:01')
     off()
     expect(views.length).toBeGreaterThan(0)
+  })
+
+  it('today and this week never go backwards on a switch or a stop', async () => {
+    // Like the server: an hour before today, plus every entry up to now.
+    const worked = () =>
+      3600 +
+      [...client.entries.values()].reduce(
+        (s, e) => s + Math.floor(((e.endedAt ? Date.parse(e.endedAt) : time.now) - Date.parse(e.startedAt)) / 1000),
+        0,
+      )
+    const summary = (): OwnSummary => ({ today: { workDay: DAY, workedSeconds: worked(), activity: 0.5 }, week: { workedSeconds: 3600 + worked() } })
+    client.ownSummary.mockImplementation(async () => summary())
+    const tr = await boot()
+    await tr.startTimer(P1, null)
+    await workUntil('09:01:30') // the minute's summary came at 09:01:00
+    expect(tr.view().today.workedSeconds).toBe(3600 + 90)
+    // A switch is a new entry, but the timer never stopped.
+    let release!: () => void
+    let gate = new Promise<void>((r) => {
+      release = r
+    })
+    client.ownSummary.mockImplementationOnce(async () => {
+      await gate
+      return summary()
+    })
+    await tr.switchTo(P2, null)
+    expect(tr.view().today.workedSeconds).toBe(3600 + 90)
+    expect(tr.view().week.workedSeconds).toBe(7200 + 90)
+    time.now += 10 * SEC
+    expect(tr.view().today.workedSeconds).toBe(3600 + 100)
+    release()
+    await tr.settled()
+    expect(tr.view().today.workedSeconds).toBe(3600 + 100)
+
+    // Stopped: the time since the last summary stays until a new summary has it.
+    gate = new Promise<void>((r) => {
+      release = r
+    })
+    client.ownSummary.mockImplementationOnce(async () => {
+      await gate
+      return summary()
+    })
+    const before = client.ownSummary.mock.calls.length
+    await tr.stop()
+    await vi.waitFor(() => expect(client.ownSummary.mock.calls.length).toBe(before + 1)) // fetched after the stop
+    time.now += 5 * SEC
+    expect(tr.view().today.workedSeconds).toBe(3600 + 100)
+    expect(tr.view().week.workedSeconds).toBe(7200 + 100)
+    release()
+    await tr.settled()
+    expect(tr.view().today.workedSeconds).toBe(3600 + 100)
+    expect(tr.view().week.workedSeconds).toBe(7200 + 100)
   })
 
   it('capture failure shows a translated notice', async () => {
@@ -1292,7 +1842,7 @@ describe('Tracker: what the window and the tray show', () => {
       lastStopByStatus: false,
       lastEmail: 'sara@demo.quart',
       sellerContact: 'contact@quart.app',
-      displays: 1,
+      lastShotDisplays: null,
       company: { name: 'Demo', status: 'active' },
       lastSyncAt: iso('09:00:00'),
     })
@@ -1480,5 +2030,123 @@ describe('Tracker: what the window and the tray show', () => {
     await bridge.windowControl('minimize')
     expect(windowControl).toHaveBeenCalledWith('minimize')
     expect(await bridge.setServerUrl('https://a.example.com')).toMatchObject({ ok: false, code: 'signed_in' })
+  })
+})
+
+describe('Tracker: later fixes', () => {
+  const DEFAULT_URL = 'http://localhost:3000'
+  const FR_CHANGES_WAITING =
+    "Des modifications attendent encore d'être envoyées à ce serveur. Reconnectez-vous pour les envoyer avant de changer d'adresse."
+
+  it('setServerUrl is refused while changes for this server are still queued', async () => {
+    const server = new ServerSetting(DEFAULT_URL)
+    const tr = new Tracker({ ...deps(), server })
+    trackers.push(tr)
+    time.settle = () => tr.settled()
+    await tr.start()
+    expect(await tr.signIn('sara@demo.quart', 'pw')).toEqual({ ok: true })
+    await tr.settled()
+    client.upsertEntry.mockRejectedValue(new QuartNetworkError('offline'))
+    await tr.startTimer(P1, null)
+    await work(MIN)
+    await tr.signOut()
+    expect(tr.view()).toMatchObject({ signedIn: false })
+    expect(tr.view().pending).toBeGreaterThan(0)
+
+    // Another server would get (and acknowledge) changes made for this one.
+    expect(await tr.setServerUrl('https://staging.example.com')).toEqual({
+      ok: false,
+      code: 'changes_waiting',
+      error: FR_CHANGES_WAITING,
+    })
+    expect(server.url).toBe(DEFAULT_URL)
+    // The same address again is no change.
+    expect(await tr.setServerUrl('http://localhost:3000/')).toEqual({ ok: true })
+    expect(await tr.setServerUrl(null)).toEqual({ ok: true })
+    expect(server.url).toBe(DEFAULT_URL)
+  })
+
+  it('setServerUrl is refused while a sign-in is still in flight', async () => {
+    const tr = await boot({ signedOut: true })
+    let release!: () => void
+    const gate = new Promise<void>((r) => {
+      release = r
+    })
+    client.deviceLogin.mockImplementationOnce(async (req: { email: string }) => {
+      await gate
+      return { token: `tok-${req.email}`, me: meOf() }
+    })
+    const signingIn = tr.signIn('sara@demo.quart', 'pw')
+    await vi.waitFor(() => expect(client.deviceLogin).toHaveBeenCalled())
+    expect(await tr.setServerUrl('https://x.example')).toMatchObject({ ok: false, code: 'signed_in' })
+    release()
+    expect(await signingIn).toEqual({ ok: true })
+  })
+
+  for (const status of ['read_only', 'suspended'] as const) {
+    it(`a cached ${status} company stops a running timer at launch, offline`, async () => {
+      const tr = await boot()
+      await tr.startTimer(P1, null)
+      await work(MIN)
+      await tr.settled()
+      tr.dispose()
+
+      // The status changed while this computer was away; only the cached `me` says so.
+      const file = join(dir, 'session.json')
+      const cached = JSON.parse(await readFile(file, 'utf8')) as { me: MeResponse }
+      cached.me.company.status = status
+      await writeFile(file, JSON.stringify(cached))
+      const offline = async (): Promise<never> => {
+        throw new QuartNetworkError('offline')
+      }
+      for (const fn of [client.me, client.running, client.upsertEntry, client.ownSummary, client.heartbeat, client.uploadBlocks]) {
+        fn.mockImplementation(offline as never)
+      }
+      const again = new Tracker(deps())
+      trackers.push(again)
+      time.settle = () => again.settled()
+      await again.start()
+      await again.settled()
+
+      expect(again.view()).toMatchObject({ signedIn: true, online: false, timer: { status: 'stopped' }, lastStopByStatus: true })
+      expect(again.view().notices.map((n) => n.kind)).toEqual([status === 'suspended' ? 'company_suspended' : 'company_read_only'])
+      expect(hook.active).toBe(false)
+      await again.startTimer(P1, null)
+      expect(again.view().timer.status).toBe('stopped')
+    })
+  }
+
+  it('the last screenshot says how many screens it holds, from when this device took it', async () => {
+    const tr = await boot()
+    capturer.captureAll.mockResolvedValueOnce({
+      displays: [
+        { id: '1', bounds: { x: 0, y: 0, width: 1920, height: 1080 }, scaleFactor: 1 },
+        { id: '2', bounds: { x: 1920, y: 0, width: 1920, height: 1080 }, scaleFactor: 1 },
+      ],
+      images: new Map([
+        ['1', Buffer.from('a')],
+        ['2', Buffer.from('b')],
+      ]),
+    })
+    await tr.startTimer(P1, null)
+    await workUntil('09:06:00')
+    const req = client.shotCalls[0]?.req
+    expect(req).toBeDefined()
+    const dto: ScreenshotDto = {
+      id: req!.screenshotId,
+      blockStart: req!.blockStart,
+      takenAt: req!.takenAt,
+      blurred: false,
+      thumbUrl: 'https://store.test/t',
+      deletable: false,
+    }
+    client.listScreenshots.mockResolvedValue([dto])
+    await work(MIN)
+    expect(tr.view()).toMatchObject({ lastShot: { id: dto.id }, lastShotDisplays: 2 })
+
+    // One this device didn't take (another computer, or before a restart): unknown.
+    client.listScreenshots.mockResolvedValue([{ ...dto, id: E9, takenAt: iso('09:06:30') }])
+    await work(MIN)
+    expect(tr.view()).toMatchObject({ lastShot: { id: E9 }, lastShotDisplays: null })
   })
 })

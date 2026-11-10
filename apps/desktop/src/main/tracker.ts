@@ -1,5 +1,5 @@
 import * as nodeFs from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import {
   BLOCK_SECONDS,
   MAX_BLOCKS_PER_UPLOAD,
@@ -26,11 +26,20 @@ import type { EncodedShot } from './capture/encode'
 import { planShots } from './capture/schedule'
 import type { ActiveWindowSampler } from './os/active-window'
 import type { InputHook, InputKind } from './os/input-hook'
-import { Outbox, renameWithRetry, type NewOutboxOp, type OutboxFs } from './sync/outbox'
+import {
+  Outbox,
+  outboxFileText,
+  readOutboxFile,
+  removeWithRetry,
+  renameWithRetry,
+  type NewOutboxOp,
+  type OutboxFs,
+  type OutboxOp,
+} from './sync/outbox'
 import { SyncEngine, type SyncClient, type SyncEvent, type TickResult } from './sync/sync-engine'
 import { ActivityAccumulator } from './tracking/activity'
 import { IdleDetector, type IdleResolution } from './tracking/idle'
-import { createFileTimerStore, TimerService, type TimerState } from './tracking/timer'
+import { createFileTimerStore, TimerService, type OtherDevice, type TimerState } from './tracking/timer'
 import type { Clock } from './util/clock'
 import { ServerSetting } from './config/server-setting'
 import type { AppNotice, AppView, BridgeErrorCode, BridgeHandlers, BridgeResult, NoticeKind } from '../shared/bridge'
@@ -68,10 +77,13 @@ export type EncodeShot = (
   opts: { blur: boolean; layout: CompositeLayout },
 ) => Promise<EncodedShot>
 
+/** The file operations the tracker uses: the outbox's, and listing a folder. */
+export type TrackerFs = OutboxFs & Pick<typeof nodeFs, 'readdir'>
+
 export interface TrackerDeps {
   /** `userData`: holds outbox.json, timer.json, session.json and pending-shots/. */
   dataDir: string
-  fs?: OutboxFs
+  fs?: TrackerFs
   clock: Clock
   /** Calls `fn` every `ms` until the returned function is called. */
   scheduleEvery: (ms: number, fn: () => unknown) => () => void
@@ -99,8 +111,6 @@ export interface TrackerDeps {
   sellerContact?: string
   /** Downloads a screenshot thumbnail from its signed link (main process only, never the renderer). */
   fetchImage?: (url: string) => Promise<FetchedImage>
-  /** How many displays a screenshot composites. */
-  displayCount?: () => number
   log?: (message: string, error?: unknown) => void
 }
 
@@ -130,6 +140,8 @@ const SESSION_FILE = 'session.json'
 const CONFIG_FILE = 'config.json'
 const SHOTS_DIR = 'pending-shots'
 const THUMB_TYPES = new Set(['image/webp', 'image/png', 'image/jpeg'])
+/** Display counts kept for this device's latest screenshots. */
+const MAX_REMEMBERED_SHOTS = 50
 
 /** Until the company's settings are known nothing is captured and titles are never read. */
 const SAFE_TRACKING: TrackingSettings = {
@@ -180,6 +192,8 @@ interface StoredNotice {
   id: string
   kind: NoticeKind
   count: number
+  /** `other_device`: whether this device's timer stopped because of it, or nothing ran here. */
+  otherDevice?: OtherDevice
 }
 
 /** What survives a restart besides the token, the outbox and the timer state. */
@@ -188,8 +202,14 @@ interface SessionCache {
   userId: string | null
   /** Their last `me` (works offline); hidden from the view while signed out. */
   me: MeResponse | null
-  /** The language chosen in the app; overrides the account's. */
+  /** The language chosen in the app (FR | EN); overrides the account's, for `localeFor` only. */
   locale: Locale | null
+  /**
+   * Who chose `locale`: a person (signed in), or null when it was chosen on the sign-in screen,
+   * which is for the sign-in that follows (it then becomes that person's). Another person's
+   * sign-in never inherits it.
+   */
+  localeFor: string | null
   /** While the timer runs, the last moment the tracker was known to be alive (a crash leaves it). */
   lastAliveAt: string | null
   /** The project and task this person's timer ran on last (the tray's "Start: …"). */
@@ -198,7 +218,15 @@ interface SessionCache {
   lastStop: { at: string; byStatus: boolean } | null
 }
 
-const EMPTY_CACHE: SessionCache = { userId: null, me: null, locale: null, lastAliveAt: null, lastSelection: null, lastStop: null }
+const EMPTY_CACHE: SessionCache = {
+  userId: null,
+  me: null,
+  locale: null,
+  localeFor: null,
+  lastAliveAt: null,
+  lastSelection: null,
+  lastStop: null,
+}
 
 const blockOf = (ms: number) => ms - (((ms % BLOCK_MS) + BLOCK_MS) % BLOCK_MS)
 const iso = (ms: number) => new Date(ms).toISOString()
@@ -231,13 +259,19 @@ const STATE_NOTICES: readonly NoticeKind[] = ['company_read_only', 'company_susp
  *   opens with `idleSince` = the sleep start. The sleep itself is never counted.
  */
 export class Tracker {
-  private readonly fs: OutboxFs
+  private readonly fs: TrackerFs
   private readonly net: TrackerClient
   private readonly log: (message: string, error?: unknown) => void
   private cache: SessionCache = { ...EMPTY_CACHE }
   private cacheWrite: Promise<void> = Promise.resolve()
   private session: Session | null = null
   private signedIn = false
+  /**
+   * The session epoch: it moves on at every sign-out and sign-in. Every request path takes it
+   * before it awaits and drops the answer, or the error (a 401 included), once it has moved: a
+   * late answer for the previous person (or the previous token) never acts on the next session.
+   */
+  private epoch = 0
   private readOnly = false
   private online = true
   /** The company's settings as last fetched. */
@@ -275,6 +309,12 @@ export class Tracker {
   private macMissing: MacPermissionKind[] = []
   private captureNoticeMuted = false
   private summary: { data: OwnSummary; at: number } | null = null
+  /**
+   * The spans this device's timer ran without a break (a switch or an adopted entry is no
+   * break), the last one open while it runs. Live time is their part after the summary's
+   * instant, so the totals never drop between a switch or a stop and the next summary.
+   */
+  private runs: Array<{ since: number; until: number | null }> = []
   private screenshots: ScreenshotDto[] = []
   private readonly viewListeners = new Set<(v: AppView) => void>()
   private viewQueued = false
@@ -284,8 +324,11 @@ export class Tracker {
   private pumpAgain = false
   private syncEvents: SyncEvent[] = []
   private batching = 0
+  /** The batch of timer events being applied, until its state is final. */
+  private batchRun: Promise<void> | null = null
   private dirty = false
   private disposed = false
+  private shuttingDown: Promise<void> | null = null
   private readonly powerListeners: Array<[PowerEvent, () => void]> = []
   /** The sign-in or sign-out running now; the next one waits for it, the same one joins it. */
   private accountOp: { kind: 'signIn' | 'signOut'; done: Promise<unknown> } | null = null
@@ -301,6 +344,8 @@ export class Tracker {
   private stoppingForStatus = false
   /** The last thumbnail fetched, as a data: URL. */
   private thumb: { id: string; url: string } | null = null
+  /** Screenshot id → how many displays it composites, for the ones this device took. */
+  private readonly shotDisplays = new Map<string, number>()
 
   constructor(private readonly deps: TrackerDeps) {
     this.fs = deps.fs ?? nodeFs
@@ -327,6 +372,7 @@ export class Tracker {
       return null
     })
     await this.openSession()
+    await this.sweepShots()
     this.attachPower()
     const timer = this.session!.timer
     this.wasRunning = timer.state().status === 'running'
@@ -358,13 +404,22 @@ export class Tracker {
     this.viewListeners.clear()
   }
 
-  /** Quitting: stop the timer, queue what was counted, try to send it for a moment, then dispose. */
-  async shutdown(): Promise<void> {
+  /**
+   * The app ends (a quit, or the OS ending the session): stop the timer at this instant, queue
+   * what was counted, try to send it for `drainMs` (0 when the session ends without waiting),
+   * then dispose. Called again while it runs, it returns the same run.
+   */
+  shutdown(opts: { drainMs?: number } = {}): Promise<void> {
+    this.shuttingDown ??= this.doShutdown(opts.drainMs ?? SHUTDOWN_DRAIN_MS)
+    return this.shuttingDown
+  }
+
+  private async doShutdown(drainMs: number): Promise<void> {
     if (this.signedIn && !this.disposed) {
       try {
         await this.stopTimer()
         await this.settleBlocks(true)
-        await this.drain(SHUTDOWN_DRAIN_MS)
+        if (drainMs > 0) await this.drain(drainMs)
       } catch (e) {
         this.log('Shutdown flush failed', e)
       }
@@ -415,6 +470,8 @@ export class Tracker {
       if (code === 'invalid_credentials') return this.failure('auth.invalid', code)
       return this.failure('auth.generic', code)
     }
+    // A new session: answers to anything asked before this point are ignored from now on.
+    this.epoch++
     try {
       // Writes still in flight must land before the outbox may be moved aside. Not `settled()`:
       // a server sign-out queued behind this sign-in is one of the background tasks.
@@ -429,8 +486,13 @@ export class Tracker {
       } catch (e) {
         if (!(e instanceof QuartNetworkError)) this.log('Could not refresh the account after sign-in', e)
       }
-      this.cache = { ...this.cache, userId, me }
+      // A language picked on the sign-in screen becomes this person's own choice.
+      const localeFor = this.cache.locale !== null && this.cache.localeFor === null ? userId : this.cache.localeFor
+      this.cache = { ...this.cache, userId, me, localeFor }
       this.saveCache()
+      // The outbox is this person's from here on (on disk too), so their set-aside queue may join it.
+      await this.cacheWrite
+      await this.restoreSetAside(userId)
       const { engine, timer } = this.session!
       await timer.load()
       this.signedIn = true
@@ -473,7 +535,7 @@ export class Tracker {
   async stop(): Promise<void> {
     if (!this.signedIn) return
     await this.stopTimer()
-    this.bg(this.pumpSync())
+    this.bg(this.syncThenSummary())
   }
 
   async resolveIdle(choice: IdleResolution): Promise<void> {
@@ -486,11 +548,15 @@ export class Tracker {
       this.emitView()
       return
     }
-    const st = session.timer.state()
-    await this.discardPrompt()
-    if (choice === 'discard_continue' && st.status === 'running' && sameId(st.entryId, p.entryId)) {
-      await session.timer.start(st.projectId, st.taskId)
+    // Never decided on the transient "stopped" of a batch of sync events (an adopted tail).
+    const st = await this.timerAfterBatch()
+    if (choice === 'discard_continue' && st.status === 'running' && this.isKnownProject(st.projectId, st.taskId)) {
+      // A start like any other: refused during a sign-in or sign-out, while read-only, or
+      // without the macOS permissions. It discards the prompt first.
+      await this.begin(st.projectId, st.taskId, (timer) => timer.start(st.projectId, st.taskId))
     }
+    // Discarded in any case, also when the start was refused.
+    if (this.prompt) await this.discardPrompt()
     this.emitView()
   }
 
@@ -502,14 +568,17 @@ export class Tracker {
   async deleteScreenshot(id: string): Promise<BridgeResult> {
     const session = this.session
     if (!this.signedIn || !session) return this.failure('auth.generic', 'generic')
+    const epoch = this.epoch
     session.engine.wake()
     await this.pumpSync()
+    if (epoch !== this.epoch) return this.failure('auth.generic', 'generic')
     if (session.outbox.size() > 0) {
       return this.online
         ? this.failure('desktop.error.deleteSyncPending', 'sync_pending')
         : this.failure('desktop.error.deleteOffline', 'offline')
     }
     const slot = await this.slotOf(id)
+    if (epoch !== this.epoch) return this.failure('auth.generic', 'generic')
     const provisional = slot !== null && !this.deletedSlots.has(slot)
     // Held from now on: a block of the slot flushed while the request runs must not be sent.
     if (slot !== null) this.deletedSlots.add(slot)
@@ -519,8 +588,10 @@ export class Tracker {
       if (!res || typeof res !== 'object') throw new QuartNetworkError('Unexpected answer from the server')
     } catch (e) {
       if (provisional) this.deletedSlots.delete(slot)
-      return this.deleteFailure(e)
+      return this.deleteFailure(e, epoch)
     }
+    // The session ended meanwhile: the next one learns the deletion from the server itself.
+    if (epoch !== this.epoch) return this.failure('auth.generic', 'generic')
     try {
       await this.applyDeletion(res, slot)
     } catch (e) {
@@ -533,7 +604,7 @@ export class Tracker {
   }
 
   async setLocale(locale: Locale): Promise<void> {
-    this.cache = { ...this.cache, locale }
+    this.cache = { ...this.cache, locale, localeFor: this.signedIn ? this.cache.userId : null }
     this.saveCache()
     this.emitView()
   }
@@ -551,6 +622,11 @@ export class Tracker {
     if (this.signedIn || this.accountOp) return this.failure('desktop.error.serverWhileSignedIn', 'signed_in')
     const next = url === null ? null : parseServerUrl(url)
     if (url !== null && next === null) return this.failure('desktop.error.serverUrl', 'invalid_url')
+    // Changes still queued belong to this server: another one would take (and acknowledge) them.
+    const changes = (next ?? this.server.defaultUrl) !== this.server.url
+    if (changes && (this.session?.outbox.size() ?? 0) > 0) {
+      return this.failure('desktop.error.serverChangesWaiting', 'changes_waiting')
+    }
     this.server.set(next)
     try {
       await this.saveConfig()
@@ -588,14 +664,17 @@ export class Tracker {
     const shot = this.screenshots.find((s) => sameId(s.id, id))
     if (!shot) return null
     if (this.thumb && sameId(this.thumb.id, shot.id)) return this.thumb.url
+    const epoch = this.epoch
     try {
       const link = new URL(shot.thumbUrl)
       if (link.protocol !== 'https:' && link.protocol !== 'http:') return null
       const { contentType, bytes } = await fetchImage(link.href)
+      // Asked for by the previous session: never shown to the next person.
+      if (epoch !== this.epoch || !this.signedIn) return null
       const type = contentType.split(';')[0]!.trim().toLowerCase()
       if (!THUMB_TYPES.has(type) || bytes.byteLength === 0 || bytes.byteLength > MAX_THUMB_BYTES) return null
       const url = `data:${type};base64,${Buffer.from(bytes).toString('base64')}`
-      if (this.signedIn) this.thumb = { id: shot.id, url }
+      this.thumb = { id: shot.id, url }
       return url
     } catch {
       // A missing thumbnail only leaves the drawn placeholder in the window.
@@ -663,6 +742,7 @@ export class Tracker {
     const timer: TimerState = this.session?.timer.state() ?? { status: 'stopped' }
     const live = this.liveSeconds(now, timer)
     const summary = this.signedIn ? this.summary?.data : undefined
+    const lastShot = this.signedIn ? latestShot(this.screenshots) : null
     return {
       signedIn: this.signedIn,
       locale,
@@ -673,8 +753,8 @@ export class Tracker {
       timer,
       today: { workedSeconds: (summary?.today.workedSeconds ?? 0) + live, activity: this.recentActivity(now) },
       week: { workedSeconds: (summary?.week.workedSeconds ?? 0) + live },
-      lastShot: this.signedIn ? latestShot(this.screenshots) : null,
-      displays: this.displayCount(),
+      lastShot,
+      lastShotDisplays: this.lastShotDisplays(lastShot),
       idlePrompt: this.prompt ? { idleSince: iso(this.prompt.idleSince) } : null,
       notices: this.notices.map((n) => this.noticeView(n, locale)),
       online: this.online,
@@ -707,37 +787,76 @@ export class Tracker {
       store: createFileTimerStore(join(dataDir, TIMER_FILE), this.fs),
       newId: this.deps.newId,
       platform: this.deps.platform,
+      // An unanswered idle prompt says when the person left: after a sleep, a crash, or walking away.
+      lastAlive: (s) => (this.prompt && sameId(this.prompt.entryId, s.entryId) ? new Date(this.prompt.idleSince) : null),
     })
     await timer.load()
     const engine = new SyncEngine({
       outbox,
       client: this.net,
       clock,
-      onEvent: (e) => void this.syncEvents.push(e),
+      // Only this session's engine reports to the tracker (a previous person's never does).
+      onEvent: (e) => {
+        if (this.session?.engine === engine) this.syncEvents.push(e)
+      },
       readFile: (p) => this.fs.readFile(p),
-      removeFile: (p) => this.fs.rm(p, { force: true }),
+      removeFile: (p) => removeWithRetry(this.fs, p),
     })
     const off = timer.onChange((s) => this.onTimerChange(s))
     this.session = { outbox, timer, engine, off }
   }
 
-  /** Another person signs in: the previous person's queue is set aside (never sent or deleted) and everything starts fresh. */
+  /**
+   * Another person signs in: the previous person's queue is set aside and everything starts
+   * fresh. It is never sent under another person's token and never deleted: it waits in
+   * `outbox.prev-<their id>-<time>.json`, with the server it was queued for, until they sign in
+   * on this computer again (`restoreSetAside`).
+   */
   private async switchPerson(previousUserId: string): Promise<void> {
     const old = this.session!
     old.off()
+    // A reconcile of the previous person's timer still in flight must not write timer.json (the
+    // next person's now), nor the outbox file once it is set aside.
+    old.timer.detach()
+    await old.outbox.close()
     const file = join(this.deps.dataDir, OUTBOX_FILE)
-    if (old.outbox.size() > 0) {
-      const stamp = iso(this.nowMs()).replace(/[:.]/g, '-')
-      const aside = join(this.deps.dataDir, `outbox.prev-${previousUserId.replace(/[^\w-]/g, '_')}-${stamp}.json`)
-      await renameWithRetry(this.fs, file, aside)
-      this.log(`Signed in as another person: the previous queue was moved to ${aside}`)
-    } else {
-      await this.fs.rm(file, { force: true })
+    try {
+      if (old.outbox.size() > 0) {
+        const stamp = iso(this.nowMs()).replace(/[:.]/g, '-')
+        const aside = join(this.deps.dataDir, `${setAsidePrefix(previousUserId)}${stamp}.json`)
+        // Written whole (tmp, flush, rename) before the outbox goes: a crash leaves both, never neither.
+        const text = outboxFileText(old.outbox.list(), old.outbox.acceptedEntryIds(), {
+          userId: previousUserId,
+          serverUrl: this.server.url,
+        })
+        await writeAtomic(this.fs, aside, text)
+        await removeWithRetry(this.fs, file)
+        this.log(`Signed in as another person: the previous queue was moved to ${aside}`)
+      } else {
+        await this.fs.rm(file, { force: true })
+      }
+      await this.fs.rm(join(this.deps.dataDir, TIMER_FILE), { force: true })
+    } catch (e) {
+      // Failed half-way (a full disk, a locked file): nothing is lost, the queue is still on the
+      // disk (in outbox.json, set aside, or both: restoring skips an op it already has). The
+      // tracker must not stay on the closed outbox and the detached timer, or nobody could sign
+      // in any more: the session is opened again from the disk, and this sign-in fails.
+      this.session = null
+      await this.openSession()
+      this.wasRunning = this.session!.timer.state().status === 'running'
+      throw e
     }
-    await this.fs.rm(join(this.deps.dataDir, TIMER_FILE), { force: true })
     this.resetTracking()
-    // The previous person's last project and stop are theirs, not the next person's.
-    this.cache = { ...this.cache, lastSelection: null, lastStop: null }
+    // The previous person's last project, stop and language are theirs, not the next person's
+    // (a language picked on the sign-in screen, by nobody yet, is kept for this sign-in).
+    const pickedHere = this.cache.localeFor === null
+    this.cache = {
+      ...this.cache,
+      lastSelection: null,
+      lastStop: null,
+      locale: pickedHere ? this.cache.locale : null,
+      localeFor: null,
+    }
     this.session = null
     await this.openSession()
     this.wasRunning = false
@@ -756,8 +875,10 @@ export class Tracker {
     this.shots = null
     this.activeBlock = null
     this.summary = null
+    this.runs = []
     this.screenshots = []
     this.thumb = null
+    this.shotDisplays.clear()
     this.lastSyncAt = null
     this.notices = []
     this.readOnly = false
@@ -765,6 +886,8 @@ export class Tracker {
 
   /** Signed out: stop the timer (queued), keep the queue, stop every loop, forget the token. */
   private async endSession(drain: boolean): Promise<void> {
+    // Answers to the session's requests still in flight (me, the summary, a heartbeat) are ignored.
+    this.epoch++
     await this.stopTimer()
     await this.settleBlocks(true)
     if (drain) await this.drain(SIGN_OUT_DRAIN_MS)
@@ -778,6 +901,7 @@ export class Tracker {
       this.log('Could not delete the device token', e)
     }
     this.summary = null
+    this.runs = []
     this.screenshots = []
     this.thumb = null
     this.lastSyncAt = null
@@ -847,13 +971,37 @@ export class Tracker {
     } finally {
       this.timerOps.delete(run)
     }
-    this.bg(this.pumpSync())
+    this.bg(this.syncThenSummary())
+  }
+
+  /** Sends the change, then fetches the totals that now hold it. */
+  private async syncThenSummary(): Promise<void> {
+    await this.pumpSync()
+    await this.refreshSummary()
   }
 
   private checkProject(projectId: string, taskId: string | null): void {
     const project = this.cache.me?.projects.find((p) => sameId(p.id, projectId))
     if (!project) throw new Error('Unknown project')
     if (taskId !== null && !project.tasks.some((k) => sameId(k.id, taskId))) throw new Error('Unknown task')
+  }
+
+  private isKnownProject(projectId: string, taskId: string | null): boolean {
+    try {
+      this.checkProject(projectId, taskId)
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  /**
+   * The timer's state once the batch of sync events being applied is over: a refused entry and
+   * its adoption arrive as two changes, and the "stopped" between them is not the truth.
+   */
+  private async timerAfterBatch(): Promise<TimerState> {
+    while (this.batchRun) await this.batchRun
+    return this.timerState()
   }
 
   /**
@@ -864,7 +1012,16 @@ export class Tracker {
     const session = this.session
     if (!session) return
     if (this.prompt) {
+      const pressed = this.nowMs()
       await this.discardPrompt()
+      // Whatever still runs (an entry adopted meanwhile) stops too; nothing if it already did.
+      if (this.timerState().status === 'running') {
+        try {
+          await session.timer.stop(new Date(pressed))
+        } finally {
+          this.applyState()
+        }
+      }
       return
     }
     const now = this.nowMs()
@@ -890,9 +1047,13 @@ export class Tracker {
     const p = this.prompt
     const session = this.session
     if (!p || !session) return
-    const st = session.timer.state()
-    if (st.status === 'running' && sameId(st.entryId, p.entryId)) {
-      const at = Math.min(this.nowMs(), Math.max(p.idleSince, Date.parse(st.startedAt) + SECOND_MS))
+    const pressed = this.nowMs()
+    // Read once a batch of sync events is applied: its transient "stopped" would skip the stop
+    // and leave the adopted tail running, the idle span billed.
+    const st = await this.timerAfterBatch()
+    // The prompt follows the running timer under a new id (an adopted tail): that one stops.
+    if (st.status === 'running' && (sameId(st.entryId, p.entryId) || this.prompt === p)) {
+      const at = Math.min(pressed, Math.max(p.idleSince, Date.parse(st.startedAt) + SECOND_MS))
       try {
         await session.timer.stop(new Date(at))
       } finally {
@@ -920,7 +1081,7 @@ export class Tracker {
       this.rememberSelection(s.projectId, s.taskId)
     } else {
       if (this.wasRunning) this.rememberStop(s.pendingStop?.at ?? iso(this.nowMs()), this.stoppingForStatus)
-      if (s.otherDevice) this.addNotice('other_device')
+      if (s.otherDevice) this.showOtherDevice(s.otherDevice)
       if (s.stopRejected) this.addNotice('stop_rejected')
     }
     this.wasRunning = s.status === 'running'
@@ -960,6 +1121,7 @@ export class Tracker {
       this.dirty = true
       return
     }
+    this.trackRun(at)
     const run = this.runningState()
     if (this.prompt) {
       // Never answered on the person's behalf: the same timer under a new id (an adopted tail,
@@ -982,6 +1144,19 @@ export class Tracker {
     }
     this.openCount(want!, at)
     this.startSensing(at)
+  }
+
+  /** Opens or closes the timer's current unbroken run (see `runs`). */
+  private trackRun(at: number): void {
+    const st = this.timerState()
+    const last = this.runs[this.runs.length - 1]
+    if (st.status === 'running') {
+      if (!last || last.until !== null) this.runs.push({ since: Date.parse(st.startedAt), until: null })
+    } else if (last && last.until === null) {
+      // A stop at an earlier instant (a discarded idle span) ends the run there.
+      const stoppedAt = st.pendingStop ? Date.parse(st.pendingStop.at) : Number.NaN
+      last.until = Number.isFinite(stoppedAt) ? Math.max(last.since, Math.min(at, stoppedAt)) : at
+    }
   }
 
   private openCount(entryId: string, at: number): void {
@@ -1257,13 +1432,19 @@ export class Tracker {
   private async minuteTick(): Promise<void> {
     const session = this.session
     if (!this.signedIn || !session) return
+    const epoch = this.epoch
     if (session.timer.state().status === 'running' && this.suspendedAt === null) {
       this.markAlive(this.prompt ? this.prompt.idleSince : this.nowMs())
       try {
         await session.timer.heartbeat()
       } catch (e) {
-        this.onRequestError(e, 'Heartbeat failed')
+        this.onRequestError(e, 'Heartbeat failed', epoch)
       }
+      if (epoch !== this.epoch) return
+      // "Starting one elsewhere stops this one" (spec 4.1): learnt within a minute, not at the
+      // next refused block. One GET while a timer runs here and the server answers.
+      if (this.online) await session.timer.reconcile().catch((e: unknown) => this.log('Reconcile failed', e))
+      if (epoch !== this.epoch) return
     }
     await this.refreshSummary()
   }
@@ -1405,6 +1586,7 @@ export class Tracker {
         await this.removeFiles(files)
         return
       }
+      this.rememberShotDisplays(id, layout.tiles.length)
       item.op = {
         kind: 'screenshot',
         screenshotId: id,
@@ -1471,8 +1653,103 @@ export class Tracker {
     this.held = this.held.filter((h) => h !== item)
   }
 
+  /** Best effort, retried while Windows holds a file; a leftover is deleted at the next launch (`sweepShots`). */
   private async removeFiles(paths: string[]): Promise<void> {
-    await Promise.all(paths.map((p) => this.fs.rm(p, { force: true }).catch(() => undefined)))
+    await Promise.all(paths.map((p) => removeWithRetry(this.fs, p).catch(() => undefined)))
+  }
+
+  /**
+   * At launch, before anything is captured: deletes the screenshot files in pending-shots/ that
+   * no queued op refers to, in this outbox or a set-aside one (a crash while they waited for an
+   * idle decision, a delete an antivirus refused). Real screen images never stay on the disk.
+   */
+  private async sweepShots(): Promise<void> {
+    const dir = join(this.deps.dataDir, SHOTS_DIR)
+    let names: string[]
+    try {
+      names = await this.fs.readdir(dir)
+    } catch {
+      return // no folder yet
+    }
+    const kept = new Set<string>()
+    const keep = (ops: readonly { kind: string }[]) => {
+      for (const o of ops as readonly NewOutboxOp[]) {
+        if (o.kind === 'screenshot') kept.add(basename(o.fullPath).toLowerCase()).add(basename(o.thumbPath).toLowerCase())
+      }
+    }
+    keep(this.session?.outbox.list() ?? [])
+    try {
+      for (const file of await this.setAsideFiles()) keep((await readOutboxFile(this.fs, join(this.deps.dataDir, file)))?.ops ?? [])
+    } catch (e) {
+      // A set-aside queue that can't be read now may still refer to some: keep everything.
+      this.log('Could not read a set-aside queue; screenshot files were kept', e)
+      return
+    }
+    const gone = names.filter((n) => !kept.has(n.toLowerCase()))
+    await this.removeFiles(gone.map((n) => join(dir, n)))
+  }
+
+  /**
+   * The person signs in again on this computer: the queues set aside for them when another
+   * person signed in go back in front of their outbox, oldest first, in one write (an op already
+   * there, after a crash between that write and the clean-up, isn't added twice), and their
+   * files go. Only queues made for this server come back; one that can't be read now stays for
+   * the next sign-in.
+   */
+  private async restoreSetAside(userId: string): Promise<void> {
+    const session = this.session
+    if (!session) return
+    const prefix = setAsidePrefix(userId).toLowerCase()
+    const files = (await this.setAsideFiles()).filter((n) => n.toLowerCase().startsWith(prefix))
+    const ops: OutboxOp[] = []
+    const accepted: string[] = []
+    const restored: string[] = []
+    for (const name of files) {
+      const path = join(this.deps.dataDir, name)
+      let queue: Awaited<ReturnType<typeof readOutboxFile>>
+      try {
+        queue = await readOutboxFile(this.fs, path)
+      } catch (e) {
+        this.log(`A queue set aside for this person can't be read now; it is kept: ${path}`, e)
+        continue
+      }
+      if (!queue) continue
+      const server = queue.raw['serverUrl']
+      const here = parseServerUrl(this.server.url) ?? this.server.url
+      if (typeof server === 'string' && parseServerUrl(server) !== here) {
+        this.log(`A queue set aside for another server is kept: ${path}`)
+        continue
+      }
+      ops.push(...queue.ops)
+      accepted.push(...queue.acceptedEntryIds)
+      restored.push(path)
+    }
+    if (restored.length === 0) return
+    await session.outbox.edit(
+      (current) => {
+        const seen = new Set(current.map((o) => o.id))
+        const front: NewOutboxOp[] = []
+        for (const { nextAttemptAt: _due, ...op } of ops) {
+          if (seen.has(op.id)) continue
+          seen.add(op.id)
+          front.push(op) // due at once again
+        }
+        return [...front, ...current]
+      },
+      { acceptedEntryIds: accepted },
+    )
+    for (const path of restored) await removeWithRetry(this.fs, path).catch((e: unknown) => this.log('Could not remove a restored queue', e))
+  }
+
+  /** The queues set aside for people who signed out here before another person signed in. */
+  private async setAsideFiles(): Promise<string[]> {
+    let names: string[]
+    try {
+      names = await this.fs.readdir(this.deps.dataDir)
+    } catch {
+      return []
+    }
+    return names.filter((n) => n.startsWith('outbox.prev-') && n.endsWith('.json')).sort()
   }
 
   /* ---------- screenshot deletion ---------- */
@@ -1480,8 +1757,10 @@ export class Tracker {
   private async slotOf(id: string): Promise<number | null> {
     let shot = this.screenshots.find((s) => sameId(s.id, id))
     if (!shot && this.summary) {
+      const epoch = this.epoch
       try {
         const list = await this.net.listScreenshots(this.summary.data.today.workDay)
+        if (epoch !== this.epoch) return null
         if (Array.isArray(list)) this.screenshots = list
         shot = this.screenshots.find((s) => sameId(s.id, id))
       } catch {
@@ -1508,7 +1787,9 @@ export class Tracker {
         // A new id (split) or the same id with a new start (trim): the timer follows the server.
         if (dto || !sameId(runningId, cur.entryId)) {
           adopted = dto ?? (await this.net.running()).entry
-          await timer.onSyncEvent({ type: 'running_adopted', staleEntryId: cur.entryId, entry: adopted })
+          // The cut entry as stored now: its tail starts 10 minutes after it ends.
+          const staleEntry = entries.find((e) => sameId(e.id, cur.entryId)) ?? null
+          await timer.onSyncEvent({ type: 'running_adopted', staleEntryId: cur.entryId, entry: adopted, staleEntry })
           const after = timer.state()
           if (adopted && after.status === 'running' && sameId(after.entryId, adopted.id) && !sameId(adopted.id, cur.entryId)) {
             this.relabelFrom(cur.entryId, adopted.id, slot === null ? Date.parse(adopted.startedAt) : slot + BLOCK_MS)
@@ -1548,18 +1829,20 @@ export class Tracker {
     await this.removeFiles(removed)
   }
 
-  private deleteFailure(e: unknown): BridgeResult {
+  private deleteFailure(e: unknown, epoch: number): BridgeResult {
+    // An answer to the previous session acts on nothing.
+    if (epoch !== this.epoch) return this.failure('auth.generic', 'generic')
     if (e instanceof QuartNetworkError) return this.failure('desktop.error.deleteOffline', 'offline')
     if (e instanceof QuartApiError) {
       if (e.status === 401) {
-        this.bg(this.onSignedOutByServer())
+        this.bg(this.onSignedOutByServer(epoch))
         return this.failure('desktop.notice.signedOut.body', 'generic')
       }
       if (e.code === 'screenshot_block_open') return this.failure('desktop.error.deleteBlockOpen', 'block_open')
       if (e.code === 'screenshot_locked') return this.failure('desktop.error.deleteLocked', 'locked')
       if (e.status === 404) {
         // Maybe this device's own earlier DELETE whose answer was lost: adopt the server's timer (api.ts).
-        this.bg(this.adoptServerRunning())
+        this.bg(this.adoptServerRunning(epoch))
         return this.failure('desktop.error.deleteNotFound', 'not_found')
       }
     }
@@ -1567,13 +1850,20 @@ export class Tracker {
     return this.failure('auth.generic', 'generic')
   }
 
-  private async adoptServerRunning(): Promise<void> {
+  private async adoptServerRunning(epoch: number): Promise<void> {
     const session = this.session
     const cur = session?.timer.state()
     if (!session || cur?.status !== 'running') return
     const { entry } = await this.net.running()
-    if (entry === null || entry === undefined) await session.timer.reconcile()
-    else await session.timer.onSyncEvent({ type: 'running_adopted', staleEntryId: cur.entryId, entry })
+    if (epoch !== this.epoch) return
+    if (entry === null || entry === undefined) {
+      await session.timer.reconcile()
+      return
+    }
+    // The earlier DELETE cut the running entry: its stored end tells its tail from another machine's timer.
+    const staleEntry = await this.net.getEntry(cur.entryId).catch(() => null)
+    if (epoch !== this.epoch) return
+    await session.timer.onSyncEvent({ type: 'running_adopted', staleEntryId: cur.entryId, entry, staleEntry })
   }
 
   /* ---------- sync ---------- */
@@ -1594,6 +1884,7 @@ export class Tracker {
           for (let i = 0; i < MAX_OPS_PER_PUMP; i++) {
             const session = this.session
             if (!this.signedIn || !session || this.disposed) return
+            const epoch = this.epoch
             let result: TickResult
             try {
               result = await session.engine.tick()
@@ -1601,7 +1892,7 @@ export class Tracker {
               this.log('Sync failed', e)
               result = 'backoff'
             }
-            await this.applySyncEvents()
+            await this.applySyncEvents(epoch)
             if (result !== 'progress') break
           }
         } while (this.pumpAgain)
@@ -1624,31 +1915,42 @@ export class Tracker {
   /**
    * Applies what one sync tick reported. Timer events go to the timer as one batch (the
    * transient "stopped" between them is never acted on); the rest run after, outside the pump.
+   * A sign-out or read-only answer to a tick sent under a previous session (`epoch`) is ignored.
    */
-  private async applySyncEvents(): Promise<void> {
+  private async applySyncEvents(epoch: number): Promise<void> {
     const events = this.syncEvents.splice(0)
     if (events.length === 0) return
     const timer = this.session?.timer
     if (timer) {
-      this.batching++
+      const batch = (async () => {
+        this.batching++
+        try {
+          await Promise.all(
+            events
+              .filter((e) => e.type === 'entry_reconciled' || e.type === 'running_adopted')
+              .map((e) => timer.onSyncEvent(e).catch((err: unknown) => this.log('The timer could not apply a sync event', err))),
+          )
+        } finally {
+          this.batching--
+        }
+        if (this.dirty && this.batching === 0) {
+          this.dirty = false
+          this.applyState()
+        }
+      })()
+      // A stop, a discard or a "discard and continue" waits for it (`timerAfterBatch`).
+      this.batchRun = batch
       try {
-        await Promise.all(
-          events
-            .filter((e) => e.type === 'entry_reconciled' || e.type === 'running_adopted')
-            .map((e) => timer.onSyncEvent(e).catch((err: unknown) => this.log('The timer could not apply a sync event', err))),
-        )
+        await batch
       } finally {
-        this.batching--
-      }
-      if (this.dirty && this.batching === 0) {
-        this.dirty = false
-        this.applyState()
+        if (this.batchRun === batch) this.batchRun = null
       }
     }
+    const current = epoch === this.epoch
     for (const e of events) {
       if (e.type === 'dropped') this.addNotice('dropped', e.count)
-      else if (e.type === 'company_read_only') this.bg(this.onReadOnly())
-      else if (e.type === 'signed_out') this.bg(this.onSignedOutByServer())
+      else if (e.type === 'company_read_only' && current) this.bg(this.onReadOnly())
+      else if (e.type === 'signed_out' && current) this.bg(this.onSignedOutByServer(epoch))
     }
     this.emitView()
   }
@@ -1676,17 +1978,23 @@ export class Tracker {
     this.addNotice(kind)
   }
 
-  private async onSignedOutByServer(): Promise<void> {
-    if (!this.signedIn) return
+  /** The server closed the session `epoch` (a 401). Never the next one: a late 401 is for the old token. */
+  private async onSignedOutByServer(epoch: number): Promise<void> {
+    if (!this.signedIn || epoch !== this.epoch) return
     this.addNotice('signed_out')
     await this.account('signOut', async () => {
-      if (this.signedIn) await this.endSession(false)
+      // A sign-out or sign-in in between already ended that session.
+      if (this.signedIn && epoch === this.epoch) await this.endSession(false)
     })
   }
 
-  /** 401 anywhere signs out; 403 company_read_only stops; offline is expected; the rest is logged. */
-  private onRequestError(e: unknown, what: string): void {
-    if (e instanceof QuartApiError && e.status === 401) this.bg(this.onSignedOutByServer())
+  /**
+   * 401 anywhere signs out; 403 company_read_only stops; offline is expected; the rest is logged.
+   * An error answered to a previous session (`epoch`) acts on nothing.
+   */
+  private onRequestError(e: unknown, what: string, epoch: number): void {
+    if (epoch !== this.epoch) return
+    if (e instanceof QuartApiError && e.status === 401) this.bg(this.onSignedOutByServer(epoch))
     else if (e instanceof QuartApiError && e.status === 403 && (e.code === 'company_read_only' || e.code === 'company_suspended')) {
       this.bg(this.onReadOnly())
     }
@@ -1709,15 +2017,17 @@ export class Tracker {
 
   private async refreshMe(): Promise<void> {
     if (!this.signedIn) return
+    const epoch = this.epoch
     try {
       const me = await this.net.me()
-      if (!this.signedIn || !me || typeof me !== 'object' || !me.company) return
+      // The previous person's projects and settings never reach the next one.
+      if (epoch !== this.epoch || !this.signedIn || !me || typeof me !== 'object' || !me.company) return
       this.cache = { ...this.cache, me }
       this.saveCache()
       this.applyMe(me)
       if (isReadOnly(me)) await this.onReadOnly()
     } catch (e) {
-      this.onRequestError(e, 'Settings refresh failed')
+      this.onRequestError(e, 'Settings refresh failed', epoch)
     }
   }
 
@@ -1742,14 +2052,21 @@ export class Tracker {
 
   private async refreshSummary(): Promise<void> {
     if (!this.signedIn) return
+    const epoch = this.epoch
+    // The previous person's totals and screenshots (whose thumbnails `shotThumb` would fetch)
+    // never reach the next one.
+    const current = () => epoch === this.epoch && this.signedIn
     try {
       const data = await this.net.ownSummary()
-      if (!this.signedIn) return
-      this.summary = { data, at: this.nowMs() }
+      if (!current()) return
+      const at = this.nowMs()
+      this.summary = { data, at }
+      // Runs over before this summary are in it now.
+      this.runs = this.runs.filter((r) => r.until === null || r.until > at)
       const list = await this.net.listScreenshots(data.today.workDay)
-      if (this.signedIn && Array.isArray(list)) this.screenshots = list
+      if (current() && Array.isArray(list)) this.screenshots = list
     } catch (e) {
-      this.onRequestError(e, 'Summary refresh failed')
+      this.onRequestError(e, 'Summary refresh failed', epoch)
     }
     this.emitView()
   }
@@ -1757,7 +2074,10 @@ export class Tracker {
   /* ---------- view helpers ---------- */
 
   private locale(): Locale {
-    return this.cache.locale ?? this.cache.me?.user.locale ?? this.deps.systemLocale
+    const { locale, localeFor, userId } = this.cache
+    // Signed in, only the person's own choice counts; signed out, the last choice made here.
+    const mine = locale !== null && (!this.signedIn || localeFor === null || (userId !== null && sameId(localeFor, userId)))
+    return (mine ? locale : null) ?? this.cache.me?.user.locale ?? this.deps.systemLocale
   }
 
   private text(key: MessageKey, vars?: Record<string, string | number>): string {
@@ -1772,13 +2092,17 @@ export class Tracker {
     return this.deps.sellerContact?.trim() || DEFAULT_SELLER_CONTACT
   }
 
-  private displayCount(): number {
-    try {
-      const n = this.deps.displayCount?.() ?? 1
-      return Number.isInteger(n) && n > 0 ? n : 1
-    } catch {
-      return 1
+  /** How many displays went into a screenshot this device took (the most recent ones only). */
+  private rememberShotDisplays(id: string, displays: number): void {
+    this.shotDisplays.set(id.toLowerCase(), displays)
+    for (const key of this.shotDisplays.keys()) {
+      if (this.shotDisplays.size <= MAX_REMEMBERED_SHOTS) break
+      this.shotDisplays.delete(key)
     }
+  }
+
+  private lastShotDisplays(shot: ScreenshotDto | null): number | null {
+    return shot ? (this.shotDisplays.get(shot.id.toLowerCase()) ?? null) : null
   }
 
   /** The server answered: with nothing left to send, the device is in sync as of now. */
@@ -1794,11 +2118,22 @@ export class Tracker {
     if (this.lastSyncAt === null || this.lastSyncAt < this.reachedAt) this.lastSyncAt = this.reachedAt
   }
 
-  /** Time the timer ran since the summary was fetched (the summary is a minute old at most). */
+  /**
+   * Time the timer ran since the summary was fetched (the summary is a minute old at most): the
+   * runs' part after it, whatever entry they were on, a run that just stopped included.
+   */
   private liveSeconds(now: number, timer: TimerState): number {
-    if (!this.signedIn || !this.summary || timer.status !== 'running') return 0
-    const from = Math.max(this.summary.at, Date.parse(timer.startedAt))
-    return Math.max(0, Math.floor((now - from) / 1000))
+    if (!this.signedIn || !this.summary) return 0
+    const at = this.summary.at
+    const runs =
+      this.runs.length > 0 || timer.status !== 'running' ? this.runs : [{ since: Date.parse(timer.startedAt), until: null }]
+    let ms = 0
+    for (const r of runs) {
+      const to = Math.min(r.until ?? now, now)
+      const from = Math.max(r.since, at)
+      if (to > from) ms += to - from
+    }
+    return Math.floor(ms / 1000)
   }
 
   /** Seconds with input over tracked seconds, last 10 minutes, this device; null when nothing was tracked. */
@@ -1820,14 +2155,18 @@ export class Tracker {
   /** A notice as the window shows it: a title and one sentence, in the view's language. */
   private noticeView(n: StoredNotice, locale: Locale): AppNotice {
     const text = (key: MessageKey, vars?: Record<string, string | number>) => t(locale, key, vars)
-    const plain = (key: 'otherDevice' | 'companyReadOnly' | 'signedOut' | 'stopRejected' | 'outboxCorrupt' | 'captureFailed' | 'accountBusy') => ({
+    const plain = (key: 'companyReadOnly' | 'signedOut' | 'stopRejected' | 'outboxCorrupt' | 'captureFailed' | 'accountBusy') => ({
       title: text(`desktop.notice.${key}.title`),
       text: text(`desktop.notice.${key}.body`),
     })
     const base = { id: n.id, kind: n.kind }
     switch (n.kind) {
       case 'other_device':
-        return { ...base, ...plain('otherDevice') }
+        return {
+          ...base,
+          title: text('desktop.notice.otherDevice.title'),
+          text: text(n.otherDevice === 'elsewhere' ? 'desktop.notice.otherDevice.elsewhere' : 'desktop.notice.otherDevice.body'),
+        }
       case 'company_read_only':
         return { ...base, ...plain('companyReadOnly') }
       case 'company_suspended':
@@ -1878,6 +2217,20 @@ export class Tracker {
     if (existing) {
       if (kind === 'dropped') existing.count += count
     } else this.notices.push({ id: kind, kind, count })
+    this.emitView()
+  }
+
+  /** "Stopped here" is the more specific news: it replaces an "elsewhere" notice, never the reverse. */
+  private showOtherDevice(which: OtherDevice): void {
+    const existing = this.notices.find((n) => n.kind === 'other_device')
+    if (existing) {
+      if (which === 'stopped_here' && existing.otherDevice !== which) {
+        existing.otherDevice = which
+        this.emitView()
+      }
+      return
+    }
+    this.notices.push({ id: 'other_device', kind: 'other_device', count: 1, otherDevice: which })
     this.emitView()
   }
 
@@ -2063,6 +2416,11 @@ function signInError(e: unknown): Extract<BridgeErrorCode, 'offline' | 'invalid_
   return 'generic'
 }
 
+/** `outbox.prev-<user id>-`: the start of the name of a queue set aside for that person. */
+function setAsidePrefix(userId: string): string {
+  return `outbox.prev-${userId.replace(/[^\w-]/g, '_')}-`
+}
+
 function withoutTitles(block: BlockUpload): BlockUpload {
   return { ...block, apps: block.apps.map(({ title: _title, ...app }) => app) }
 }
@@ -2117,7 +2475,9 @@ function parseCache(v: unknown): SessionCache {
   return {
     userId: isStr(v.userId) ? v.userId : null,
     me: isMe(v.me) ? v.me : null,
-    locale: v.locale === 'fr' || v.locale === 'en' ? v.locale : null,
+    // An older app saved the language without who chose it: it may be anyone's, so it goes.
+    locale: (v.locale === 'fr' || v.locale === 'en') && 'localeFor' in v ? v.locale : null,
+    localeFor: isStr(v.localeFor) ? v.localeFor : null,
     lastAliveAt: isInstant(v.lastAliveAt) ? v.lastAliveAt : null,
     lastSelection:
       isRecord(sel) && isStr(sel.projectId) && (sel.taskId === null || isStr(sel.taskId))

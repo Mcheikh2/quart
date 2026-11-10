@@ -4,7 +4,8 @@
  *
  * - Left-click opens the window (Windows); the menu opens on right-click, or on click on macOS.
  * - The icon follows the state: the full mark while tracking, the dial alone otherwise.
- *   Windows gets the variant for its taskbar theme and switches when the theme changes; macOS
+ *   Windows gets the variant for its taskbar theme and switches when the theme changes
+ *   (`setTaskbarDark`, which index.ts feeds from the registry: see os/taskbar-theme.ts); macOS
  *   uses template images and shows the elapsed time next to the icon while tracking.
  */
 import { join } from 'node:path'
@@ -37,6 +38,8 @@ export class QuartTray {
   private menuKey = ''
   private tooltip = ''
   private title = ''
+  /** Electron's value is only right at launch on Windows; index.ts keeps this one current. */
+  private darkTaskbar = nativeTheme.shouldUseDarkColorsForSystemIntegratedUI
   private readonly timer: ReturnType<typeof setInterval>
   private readonly onTheme = () => this.refresh()
 
@@ -44,7 +47,7 @@ export class QuartTray {
     private readonly platform: Platform,
     private readonly actions: TrayActions,
   ) {
-    this.iconFile = trayIconFile('signedOut', platform, nativeTheme.shouldUseDarkColorsForSystemIntegratedUI)
+    this.iconFile = trayIconFile('signedOut', platform, this.darkTaskbar)
     this.tray = new Tray(this.image(this.iconFile))
     if (platform === 'windows') this.tray.on('click', () => actions.showWindow())
     nativeTheme.on('updated', this.onTheme)
@@ -53,6 +56,13 @@ export class QuartTray {
 
   update(view: AppView): void {
     this.view = view
+    this.refresh()
+  }
+
+  /** The Windows taskbar switched between light and dark. */
+  setTaskbarDark(dark: boolean): void {
+    if (dark === this.darkTaskbar) return
+    this.darkTaskbar = dark
     this.refresh()
   }
 
@@ -78,7 +88,7 @@ export class QuartTray {
     const now = new Date()
     const status = trayStatus(view, view.locale, now)
 
-    const file = trayIconFile(status.state, this.platform, nativeTheme.shouldUseDarkColorsForSystemIntegratedUI)
+    const file = trayIconFile(status.state, this.platform, this.darkTaskbar)
     if (file !== this.iconFile) {
       this.iconFile = file
       this.tray.setImage(this.image(file))

@@ -3,7 +3,7 @@
  * screens show. No React, no DOM, no clock of their own (`now` and the time zone come in), so
  * they are tested directly.
  */
-import { formatClock, formatDuration, formatPercent, t, type Locale, type ScreenshotDto } from '@quart/shared'
+import { formatClock, formatDuration, formatPercent, pickLocale, t, type Locale, type ScreenshotDto } from '@quart/shared'
 import type { AppNotice, AppView, NoticeKind } from '../../shared/bridge'
 import { serverHost } from '../../shared/server-url'
 import { companySuspended, trackingBlocked } from '../../shared/status'
@@ -58,7 +58,7 @@ export function statsModel(view: AppView, locale: Locale): StatsModel {
 
 export interface ShotModel {
   id: string
-  /** "11:58, écran principal". */
+  /** "11:58, écran principal", "11:58, 2 écrans", or "11:58" when the screen count isn't known. */
   meta: string
   /** `delete`: the button; `waiting`: its 10 minutes aren't over; `unavailable`: suspended. */
   state: 'delete' | 'waiting' | 'unavailable'
@@ -114,10 +114,14 @@ export function timerModel(view: AppView, locale: Locale, now: Date, tz: string)
 
 function shotModel(view: AppView, shot: ScreenshotDto, locale: Locale, nowMs: number, tz: string): ShotModel {
   const time = clock(shot.takenAt, tz)
+  // The screen count is known only for the screenshots this device took: otherwise, the time alone.
+  const displays = view.lastShotDisplays
   const meta =
-    view.displays > 1
-      ? t(locale, 'desktop.shot.meta.many', { time, count: view.displays })
-      : t(locale, 'desktop.shot.meta.one', { time })
+    displays === null
+      ? time
+      : displays > 1
+        ? t(locale, 'desktop.shot.meta.many', { time, count: displays })
+        : t(locale, 'desktop.shot.meta.one', { time })
   const base = { id: shot.id, meta }
   if (companySuspended(view)) return { ...base, state: 'unavailable', text: t(locale, 'desktop.shot.unavailable') }
   const deletableAt = Date.parse(shot.blockStart) + BLOCK_MS
@@ -125,6 +129,27 @@ function shotModel(view: AppView, shot: ScreenshotDto, locale: Locale, nowMs: nu
     return { ...base, state: 'waiting', text: t(locale, 'desktop.shot.deletableFrom', { time: clock(deletableAt, tz) }) }
   }
   return { ...base, state: 'delete', text: t(locale, 'desktop.shot.delete') }
+}
+
+export interface StartupFailureModel {
+  locale: Locale
+  platform: AppView['platform']
+  title: string
+  body: string
+}
+
+/**
+ * The window when the main process couldn't start the tracker (no view to show): the system's
+ * language and the platform's title bar, so the frameless window can still be closed.
+ */
+export function startupFailureModel(language: string, userAgent: string): StartupFailureModel {
+  const locale = pickLocale(language)
+  return {
+    locale,
+    platform: /Macintosh|Mac OS X/.test(userAgent) ? 'macos' : 'windows',
+    title: t(locale, 'desktop.startFailed.title'),
+    body: t(locale, 'desktop.startFailed.body'),
+  }
 }
 
 /** "CR" for Camille Roux: first and last word. */
