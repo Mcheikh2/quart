@@ -1179,6 +1179,58 @@ describe('Tracker: loops and view', () => {
     expect(views.length).toBeGreaterThan(0)
   })
 
+  it('today and this week never go backwards on a switch or a stop', async () => {
+    // Like the server: an hour before today, plus every entry up to now.
+    const worked = () =>
+      3600 +
+      [...client.entries.values()].reduce(
+        (s, e) => s + Math.floor(((e.endedAt ? Date.parse(e.endedAt) : time.now) - Date.parse(e.startedAt)) / 1000),
+        0,
+      )
+    const summary = (): OwnSummary => ({ today: { workDay: DAY, workedSeconds: worked(), activity: 0.5 }, week: { workedSeconds: 3600 + worked() } })
+    client.ownSummary.mockImplementation(async () => summary())
+    const tr = await boot()
+    await tr.startTimer(P1, null)
+    await workUntil('09:01:30') // the minute's summary came at 09:01:00
+    expect(tr.view().today.workedSeconds).toBe(3600 + 90)
+    // A switch is a new entry, but the timer never stopped.
+    let release!: () => void
+    let gate = new Promise<void>((r) => {
+      release = r
+    })
+    client.ownSummary.mockImplementationOnce(async () => {
+      await gate
+      return summary()
+    })
+    await tr.switchTo(P2, null)
+    expect(tr.view().today.workedSeconds).toBe(3600 + 90)
+    expect(tr.view().week.workedSeconds).toBe(7200 + 90)
+    time.now += 10 * SEC
+    expect(tr.view().today.workedSeconds).toBe(3600 + 100)
+    release()
+    await tr.settled()
+    expect(tr.view().today.workedSeconds).toBe(3600 + 100)
+
+    // Stopped: the time since the last summary stays until a new summary has it.
+    gate = new Promise<void>((r) => {
+      release = r
+    })
+    client.ownSummary.mockImplementationOnce(async () => {
+      await gate
+      return summary()
+    })
+    const before = client.ownSummary.mock.calls.length
+    await tr.stop()
+    await vi.waitFor(() => expect(client.ownSummary.mock.calls.length).toBe(before + 1)) // fetched after the stop
+    time.now += 5 * SEC
+    expect(tr.view().today.workedSeconds).toBe(3600 + 100)
+    expect(tr.view().week.workedSeconds).toBe(7200 + 100)
+    release()
+    await tr.settled()
+    expect(tr.view().today.workedSeconds).toBe(3600 + 100)
+    expect(tr.view().week.workedSeconds).toBe(7200 + 100)
+  })
+
   it('capture failure shows a translated notice', async () => {
     const tr = await boot()
     allowedLogs = [/^Screen capture failed/]

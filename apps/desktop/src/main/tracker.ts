@@ -291,6 +291,12 @@ export class Tracker {
   private macMissing: MacPermissionKind[] = []
   private captureNoticeMuted = false
   private summary: { data: OwnSummary; at: number } | null = null
+  /**
+   * The spans this device's timer ran without a break (a switch or an adopted entry is no
+   * break), the last one open while it runs. Live time is their part after the summary's
+   * instant, so the totals never drop between a switch or a stop and the next summary.
+   */
+  private runs: Array<{ since: number; until: number | null }> = []
   private screenshots: ScreenshotDto[] = []
   private readonly viewListeners = new Set<(v: AppView) => void>()
   private viewQueued = false
@@ -493,7 +499,7 @@ export class Tracker {
   async stop(): Promise<void> {
     if (!this.signedIn) return
     await this.stopTimer()
-    this.bg(this.pumpSync())
+    this.bg(this.syncThenSummary())
   }
 
   async resolveIdle(choice: IdleResolution): Promise<void> {
@@ -790,6 +796,7 @@ export class Tracker {
     this.shots = null
     this.activeBlock = null
     this.summary = null
+    this.runs = []
     this.screenshots = []
     this.thumb = null
     this.shotDisplays.clear()
@@ -813,6 +820,7 @@ export class Tracker {
       this.log('Could not delete the device token', e)
     }
     this.summary = null
+    this.runs = []
     this.screenshots = []
     this.thumb = null
     this.lastSyncAt = null
@@ -882,7 +890,13 @@ export class Tracker {
     } finally {
       this.timerOps.delete(run)
     }
-    this.bg(this.pumpSync())
+    this.bg(this.syncThenSummary())
+  }
+
+  /** Sends the change, then fetches the totals that now hold it. */
+  private async syncThenSummary(): Promise<void> {
+    await this.pumpSync()
+    await this.refreshSummary()
   }
 
   private checkProject(projectId: string, taskId: string | null): void {
@@ -995,6 +1009,7 @@ export class Tracker {
       this.dirty = true
       return
     }
+    this.trackRun(at)
     const run = this.runningState()
     if (this.prompt) {
       // Never answered on the person's behalf: the same timer under a new id (an adopted tail,
@@ -1017,6 +1032,19 @@ export class Tracker {
     }
     this.openCount(want!, at)
     this.startSensing(at)
+  }
+
+  /** Opens or closes the timer's current unbroken run (see `runs`). */
+  private trackRun(at: number): void {
+    const st = this.timerState()
+    const last = this.runs[this.runs.length - 1]
+    if (st.status === 'running') {
+      if (!last || last.until !== null) this.runs.push({ since: Date.parse(st.startedAt), until: null })
+    } else if (last && last.until === null) {
+      // A stop at an earlier instant (a discarded idle span) ends the run there.
+      const stoppedAt = st.pendingStop ? Date.parse(st.pendingStop.at) : Number.NaN
+      last.until = Number.isFinite(stoppedAt) ? Math.max(last.since, Math.min(at, stoppedAt)) : at
+    }
   }
 
   private openCount(entryId: string, at: number): void {
@@ -1781,7 +1809,10 @@ export class Tracker {
     try {
       const data = await this.net.ownSummary()
       if (!this.signedIn) return
-      this.summary = { data, at: this.nowMs() }
+      const at = this.nowMs()
+      this.summary = { data, at }
+      // Runs over before this summary are in it now.
+      this.runs = this.runs.filter((r) => r.until === null || r.until > at)
       const list = await this.net.listScreenshots(data.today.workDay)
       if (this.signedIn && Array.isArray(list)) this.screenshots = list
     } catch (e) {
@@ -1837,11 +1868,22 @@ export class Tracker {
     if (this.lastSyncAt === null || this.lastSyncAt < this.reachedAt) this.lastSyncAt = this.reachedAt
   }
 
-  /** Time the timer ran since the summary was fetched (the summary is a minute old at most). */
+  /**
+   * Time the timer ran since the summary was fetched (the summary is a minute old at most): the
+   * runs' part after it, whatever entry they were on, a run that just stopped included.
+   */
   private liveSeconds(now: number, timer: TimerState): number {
-    if (!this.signedIn || !this.summary || timer.status !== 'running') return 0
-    const from = Math.max(this.summary.at, Date.parse(timer.startedAt))
-    return Math.max(0, Math.floor((now - from) / 1000))
+    if (!this.signedIn || !this.summary) return 0
+    const at = this.summary.at
+    const runs =
+      this.runs.length > 0 || timer.status !== 'running' ? this.runs : [{ since: Date.parse(timer.startedAt), until: null }]
+    let ms = 0
+    for (const r of runs) {
+      const to = Math.min(r.until ?? now, now)
+      const from = Math.max(r.since, at)
+      if (to > from) ms += to - from
+    }
+    return Math.floor(ms / 1000)
   }
 
   /** Seconds with input over tracked seconds, last 10 minutes, this device; null when nothing was tracked. */
