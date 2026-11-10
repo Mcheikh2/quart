@@ -2,7 +2,14 @@
 export async function runSmoke(): Promise<number> {
   const checks: Array<[string, () => Promise<unknown>]> = [
     ['uiohook', () => import('uiohook-napi')],
-    ['get-windows', () => import('get-windows')],
+    [
+      'get-windows',
+      async () => {
+        // Without its native binding get-windows does not fail: it finds no window, ever.
+        const { activeWindow } = await import('get-windows')
+        if (!(await activeWindow())) throw new Error('no active window found: is the native binding missing?')
+      }
+    ],
     [
       'sharp',
       async () => {
