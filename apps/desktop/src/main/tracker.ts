@@ -1704,7 +1704,8 @@ export class Tracker {
       }
       if (!queue) continue
       const server = queue.raw['serverUrl']
-      if (typeof server === 'string' && parseServerUrl(server) !== this.server.url) {
+      const here = parseServerUrl(this.server.url) ?? this.server.url
+      if (typeof server === 'string' && parseServerUrl(server) !== here) {
         this.log(`A queue set aside for another server is kept: ${path}`)
         continue
       }
