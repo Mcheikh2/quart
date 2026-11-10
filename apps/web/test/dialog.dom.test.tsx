@@ -3,13 +3,13 @@
  * The overlay components' behaviour in a DOM (jsdom): the dialog's tab stops and focus, its
  * backdrop, and the toast's live region. jsdom has `<dialog>` but not `showModal()`/`close()`
  * (the modal layer is the browser's), so those two are stubbed to keep `open` and the `close`
- * event honest.
+ * event honest: as in browsers, `close` arrives later, as its own task.
  */
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { act, type ReactNode } from 'react';
+import { act, StrictMode, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { Dialog, Toast } from '@/components';
-import { TABBABLE, tabStops, wrapFocus } from '@/components/focus';
+import { TABBABLE, stopFor, tabStops, wrapFocus } from '@/components/focus';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -21,7 +21,7 @@ beforeAll(() => {
     close(this: HTMLDialogElement) {
       if (!this.hasAttribute('open')) return;
       this.removeAttribute('open');
-      this.dispatchEvent(new Event('close'));
+      setTimeout(() => this.dispatchEvent(new Event('close')), 0);
     },
   });
 });
@@ -59,6 +59,40 @@ function tab(shift = false): boolean {
   return event.defaultPrevented;
 }
 
+/**
+ * What the browser does with a Tab the dialog leaves alone: the next or previous stop in document
+ * order, entering a radio group on its checked radio, else on its first radio going forward and
+ * its last going back. Leaving the dialog shows up as focus on <body>.
+ */
+function browserTab(back: boolean) {
+  const dialog = document.querySelector('dialog')!;
+  const all = [...dialog.querySelectorAll<HTMLElement>(TABBABLE)].filter(
+    (el) => !el.matches(':disabled') && el.tabIndex >= 0,
+  );
+  const radioName = (el: HTMLElement) => (el instanceof HTMLInputElement && el.type === 'radio' ? el.name : '');
+  const units: HTMLElement[][] = [];
+  for (const el of all) {
+    const group = radioName(el) ? units.find((u) => radioName(u[0]!) === radioName(el)) : undefined;
+    if (group) group.push(el);
+    else units.push([el]);
+  }
+  const at = units.findIndex((u) => u.includes(document.activeElement as HTMLElement));
+  const next = units[at + (back ? -1 : 1)];
+  if (!next) {
+    (document.activeElement as HTMLElement).blur();
+    return;
+  }
+  const checked = next.find((el) => (el as HTMLInputElement).checked);
+  (checked ?? (back ? next[next.length - 1]! : next[0]!)).focus();
+}
+
+/** Presses Tab (or Shift+Tab) as a person would: the dialog's handler, else the browser's move. */
+function press(back = false): string {
+  if (!tab(back)) browserTab(back);
+  const a = document.activeElement as HTMLElement;
+  return a === document.body ? 'left the dialog' : a.id || a.getAttribute('aria-label') || a.tagName;
+}
+
 /** 7 / 14 / 30 days, 14 checked: the first thing in the body, as Task 12's "Prolonger l'essai". */
 const DAYS = (
   <fieldset>
@@ -69,10 +103,26 @@ const DAYS = (
   </fieldset>
 );
 
+/** Monthly / yearly with nothing checked yet, as Task 12's "Plan et sièges" for a trial. */
+const PLAN = (
+  <fieldset>
+    <legend>Formule</legend>
+    <input type="radio" name="plan" value="m" id="pm" />
+    <input type="radio" name="plan" value="y" id="py" />
+  </fieldset>
+);
+
 describe('tabStops', () => {
   it('keeps one stop per radio group and skips what Tab cannot reach', () => {
     document.body.innerHTML = `
       <div id="box">
+        <button id="minusButton" tabindex="-1">roving, inactive</button>
+        <input id="minusInput" tabindex="-1">
+        <button id="invisible" style="visibility: hidden">x</button>
+        <div style="visibility: hidden">
+          <button id="inInvisible">x</button>
+          <button id="shownAgain" style="visibility: visible">x</button>
+        </div>
         <fieldset>
           <input type="radio" name="days" value="7" id="d7">
           <input type="radio" name="days" value="14" id="d14" checked>
@@ -94,11 +144,31 @@ describe('tabStops', () => {
         <button id="close" aria-label="Fermer">x</button>
       </div>`;
     const stops = tabStops([...byId('box').querySelectorAll<HTMLElement>(TABBABLE)]);
-    // the checked radio of a group; the first usable one of a group with none checked
-    expect(stops.map((e) => e.id)).toEqual(['d14', 'py', 'zero', 'ok', 'close']);
-    // Shift+Tab from the first stop (the checked radio) wraps to the last, and back
-    expect(wrapFocus(stops, byId('d14'), true)).toBe(byId('close'));
-    expect(wrapFocus(stops, byId('close'), false)).toBe(byId('d14'));
+    // tabindex=-1 and visibility: hidden are out (a visible child of a hidden parent is in); a
+    // group's stop is its checked radio, else its first usable one
+    expect(stops.map((e) => e.id)).toEqual(['shownAgain', 'd14', 'py', 'zero', 'ok', 'close']);
+    // Shift+Tab from the first stop wraps to the last, and back
+    expect(wrapFocus(stops, byId('shownAgain'), true)).toBe(byId('close'));
+    expect(wrapFocus(stops, byId('close'), false)).toBe(byId('shownAgain'));
+  });
+
+  it('stopFor maps a radio to its group’s stop, and what is not a stop to nothing', () => {
+    document.body.innerHTML = `
+      <div id="box">
+        <input type="radio" name="plan" value="m" id="pm">
+        <input type="radio" name="plan" value="y" id="py">
+        <form><input type="radio" name="plan" value="other" id="otherForm"></form>
+        <button id="ok">Annuler</button>
+        <span id="text">x</span>
+      </div>`;
+    const stops = tabStops([...byId('box').querySelectorAll<HTMLElement>(TABBABLE)]);
+    expect(stopFor(stops, byId('py'))).toBe(byId('pm'));
+    expect(stopFor(stops, byId('pm'))).toBe(byId('pm'));
+    // same name, another form: another group
+    expect(stopFor(stops, byId('otherForm'))).toBe(byId('otherForm'));
+    expect(stopFor(stops, byId('ok'))).toBe(byId('ok'));
+    expect(stopFor(stops, byId('text'))).toBeNull();
+    expect(stopFor(stops, null)).toBeNull();
   });
 });
 
@@ -132,6 +202,29 @@ describe('Dialog', () => {
     expect(document.activeElement).toBe(byId('safe'));
   });
 
+  it('ignores a [data-autofocus] that is not a stop (disabled, hidden) and opens on the first stop', () => {
+    for (const marked of [
+      <button key="d" type="button" id="marked" data-autofocus disabled>
+        Indisponible
+      </button>,
+      <button key="h" type="button" id="marked" data-autofocus hidden>
+        Caché
+      </button>,
+    ]) {
+      mount(
+        <Dialog open title="Suspendre ?" onClose={() => {}}>
+          <button type="button" id="first">
+            Annuler
+          </button>
+          {marked}
+        </Dialog>,
+      );
+      expect(document.activeElement).toBe(byId('first'));
+      unmount();
+      document.body.innerHTML = '';
+    }
+  });
+
   it('keeps Tab and Shift+Tab inside, with a radio group first', () => {
     mount(
       <Dialog open title="Prolonger l’essai" onClose={() => {}}>
@@ -162,22 +255,22 @@ describe('Dialog', () => {
       </Dialog>,
     );
     const dialog = document.querySelector('dialog')!;
-    const press = (target: Element) => target.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
-    const release = (target: Element) => target.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    const down = (target: Element) => target.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
+    const click = (target: Element) => target.dispatchEvent(new MouseEvent('click', { bubbles: true }));
 
     // pressed in the text, released over the backdrop: the click lands on the <dialog> itself
-    press(byId('text'));
-    release(dialog);
+    down(byId('text'));
+    click(dialog);
     expect(onClose).not.toHaveBeenCalled();
 
     // a click inside
-    press(byId('text'));
-    release(byId('text'));
+    down(byId('text'));
+    click(byId('text'));
     expect(onClose).not.toHaveBeenCalled();
 
     // pressed and released on the backdrop
-    press(dialog);
-    release(dialog);
+    down(dialog);
+    click(dialog);
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
@@ -207,6 +300,85 @@ describe('Dialog', () => {
     expect(document.activeElement).not.toBe(byId('opener'));
     unmount();
     expect(document.activeElement).toBe(byId('opener'));
+  });
+
+  it('stays open when mounted open under StrictMode (its effect runs, cleans up and runs again)', () => {
+    vi.useFakeTimers();
+    const onClose = vi.fn();
+    mount(
+      <StrictMode>
+        <Dialog open title="Suspendre ?" onClose={onClose}>
+          <button type="button">Annuler</button>
+        </Dialog>
+      </StrictMode>,
+    );
+    // the close event queued by the first cleanup arrives after the dialog reopened
+    act(() => {
+      vi.runAllTimers();
+    });
+    expect(document.querySelector('dialog')!.open).toBe(true);
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('still tells its owner when the user closes it (Escape)', () => {
+    vi.useFakeTimers();
+    const onClose = vi.fn();
+    mount(
+      <Dialog open title="Suspendre ?" onClose={onClose}>
+        <button type="button">Annuler</button>
+      </Dialog>,
+    );
+    // what Escape does: the browser closes the dialog, then fires close
+    act(() => {
+      document.querySelector('dialog')!.close();
+      vi.runAllTimers();
+    });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('Dialog focus order with a radio group that has nothing checked', () => {
+  it('a group in the middle: Tab and Shift+Tab visit every stop in order, from either end of the group', () => {
+    mount(
+      <Dialog open title="Formule et sièges" onClose={() => {}}>
+        <button type="button" id="seats">
+          Sièges
+        </button>
+        {PLAN}
+        <footer>
+          <button type="button" id="ok">
+            Enregistrer
+          </button>
+        </footer>
+      </Dialog>,
+    );
+    expect(document.activeElement).toBe(byId('seats'));
+    expect([press(), press(), press(), press()]).toEqual(['pm', 'ok', 'Close', 'seats']);
+    // back from "Enregistrer": the browser enters the group on its last radio
+    byId('ok').focus();
+    expect([press(true), press(true), press(true), press(true)]).toEqual(['py', 'seats', 'Close', 'ok']);
+    // and forward again from that last radio
+    byId('py').focus();
+    expect(press()).toBe('ok');
+  });
+
+  it('a group first: Shift+Tab from its last radio wraps to Close, Tab goes on to the next stop', () => {
+    mount(
+      <Dialog open title="Formule" onClose={() => {}}>
+        {PLAN}
+        <footer>
+          <button type="button" id="ok">
+            Enregistrer
+          </button>
+        </footer>
+      </Dialog>,
+    );
+    expect(document.activeElement).toBe(byId('pm'));
+    expect([press(), press(), press()]).toEqual(['ok', 'Close', 'pm']);
+    byId('ok').focus();
+    expect([press(true), press(true), press(true)]).toEqual(['py', 'Close', 'ok']);
+    byId('py').focus();
+    expect(press()).toBe('ok');
   });
 });
 

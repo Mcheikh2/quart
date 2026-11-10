@@ -3,7 +3,7 @@
 import { useEffect, useId, useRef, type ReactNode } from 'react';
 import { t } from '@quart/shared';
 import { useDocumentLocale } from '@/app/document-locale';
-import { TABBABLE, tabStops, wrapFocus } from './focus';
+import { TABBABLE, stopFor, tabStops, wrapFocus } from './focus';
 import { Icon } from './Icon';
 import s from './Dialog.module.css';
 
@@ -19,9 +19,15 @@ export interface DialogProps {
 /** The dialog's tab stops, close button included, in order. */
 const stopsOf = (dialog: HTMLDialogElement) => tabStops([...dialog.querySelectorAll<HTMLElement>(TABBABLE)]);
 
-/** Where focus starts: the element marked `data-autofocus` (or `autofocus`), else the first stop. */
-const firstFocus = (dialog: HTMLDialogElement) =>
-  dialog.querySelector<HTMLElement>('[data-autofocus], [autofocus]') ?? stopsOf(dialog)[0];
+/**
+ * Where focus starts: the element marked `data-autofocus` (or `autofocus`) when it is itself a stop
+ * (not disabled, hidden or `tabindex=-1`), else the first stop.
+ */
+function firstFocus(dialog: HTMLDialogElement): HTMLElement | undefined {
+  const stops = stopsOf(dialog);
+  const marked = dialog.querySelector<HTMLElement>('[data-autofocus], [autofocus]');
+  return marked && stops.includes(marked) ? marked : stops[0];
+}
 
 /**
  * A modal confirmation on a native `<dialog>` opened with `showModal()`: the page behind is
@@ -64,9 +70,11 @@ export function Dialog({ open, title, children, onClose }: DialogProps) {
       ref={ref}
       className={s.dialog}
       aria-labelledby={titleId}
-      // Escape closes the dialog natively: tell the owner, unless the owner is the one closing it
-      onClose={() => {
-        if (open && !ownerClosing.current) onClose();
+      // Escape closes the dialog natively: tell the owner, unless the owner is the one closing it.
+      // The event comes a task later: a dialog closed and reopened meanwhile (StrictMode runs the
+      // effect, its cleanup and the effect again) is open again by then, so it is ignored.
+      onClose={(e) => {
+        if (open && !ownerClosing.current && !e.currentTarget.open) onClose();
       }}
       // a click on the backdrop lands on the <dialog> itself; so does a drag that started inside
       // and ended outside, which must not close it
@@ -81,7 +89,10 @@ export function Dialog({ open, title, children, onClose }: DialogProps) {
       // Tab cycles through the dialog's stops instead of leaving for the browser's toolbar
       onKeyDown={(e) => {
         if (e.key !== 'Tab') return;
-        const target = wrapFocus<Element | null>(stopsOf(e.currentTarget), document.activeElement, e.shiftKey);
+        const stops = stopsOf(e.currentTarget);
+        // a radio counts as its group's stop: Shift+Tab enters a group with nothing checked on its last radio
+        const active = stopFor(stops, document.activeElement) ?? document.activeElement;
+        const target = wrapFocus<Element | null>(stops, active, e.shiftKey);
         if (target instanceof HTMLElement) {
           e.preventDefault();
           target.focus();
