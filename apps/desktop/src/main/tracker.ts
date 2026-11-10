@@ -324,6 +324,8 @@ export class Tracker {
   private pumpAgain = false
   private syncEvents: SyncEvent[] = []
   private batching = 0
+  /** The batch of timer events being applied, until its state is final. */
+  private batchRun: Promise<void> | null = null
   private dirty = false
   private disposed = false
   private shuttingDown: Promise<void> | null = null
@@ -546,11 +548,15 @@ export class Tracker {
       this.emitView()
       return
     }
-    const st = session.timer.state()
-    await this.discardPrompt()
-    if (choice === 'discard_continue' && st.status === 'running' && sameId(st.entryId, p.entryId)) {
-      await session.timer.start(st.projectId, st.taskId)
+    // Never decided on the transient "stopped" of a batch of sync events (an adopted tail).
+    const st = await this.timerAfterBatch()
+    if (choice === 'discard_continue' && st.status === 'running' && this.isKnownProject(st.projectId, st.taskId)) {
+      // A start like any other: refused during a sign-in or sign-out, while read-only, or
+      // without the macOS permissions. It discards the prompt first.
+      await this.begin(st.projectId, st.taskId, (timer) => timer.start(st.projectId, st.taskId))
     }
+    // Discarded in any case, also when the start was refused.
+    if (this.prompt) await this.discardPrompt()
     this.emitView()
   }
 
@@ -969,6 +975,24 @@ export class Tracker {
     if (taskId !== null && !project.tasks.some((k) => sameId(k.id, taskId))) throw new Error('Unknown task')
   }
 
+  private isKnownProject(projectId: string, taskId: string | null): boolean {
+    try {
+      this.checkProject(projectId, taskId)
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  /**
+   * The timer's state once the batch of sync events being applied is over: a refused entry and
+   * its adoption arrive as two changes, and the "stopped" between them is not the truth.
+   */
+  private async timerAfterBatch(): Promise<TimerState> {
+    while (this.batchRun) await this.batchRun
+    return this.timerState()
+  }
+
   /**
    * Stops the timer now. With the idle prompt open the person never answered it: the span is
    * discarded and the entry stops at `idleSince` (quit, sign-out, 401, read-only, Stop).
@@ -977,7 +1001,16 @@ export class Tracker {
     const session = this.session
     if (!session) return
     if (this.prompt) {
+      const pressed = this.nowMs()
       await this.discardPrompt()
+      // Whatever still runs (an entry adopted meanwhile) stops too; nothing if it already did.
+      if (this.timerState().status === 'running') {
+        try {
+          await session.timer.stop(new Date(pressed))
+        } finally {
+          this.applyState()
+        }
+      }
       return
     }
     const now = this.nowMs()
@@ -1003,9 +1036,13 @@ export class Tracker {
     const p = this.prompt
     const session = this.session
     if (!p || !session) return
-    const st = session.timer.state()
-    if (st.status === 'running' && sameId(st.entryId, p.entryId)) {
-      const at = Math.min(this.nowMs(), Math.max(p.idleSince, Date.parse(st.startedAt) + SECOND_MS))
+    const pressed = this.nowMs()
+    // Read once a batch of sync events is applied: its transient "stopped" would skip the stop
+    // and leave the adopted tail running, the idle span billed.
+    const st = await this.timerAfterBatch()
+    // The prompt follows the running timer under a new id (an adopted tail): that one stops.
+    if (st.status === 'running' && (sameId(st.entryId, p.entryId) || this.prompt === p)) {
+      const at = Math.min(pressed, Math.max(p.idleSince, Date.parse(st.startedAt) + SECOND_MS))
       try {
         await session.timer.stop(new Date(at))
       } finally {
@@ -1873,19 +1910,28 @@ export class Tracker {
     if (events.length === 0) return
     const timer = this.session?.timer
     if (timer) {
-      this.batching++
+      const batch = (async () => {
+        this.batching++
+        try {
+          await Promise.all(
+            events
+              .filter((e) => e.type === 'entry_reconciled' || e.type === 'running_adopted')
+              .map((e) => timer.onSyncEvent(e).catch((err: unknown) => this.log('The timer could not apply a sync event', err))),
+          )
+        } finally {
+          this.batching--
+        }
+        if (this.dirty && this.batching === 0) {
+          this.dirty = false
+          this.applyState()
+        }
+      })()
+      // A stop, a discard or a "discard and continue" waits for it (`timerAfterBatch`).
+      this.batchRun = batch
       try {
-        await Promise.all(
-          events
-            .filter((e) => e.type === 'entry_reconciled' || e.type === 'running_adopted')
-            .map((e) => timer.onSyncEvent(e).catch((err: unknown) => this.log('The timer could not apply a sync event', err))),
-        )
+        await batch
       } finally {
-        this.batching--
-      }
-      if (this.dirty && this.batching === 0) {
-        this.dirty = false
-        this.applyState()
+        if (this.batchRun === batch) this.batchRun = null
       }
     }
     const current = epoch === this.epoch

@@ -230,10 +230,13 @@ const newId = () => `00000000-0000-4000-8000-${String(++ids).padStart(12, '0')}`
 let failOutboxWrites = false
 /** Deletes of screenshot files refused as EBUSY (an antivirus scanning a file it just saw). */
 let busyShotDeletes = 0
+/** Called before each file write with its path and text; a returned promise holds the write. */
+let holdWrite: ((path: string, text: string) => Promise<void> | void) | null = null
 const fs = {
   ...fsp,
   writeFile: (async (...a: Parameters<typeof fsp.writeFile>) => {
     if (failOutboxWrites && String(a[0]).includes("outbox.json")) throw new Error("disk full")
+    if (holdWrite) await holdWrite(String(a[0]), String(a[1]))
     return fsp.writeFile(...a)
   }) as typeof fsp.writeFile,
   rm: (async (...a: Parameters<typeof fsp.rm>) => {
@@ -342,6 +345,7 @@ beforeEach(async () => {
   allowedLogs = []
   failOutboxWrites = false
   busyShotDeletes = 0
+  holdWrite = null
   sampler.sample.mockClear()
   capturer.captureAll.mockClear()
   encode.mockClear()
@@ -974,6 +978,76 @@ describe('Tracker: sync events', () => {
     await until('09:18:30')
     expect(tr.view()).toMatchObject({ timer: { status: 'stopped' }, idlePrompt: null })
     expect(upserts().filter((u) => u.id === e2).map((u) => u.endedAt)).toEqual([null, iso('09:11:00')])
+  })
+
+  for (const how of ['stop', 'discard_stop'] as const) {
+    it(`a ${how} while a refused entry and its adoption are applied stops the adopted tail, never leaves it running`, async () => {
+      const tr = await boot()
+      // A deletion on the web cut [09:10, 09:20) out of the entry: it ends at 09:10, its tail runs from 09:20.
+      const tail: EntryDto = { id: E9, projectId: P1, taskId: null, startedAt: iso('09:20:00'), endedAt: null, source: 'desktop', workDay: DAY }
+      client.upsertEntry.mockRejectedValue(new QuartApiError(503, 'unavailable'))
+      await tr.startTimer(P1, null)
+      await workUntil('09:01:00')
+      await until('09:21:00')
+      expect(tr.view().idlePrompt).toEqual({ idleSince: iso('09:01:00') })
+      client.upsertEntry.mockImplementation(async (id, body) =>
+        id === E9 ? client.serverUpsert(id, body) : { ...body, id, workDay: DAY, endedAt: iso('09:10:00') },
+      )
+      client.running.mockResolvedValue({ entry: tail })
+      // Hold the timer between the two events: its transient "stopped" is being saved.
+      let release!: () => void
+      const held = new Promise<void>((r) => {
+        release = r
+      })
+      let inBetween = false
+      holdWrite = async (path, text) => {
+        if (!path.includes('timer.json') || inBetween || !text.includes('"stopped"')) return
+        inBetween = true
+        await held
+      }
+      power.emit('suspend')
+      power.emit('resume') // the queued start goes out now, and is answered "closed"
+      await vi.waitFor(() => expect(inBetween).toBe(true))
+      const pressed = how === 'stop' ? tr.stop() : tr.resolveIdle('discard_stop')
+      release()
+      await pressed
+      await tr.settled()
+      expect(tr.view()).toMatchObject({ timer: { status: 'stopped' }, idlePrompt: null })
+      // The tail stops at once: the idle span is not billed.
+      expect(upserts().filter((u) => u.id === E9).map((u) => u.endedAt)).toEqual([iso('09:20:01')])
+      expect(hook.active).toBe(false)
+    })
+  }
+
+  it('"discard and continue" goes through the start rules: no new entry while the company turns read-only', async () => {
+    const tr = await boot()
+    await tr.startTimer(P1, null)
+    const e1 = (tr.view().timer as { entryId: string }).entryId
+    await workUntil('09:01:00')
+    await until('09:06:00')
+    expect(tr.view().idlePrompt).toEqual({ idleSince: iso('09:01:00') })
+    // The company turns read-only; its stop (of the open prompt, at idleSince) is being written.
+    client.me.mockResolvedValue(meOf(U1, { status: 'read_only' }))
+    let release!: () => void
+    const held = new Promise<void>((r) => {
+      release = r
+    })
+    let writing = false
+    holdWrite = async (path, text) => {
+      if (!path.includes('outbox.json') || writing || !text.includes(iso('09:01:00'))) return
+      writing = true
+      await held
+    }
+    power.emit('suspend')
+    power.emit('resume')
+    await vi.waitFor(() => expect(writing).toBe(true))
+    const answered = tr.resolveIdle('discard_continue')
+    release()
+    await answered
+    await tr.settled()
+    expect(tr.view().timer.status).toBe('stopped')
+    expect([...upserts(), ...(await queuedEntries())].filter((u) => u.id !== e1)).toEqual([])
+    expect(tr.view().notices.map((n) => n.kind)).toContain('company_read_only')
   })
 
   it('company_read_only event stops the timer and shows a notice', async () => {
