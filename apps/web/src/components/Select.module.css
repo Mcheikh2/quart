@@ -1,0 +1,61 @@
+/* The kit's `.fld.sel`: the field box, the value on the left and a steel chevron on the right. */
+.field {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.label {
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 16px;
+  color: var(--ink);
+}
+
+.box {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: var(--ctl);
+}
+
+.select {
+  appearance: none;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0 32px 0 10px;
+  border: 1px solid var(--rule2);
+  border-radius: var(--r-ctl);
+  background: var(--paper);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  transition:
+    border-color 120ms ease,
+    box-shadow 120ms ease;
+}
+.select:hover {
+  border-color: var(--steel);
+}
+.select:focus-visible {
+  outline: none;
+  border-color: var(--cobalt);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--cobalt) 16%, transparent);
+}
+.select:disabled {
+  border-color: var(--rule);
+  background: var(--frost);
+  color: var(--steel);
+  cursor: not-allowed;
+}
+
+.chevron {
+  position: absolute;
+  right: 10px;
+  color: var(--steel);
+  pointer-events: none;
+}

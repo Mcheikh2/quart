@@ -13,6 +13,10 @@ export const en = {
     account: 'Your account',
     logout: 'Log out',
   },
+  // the component kit's own words (src/components)
+  ui: {
+    close: 'Close',
+  },
   range: {
     label: 'Period',
     day: 'Day',

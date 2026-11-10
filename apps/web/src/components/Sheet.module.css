@@ -1,0 +1,10 @@
+/* Pages are flat sheets separated by 1 px rules: elevation is for floating things only. */
+.sheet {
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sheet);
+  background: var(--paper);
+  min-width: 0;
+}
+.sheet[data-padded] {
+  padding: 20px;
+}

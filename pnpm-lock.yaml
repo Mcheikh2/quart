@@ -93,6 +93,9 @@ importers:
       '@quart/shared':
         specifier: workspace:*
         version: link:../../packages/shared
+      '@quart/ui-tokens':
+        specifier: workspace:*
+        version: link:../../packages/ui-tokens
       drizzle-orm:
         specifier: ^0.45.4
         version: 0.45.4(@electric-sql/pglite@0.5.15)(postgres@4.1.0)

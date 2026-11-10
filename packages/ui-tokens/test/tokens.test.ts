@@ -36,6 +36,11 @@ describe('@quart/ui-tokens', () => {
     });
   });
 
+  it('names the cobalt used on dark surfaces (dark favicon, dark tray icons)', () => {
+    expect(tokens.color['cobalt-on-dark']).toBe('#5C74FF');
+    expect(declared(read('src/tokens.css'))['cobalt-on-dark']).toBe('#5C74FF');
+  });
+
   it('has a pill tint pair for every tone', () => {
     const vars = cssVars(tokens);
     for (const tone of ['work', 'idle', 'late', 'off', 'stop', 'trial', 'active', 'ro', 'susp']) {

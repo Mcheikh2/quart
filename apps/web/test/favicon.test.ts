@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { tokens } from '@quart/ui-tokens';
 
 const read = (rel: string) => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8');
 const paths = (svg: string) => [...svg.matchAll(/\bd="([^"]+)"/g)].map((m) => m[1]!);
@@ -16,5 +17,12 @@ describe('favicon', () => {
     expect(icon).toContain('#FFFFFF');
     expect(icon).toContain('#5C74FF');
     expect(icon).not.toMatch(/https?:\/\/(?!www\.w3\.org)/);
+  });
+
+  it('names the dark-tab cobalt after its token (an SVG favicon cannot read CSS variables)', () => {
+    const icon = read('../src/app/icon.svg');
+    const dark = /@media\s*\(prefers-color-scheme:\s*dark\)\s*\{(.*)\}/s.exec(icon)?.[1] ?? '';
+    expect(dark).toMatch(/#5C74FF\s*\/\*\s*--cobalt-on-dark\s*\*\//);
+    expect(tokens.color['cobalt-on-dark']).toBe('#5C74FF');
   });
 });

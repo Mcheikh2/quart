@@ -1,0 +1,104 @@
+/* A labelled input, as the kit's `.fld`: 32 px, a rule2 outline, cobalt and a soft ring when
+   focused. The box shows the focus, so the input itself draws no outline. */
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.label {
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 16px;
+  color: var(--ink);
+}
+
+.visuallyHidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.box {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: var(--ctl);
+  padding: 0 10px;
+  border: 1px solid var(--rule2);
+  border-radius: var(--r-ctl);
+  background: var(--paper);
+  color: var(--ink);
+  transition:
+    border-color 120ms ease,
+    box-shadow 120ms ease;
+}
+.box:hover {
+  border-color: var(--steel);
+}
+.box:focus-within {
+  border-color: var(--cobalt);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--cobalt) 16%, transparent);
+}
+.box[data-invalid] {
+  border-color: var(--verm);
+}
+.box[data-invalid]:focus-within {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--verm) 16%, transparent);
+}
+.box:has(.input:disabled) {
+  border-color: var(--rule);
+  background: var(--frost);
+  color: var(--steel);
+  cursor: not-allowed;
+}
+
+.icon {
+  color: var(--steel);
+}
+
+.input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+}
+.input:focus-visible {
+  outline: none;
+}
+.input::placeholder {
+  color: var(--steel);
+  opacity: 1;
+}
+.input:disabled {
+  cursor: not-allowed;
+}
+
+.hint,
+.error {
+  margin: 0;
+  font-size: 12px;
+  line-height: 16px;
+}
+.hint {
+  color: var(--steel);
+}
+.error {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  color: var(--verm);
+  font-weight: 500;
+}
+.errorMark {
+  align-self: center;
+}

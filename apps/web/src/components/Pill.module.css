@@ -1,0 +1,58 @@
+/* The kit's `.pill`: 22 px, squared (4 px), an icon then the label, on its status tint. */
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  padding: 0 8px 0 7px;
+  border-radius: var(--r-tag);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 16px;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+
+.pill > [data-kind='line'] {
+  width: 13px;
+  height: 13px;
+  stroke-width: 2;
+}
+
+.pill[data-tone='work'] {
+  background: var(--pill-work-bg);
+  color: var(--pill-work-fg);
+}
+.pill[data-tone='idle'] {
+  background: var(--pill-idle-bg);
+  color: var(--pill-idle-fg);
+}
+.pill[data-tone='late'] {
+  background: var(--pill-late-bg);
+  color: var(--pill-late-fg);
+}
+.pill[data-tone='off'] {
+  background: var(--pill-off-bg);
+  color: var(--pill-off-fg);
+  box-shadow: inset 0 0 0 1px var(--rule2);
+}
+.pill[data-tone='stop'] {
+  background: var(--pill-stop-bg);
+  color: var(--pill-stop-fg);
+}
+.pill[data-tone='trial'] {
+  background: var(--pill-trial-bg);
+  color: var(--pill-trial-fg);
+}
+.pill[data-tone='active'] {
+  background: var(--pill-active-bg);
+  color: var(--pill-active-fg);
+}
+.pill[data-tone='ro'] {
+  background: var(--pill-ro-bg);
+  color: var(--pill-ro-fg);
+}
+.pill[data-tone='susp'] {
+  background: var(--pill-susp-bg);
+  color: var(--pill-susp-fg);
+}

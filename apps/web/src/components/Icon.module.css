@@ -1,0 +1,32 @@
+.icon {
+  display: inline-block;
+  flex: none;
+  vertical-align: middle;
+}
+
+.line {
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* Status glyphs carry their status colour wherever they are (a pill, a Today row, a legend). */
+.glyph {
+  fill: currentColor;
+}
+.glyph:where([data-icon='dot']) {
+  color: var(--cobalt);
+}
+.glyph:where([data-icon='half']) {
+  color: var(--idle);
+}
+.glyph:where([data-icon='triangle']) {
+  color: var(--verm);
+}
+.glyph:where([data-icon='slash-circle']) {
+  color: var(--steel);
+}
+.glyph:where([data-icon='square']) {
+  color: var(--ink);
+}

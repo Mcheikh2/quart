@@ -1,0 +1,75 @@
+/* The kit's `.toast`: graphite, white text, a lifted-cobalt check and action, the float shadow. */
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  width: max-content;
+  max-width: min(520px, calc(100vw - 32px));
+  min-height: 46px;
+  padding: 8px 6px 8px 14px;
+  border-radius: 8px;
+  background: var(--ink);
+  color: var(--paper);
+  font-size: 13px;
+  line-height: 18px;
+  box-shadow: var(--shadow-float);
+  transform: translateX(-50%);
+  animation: rise 180ms ease-out;
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 8px);
+  }
+}
+
+/* cobalt on a dark surface is the lifted cobalt; the focus ring follows */
+.toast :focus-visible {
+  outline-color: var(--cobalt-on-dark);
+}
+
+.icon {
+  margin-right: 10px;
+  color: color-mix(in srgb, var(--cobalt-on-dark) 58%, var(--paper));
+}
+
+.message {
+  flex: 1;
+  min-width: 0;
+  margin-right: 12px;
+}
+
+.action,
+.close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 30px;
+  border: 0;
+  border-radius: var(--r-ctl);
+  background: none;
+  font: inherit;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+.action:hover,
+.close:hover {
+  background: color-mix(in srgb, var(--paper) 10%, transparent);
+}
+
+.action {
+  padding: 0 8px;
+  color: color-mix(in srgb, var(--cobalt-on-dark) 42%, var(--paper));
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.close {
+  width: 28px;
+  margin-left: 2px;
+  color: color-mix(in srgb, var(--paper) 72%, var(--ink));
+}

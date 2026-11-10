@@ -1,0 +1,105 @@
+import type { ReactElement } from 'react';
+import { cx } from './cx';
+import s from './Icon.module.css';
+
+/**
+ * Two kinds of drawing, as in docs/design/rebrand/directions.html §A:
+ * - status glyphs (dot, half, triangle, slash-circle, square): small filled shapes at their own
+ *   size (8 to 10 px), each in its status colour. With a label they say a status without colour.
+ * - line icons: a 24 px grid, 1.75 stroke in the current text colour, shown at 16 px.
+ */
+interface Drawing {
+  kind: 'glyph' | 'line';
+  /** viewBox width and height; a glyph is drawn 1 unit = 1 px. */
+  box: readonly [number, number];
+  body: ReactElement;
+}
+
+const glyph = (w: number, h: number, body: ReactElement): Drawing => ({ kind: 'glyph', box: [w, h], body });
+const line = (body: ReactElement): Drawing => ({ kind: 'line', box: [24, 24], body });
+
+const ring = <circle cx="4.5" cy="4.5" r="3.75" fill="none" stroke="currentColor" strokeWidth="1.5" />;
+
+const DRAWINGS = {
+  /** Working: a filled dot. */
+  dot: glyph(9, 9, <circle cx="4.5" cy="4.5" r="4.5" />),
+  /** Not started / idle: a ring, half filled. */
+  half: glyph(
+    9,
+    9,
+    <>
+      {ring}
+      <path d="M4.5 0a4.5 4.5 0 0 0 0 9z" />
+    </>,
+  ),
+  /** Late: a triangle. */
+  triangle: glyph(10, 9, <path d="M5 0l5 9H0z" />),
+  /** Off: a ring crossed by a bar. */
+  'slash-circle': glyph(
+    9,
+    9,
+    <>
+      {ring}
+      <rect x="2" y="3.75" width="5" height="1.5" />
+    </>,
+  ),
+  /** Stopped: a square. */
+  square: glyph(8, 8, <rect width="8" height="8" rx="1.5" />),
+
+  hourglass: line(<path d="M7 4.5h10M7 19.5h10M8 4.5c0 4 8 4.5 8 7.5s-8 3.5-8 7.5M16 4.5c0 4-8 4.5-8 7.5s8 3.5 8 7.5" />),
+  check: line(<path d="M5 12.5l4.5 4.5L19 7.5" />),
+  lock: line(
+    <>
+      <rect x="5.5" y="10.5" width="13" height="9" rx="2" />
+      <path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5" />
+    </>,
+  ),
+  'no-entry': line(
+    <>
+      <circle cx="12" cy="12" r="8" />
+      <path d="M6.5 6.5l11 11" />
+    </>,
+  ),
+  'chevron-down': line(<path d="M7 10l5 5 5-5" />),
+  'chevron-up': line(<path d="M7 14l5-5 5 5" />),
+  'chevron-left': line(<path d="M14 6l-6 6 6 6" />),
+  'chevron-right': line(<path d="M10 6l6 6-6 6" />),
+  search: line(
+    <>
+      <circle cx="11" cy="11" r="6.5" />
+      <path d="M16 16l4 4" />
+    </>,
+  ),
+  x: line(<path d="M6.5 6.5l11 11M17.5 6.5l-11 11" />),
+  download: line(<path d="M12 4.5v11M7.5 11l4.5 4.5 4.5-4.5M5 19.5h14" />),
+  undo: line(<path d="M9.5 14.5L5 10l4.5-4.5M5 10h9.5a4.5 4.5 0 0 1 0 9H11" />),
+} satisfies Record<string, Drawing>;
+
+export type IconName = keyof typeof DRAWINGS;
+
+/**
+ * One icon of the set, as inline SVG with `data-icon` set to its name. Decorative (hidden from
+ * assistive tech) unless a `label` is given. Size it with CSS (`width`/`height`) through
+ * `className`; the default is the drawing's own size.
+ */
+export function Icon({ name, label, className }: { name: IconName; label?: string; className?: string }) {
+  const { kind, box, body } = DRAWINGS[name];
+  const [w, h] = box;
+  const size = kind === 'line' ? { width: 16, height: 16 } : { width: w, height: h };
+  return (
+    <svg
+      className={cx(s.icon, kind === 'line' ? s.line : s.glyph, className)}
+      data-icon={name}
+      data-kind={kind}
+      viewBox={`0 0 ${w} ${h}`}
+      {...size}
+      strokeWidth={kind === 'line' ? 1.75 : undefined}
+      role={label ? 'img' : undefined}
+      aria-label={label}
+      aria-hidden={label ? undefined : true}
+      focusable="false"
+    >
+      {body}
+    </svg>
+  );
+}

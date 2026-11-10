@@ -1,3 +1,5 @@
+/* The Graduation base. The tokens (@quart/ui-tokens/tokens.css) and the font are loaded before
+   this file by the root layout. */
 @import '../styles/tokens.css';
 
 *,
@@ -13,18 +15,33 @@ body {
 }
 
 body {
-  background: var(--enamel);
+  background: var(--frost);
   color: var(--ink);
-  font-family: var(--font-archivo), system-ui, sans-serif;
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 20px;
   font-stretch: 100%;
+  font-optical-sizing: auto;
   -webkit-font-smoothing: antialiased;
 }
 
-.tabular {
-  font-variant-numeric: tabular-nums;
+/* Every control shows where the keyboard is: a 2 px cobalt ring, 2 px out. */
+:focus-visible {
+  outline: 2px solid var(--cobalt);
+  outline-offset: 2px;
 }
 
-.display {
-  font-stretch: 125%;
-  font-weight: 800;
+/* Numbers (hours, percentages, clock times): 82 % width and tabular figures, so columns line up. */
+.n {
+  font-variant-numeric: tabular-nums;
+  font-stretch: var(--w-num);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
 }

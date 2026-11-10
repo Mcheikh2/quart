@@ -1,0 +1,91 @@
+/* Buttons, as in the kit (directions.html §A `.btn`). The focus ring is the global one. */
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: var(--ctl);
+  padding: 0 12px;
+  border: 1px solid transparent;
+  border-radius: var(--r-ctl);
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 16px;
+  white-space: nowrap;
+  text-decoration: none;
+  cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    color 120ms ease;
+}
+
+.primary {
+  background: var(--cobalt);
+  color: var(--paper);
+}
+.primary:hover {
+  background: var(--cobalt-d);
+}
+
+.secondary {
+  border-color: var(--rule2);
+  background: var(--paper);
+  color: var(--ink);
+}
+.secondary:hover {
+  background: var(--frost);
+}
+
+.ghost {
+  padding: 0 8px;
+  color: var(--cobalt);
+}
+.ghost:hover {
+  background: var(--wash);
+  color: var(--cobalt-d);
+}
+
+.danger {
+  border-color: color-mix(in srgb, var(--verm) 32%, var(--paper));
+  background: var(--paper);
+  color: var(--verm);
+}
+.danger:hover {
+  border-color: var(--verm);
+  background: var(--verm-w);
+}
+
+.sm {
+  height: 28px;
+  padding: 0 10px;
+  font-size: 12.5px;
+}
+.ghost.sm {
+  padding: 0 6px;
+}
+
+.square {
+  width: var(--ctl);
+  padding: 0;
+}
+.square.sm {
+  width: 28px;
+}
+
+/* Disabled: one quiet look for every variant (exempt from contrast, still readable). */
+.button:disabled,
+.button[aria-disabled='true'] {
+  border-color: var(--rule);
+  background: var(--frost);
+  color: var(--idle);
+  cursor: not-allowed;
+}
+.ghost:disabled,
+.ghost[aria-disabled='true'] {
+  border-color: transparent;
+  background: none;
+}

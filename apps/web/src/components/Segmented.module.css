@@ -1,0 +1,65 @@
+/* The kit's `.seg`: an outlined 32 px track; the checked option is graphite. */
+.seg {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--rule2);
+  border-radius: var(--r-ctl);
+  background: var(--paper);
+}
+
+.item {
+  position: relative;
+  display: flex;
+}
+
+/* The radio stays in the page for the keyboard and assistive tech; the label is what shows. */
+.radio {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.label {
+  display: flex;
+  align-items: center;
+  height: 26px;
+  padding: 0 12px;
+  border-radius: var(--r-tag);
+  color: var(--steel);
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
+}
+.radio:not(:checked, :disabled) + .label:hover {
+  color: var(--ink);
+}
+.radio:checked + .label {
+  background: var(--ink);
+  color: var(--paper);
+  font-weight: 600;
+}
+.radio:focus-visible + .label {
+  outline: 2px solid var(--cobalt);
+  outline-offset: 2px;
+}
+.radio:disabled + .label {
+  color: var(--idle);
+  cursor: not-allowed;
+}
+
+.hint {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

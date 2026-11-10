@@ -13,6 +13,8 @@ export const tokens = {
     ink: '#131A26',
     cobalt: '#2340F0',
     'cobalt-d': '#1A31C9',
+    /** Cobalt on dark surfaces: the dark favicon and the dark tray icons, where #2340F0 is too dim. */
+    'cobalt-on-dark': '#5C74FF',
     wash: '#EDF0FE',
     verm: '#C2410C',
     'verm-w': '#FDF0E8',

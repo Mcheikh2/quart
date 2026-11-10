@@ -1,10 +1,11 @@
+/* The first look's token names, kept as aliases of the Graduation tokens (@quart/ui-tokens) so the
+   screens not restyled yet keep working on the new palette. `--ink` and `--rule` are no longer
+   redeclared here: the Graduation values apply. Remove this file once no CSS uses these names;
+   new code uses the Graduation names. */
 :root {
-  --enamel: #e7ebe6;
-  --card: #f7f8f5;
-  --ink: #1b2430;
-  --pencil: #7d877e;
-  --rule: rgba(27, 36, 48, 0.13);
-  /* a stronger hairline, used only for form-field borders */
-  --rule-2: rgba(27, 36, 48, 0.26);
-  --red: #d23a2c;
+  --enamel: var(--frost);
+  --card: var(--paper);
+  --pencil: var(--steel);
+  --rule-2: var(--rule2);
+  --red: var(--verm);
 }

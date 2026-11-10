@@ -2,9 +2,10 @@
 
 import { t } from '@quart/shared';
 import { useDocumentLocale } from './document-locale';
-import { archivo } from './fonts';
 import { StatusPage, errorDigest } from './StatusPage';
 import s from './status.module.css';
+import '@quart/ui-tokens/fonts.css';
+import '@quart/ui-tokens/tokens.css';
 import './globals.css';
 
 /**
@@ -15,7 +16,7 @@ export default function GlobalError({ error, retry }: { error: unknown; retry: (
   const locale = useDocumentLocale();
   const digest = errorDigest(error);
   return (
-    <html lang={locale} className={archivo.variable}>
+    <html lang={locale}>
       <body>
         <title>{`${t(locale, 'errorPage.title')} · Quart`}</title>
         <StatusPage

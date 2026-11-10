@@ -1,0 +1,69 @@
+/* A floating sheet: the one place besides toasts and menus that casts a shadow. */
+.dialog {
+  width: min(440px, calc(100vw - 32px));
+  max-height: calc(100vh - 48px);
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-sheet);
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: var(--shadow-sheet);
+  overflow: auto;
+}
+.dialog[open] {
+  animation: pop 160ms ease-out;
+}
+.dialog::backdrop {
+  background: color-mix(in srgb, var(--ink) 36%, transparent);
+}
+
+@keyframes pop {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.99);
+  }
+}
+
+.panel {
+  position: relative;
+  padding: 20px 24px 24px;
+}
+
+.title {
+  margin: 0 40px 10px 0;
+  font-size: 20px;
+  font-weight: 650;
+  line-height: 24px;
+  letter-spacing: -0.015em;
+}
+
+.body :where(p) {
+  margin: 0 0 12px;
+  color: var(--steel);
+}
+.body :where(footer) {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 24px;
+}
+
+.close {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  display: grid;
+  place-items: center;
+  width: var(--ctl);
+  height: var(--ctl);
+  border: 0;
+  border-radius: var(--r-ctl);
+  background: none;
+  color: var(--steel);
+  cursor: pointer;
+}
+.close:hover {
+  background: var(--frost);
+  color: var(--ink);
+}

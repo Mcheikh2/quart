@@ -16,6 +16,10 @@ export const fr: Messages = {
     account: 'Votre compte',
     logout: 'Se déconnecter',
   },
+  // the component kit's own words (src/components)
+  ui: {
+    close: 'Fermer',
+  },
   range: {
     label: 'Période',
     day: 'Jour',
