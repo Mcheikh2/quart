@@ -71,6 +71,13 @@ Added after the Windows walkthrough (`docs/desktop-walkthrough.md`), where the i
   - `@img/sharp-libvips-darwin-<arch>`, libvips itself.
   
   Both are optional dependencies of optional dependencies, which is exactly what electron-builder left out on Windows. The Windows fix, `@img/sharp-win32-x64` as a direct optional dependency of `@quart/desktop`, is not enough here: add both darwin packages (each architecture you build, pinned to the version the installed sharp expects) as direct optional dependencies, and extend `test/native-deps.test.ts` to check them on a Mac.
+- [ ] **pnpm skips the other architecture's packages.** Even as direct optional dependencies, pnpm installs only the packages for the CPU it runs on. On an Apple-silicon Mac, an x64 or universal build then finds no `@img/sharp-darwin-x64` or `@img/sharp-libvips-darwin-x64`, and the afterPack gate fails the build (correctly, but with no hint why). Either set, in the root `package.json`:
+
+  ```json
+  "pnpm": { "supportedArchitectures": { "os": ["current"], "cpu": ["arm64", "x64"] } }
+  ```
+
+  then run `pnpm install` again, or build each architecture on a Mac of that architecture.
 - [ ] **The afterPack gate must pass.** `build/after-pack.cjs` fails `dist:mac` when `Contents/Resources/app.asar.unpacked/node_modules` lacks:
   - the two sharp packages for each built architecture;
   - `get-windows/main` (on macOS get-windows runs this helper, not a `.node` binding);

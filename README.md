@@ -81,7 +81,7 @@ pnpm --filter @quart/desktop dist:win
 
 This gives `apps/desktop/dist/Quart Setup <version>.exe`, an NSIS installer.
 
-- **Per user only.** There is no "all users" choice and no folder choice, and no administrator rights are needed. It always installs into `%LOCALAPPDATA%\Programs\Quart`, because uninstalling deletes that folder.
+- **Per user.** The installer's screens offer no "all users" choice and no folder choice, and no administrator rights are needed. It installs into `%LOCALAPPDATA%\Programs\Quart`, because uninstalling deletes that folder. An administrator can still force an install for every user from the command line with `/allusers` (or `/S /allusers`): it then goes into the fixed `Program Files\Quart`, and uninstalling cleans it up the same way.
 - **Silent install:** `/S`.
 - **Not signed yet**, so SmartScreen warns and an antivirus may block it (see the walkthrough).
 - **A failed install says so:** the installer exits with code 2 and shows a message if some of its files could not be written.

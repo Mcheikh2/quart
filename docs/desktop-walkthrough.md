@@ -12,7 +12,7 @@ It ran on a Windows 11 PC with three screens on 9 and 10 November 2026, against 
 - stopping, after which nothing more is recorded;
 - the tray icon: a click opens the window, and its menu works.
 
-The owner's Today page shows all of it. The installer installs per user (now the only mode), runs, and uninstalls without leaving anything behind.
+The owner's Today page shows all of it. The installer installs per user (the only choice its screens offer; an administrator can still force an all-users install with `/allusers`), runs, and uninstalls without leaving anything behind.
 
 **What didn't work, and is now fixed** (each with tests):
 
