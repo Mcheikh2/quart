@@ -753,6 +753,8 @@ export class Tracker {
       store: createFileTimerStore(join(dataDir, TIMER_FILE), this.fs),
       newId: this.deps.newId,
       platform: this.deps.platform,
+      // An unanswered idle prompt says when the person left: after a sleep, a crash, or walking away.
+      lastAlive: (s) => (this.prompt && sameId(this.prompt.entryId, s.entryId) ? new Date(this.prompt.idleSince) : null),
     })
     await timer.load()
     const engine = new SyncEngine({

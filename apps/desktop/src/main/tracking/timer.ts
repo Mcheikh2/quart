@@ -58,6 +58,12 @@ export interface TimerDeps {
   store: TimerStore
   newId: () => string
   platform: Platform
+  /**
+   * When the person was last seen working on the running entry, if earlier than now: the start
+   * of an idle prompt nobody answered (after a sleep, a crash, or walking away). Null when this
+   * device tracked until now.
+   */
+  lastAlive?: (s: Extract<TimerState, { status: 'running' }>) => Date | null
 }
 
 type Running = Extract<TimerState, { status: 'running' }>
@@ -186,18 +192,28 @@ export class TimerService {
     }
     let closed = false
     // The entry the local state refers to, as stored, when the answer depends on it: a running
-    // entry the server runs no more, or one whose split tail the server may run now.
+    // entry the server runs no more, one whose split tail the server may run now, or one the
+    // server closed while the person was away (its stored end bounds the stop at `lastAlive`).
     const ref = snap.status === 'running' ? snap : snap.pendingStop
     let stale: EntryDto | null = null
     let staleUnknown = false
+    const away = snap.status === 'running' && this.deps.lastAlive?.(snap) != null
     if (snap.status === 'running' && server === null && !queued.has(lc(snap.entryId))) {
       try {
-        closed = (await this.deps.client.getEntry(snap.entryId)).endedAt !== null
+        stale = await this.deps.client.getEntry(snap.entryId)
+        closed = stale.endedAt !== null
       } catch (e) {
         // Network error, 404 (not sent yet), 409 overlap (the sync engine resolves it): keep.
         closed = e instanceof QuartApiError && e.status === 409 && e.code === 'entry_closed'
       }
-    } else if (ref && server && !queued.has(lc(ref.entryId)) && !queued.has(lc(server.id)) && mayBeTail(server, ref)) {
+    } else if (
+      ref &&
+      server &&
+      lc(server.id) !== lc(ref.entryId) &&
+      !queued.has(lc(ref.entryId)) &&
+      !queued.has(lc(server.id)) &&
+      (mayBeTail(server, ref) || away)
+    ) {
       try {
         stale = await this.deps.client.getEntry(ref.entryId)
       } catch (e) {
@@ -209,11 +225,16 @@ export class TimerService {
       const cur = this.current
       if (cur !== snap) return cur
       if (cur.status === 'running') {
-        if (server === null) return closed ? this.set(STOPPED) : cur
+        if (server === null) {
+          if (!closed) return cur
+          const stop = await this.stopAtLastSign(cur, stale)
+          return this.set(stop ? { status: 'stopped', pendingStop: stop } : STOPPED)
+        }
         if (lc(server.id) === lc(cur.entryId) || queued.has(lc(cur.entryId))) return cur
         if (isOwnTail(server, cur, stale)) return this.set(running(server))
         if (staleUnknown) return cur
-        return this.set({ status: 'stopped', otherDevice: 'stopped_here' })
+        const stop = await this.stopAtLastSign(cur, stale)
+        return this.set({ status: 'stopped', otherDevice: 'stopped_here', ...(stop ? { pendingStop: stop } : {}) })
       }
       const pending = cur.pendingStop
       const pendingQueued = pending !== undefined && queued.has(lc(pending.entryId))
@@ -265,8 +286,12 @@ export class TimerService {
       const runRef = cur.status === 'running' && lc(cur.entryId) === stale ? cur : this.closedRemotely.get(stale)
       if (runRef) {
         this.closedRemotely.delete(stale)
-        if (entry && isOwnTail(entry, runRef, e.staleEntry)) await this.set(running(entry))
-        else await this.set({ status: 'stopped', otherDevice: 'stopped_here' })
+        if (entry && isOwnTail(entry, runRef, e.staleEntry)) {
+          await this.set(running(entry))
+          return
+        }
+        const stop = await this.stopAtLastSign(runRef, e.staleEntry)
+        await this.set({ status: 'stopped', otherDevice: 'stopped_here', ...(stop ? { pendingStop: stop } : {}) })
         return
       }
 
@@ -302,6 +327,24 @@ export class TimerService {
       this.remember({ entryId: cur.entryId, at, projectId: cur.projectId, taskId: cur.taskId })
     }
     return this.set(next)
+  }
+
+  /**
+   * This device's running entry was closed on the server (the person started a timer on another
+   * device, or the company's status changed) while nobody was here. If the person was last seen
+   * earlier than where the server closed it, the device's stop at that instant shortens it: the
+   * server takes one earlier stop of an entry it closed (api.ts, EntryUpsert). Never later than
+   * the stored end (the server would refuse it), never before the start + 1 s.
+   */
+  private async stopAtLastSign(run: Running, stored: EntryDto | null | undefined): Promise<StopRef | null> {
+    const seen = this.deps.lastAlive?.(run)
+    if (!seen || !stored?.endedAt || lc(stored.id) !== lc(run.entryId)) return null
+    const at = Math.max(seen.getTime(), Date.parse(run.startedAt) + SECOND_MS)
+    if (!Number.isFinite(at) || at >= Date.parse(stored.endedAt)) return null
+    const ref: StopRef = { entryId: run.entryId, at: new Date(at).toISOString(), projectId: run.projectId, taskId: run.taskId }
+    await this.deps.outbox.enqueue(stopOp(run, ref.at))
+    this.remember(ref)
+    return ref
   }
 
   /** Enqueues the stop of the server's tail of `ref`, at the user's instant (at least 1 s after the tail's start). */

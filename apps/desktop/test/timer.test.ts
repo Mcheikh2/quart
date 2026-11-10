@@ -38,6 +38,8 @@ const client = {
 }
 let outbox: Outbox
 
+/** When the tracker last saw the person on the running entry (an unanswered idle prompt), if earlier than now. */
+let lastSeen: string | null
 /** A loaded service starting from `state`. */
 const make = async (state: TimerState = { status: 'stopped' }) => {
   const t = new TimerService({
@@ -47,6 +49,7 @@ const make = async (state: TimerState = { status: 'stopped' }) => {
     store: { load: async () => state, save: async (s) => void saved.push(s) },
     newId: () => ids.shift() ?? 'x',
     platform: 'windows',
+    lastAlive: () => (lastSeen ? new Date(lastSeen) : null),
   })
   await t.load()
   return t
@@ -62,6 +65,7 @@ beforeEach(async () => {
   now = new Date(T0)
   ids = [E1, E2, E3]
   saved = []
+  lastSeen = null
   vi.resetAllMocks()
 })
 afterEach(() => rm(dir, { recursive: true, force: true }))
@@ -578,6 +582,75 @@ describe('TimerService: queued ops, split entries and re-issued stops', () => {
     // a new start clears it
     await t2.start(P1, null)
     expect(JSON.stringify(t2.state())).not.toContain('stopRejected')
+  })
+})
+
+describe('TimerService: an entry the server closed while nobody was here (another device, the company status)', () => {
+  // E1 runs here from 09:00; the person left at 09:31 (the idle prompt is still open); the office
+  // PC started at 10:00, which closed E1 there.
+  const takenOver = dto(E1, { endedAt: '2026-11-08T10:00:00.000Z' })
+  const office = dto(E2, { startedAt: '2026-11-08T10:00:00.000Z', source: 'extension' })
+  const adopted = (entry: EntryDto | null, staleEntry: EntryDto | null): SyncEvent => ({
+    type: 'running_adopted',
+    staleEntryId: E1,
+    entry,
+    staleEntry,
+  })
+
+  it('reconcile: the stop goes out at the last sign of life, so the server shortens the entry', async () => {
+    lastSeen = '2026-11-08T09:31:00.000Z'
+    const t = await make(RUNNING)
+    client.running.mockResolvedValue({ entry: office })
+    client.getEntry.mockResolvedValue(takenOver)
+    expect(await t.reconcile()).toEqual({
+      status: 'stopped',
+      otherDevice: 'stopped_here',
+      pendingStop: { entryId: E1, at: '2026-11-08T09:31:00.000Z', projectId: P1, taskId: null },
+    })
+    expect(bodies()).toEqual([{ id: E1, ...opBody('2026-11-08T09:31:00.000Z') }])
+  })
+
+  it('a company status close with nothing running elsewhere: the same', async () => {
+    lastSeen = '2026-11-08T09:31:00.000Z'
+    const t = await make(RUNNING)
+    client.running.mockResolvedValue({ entry: null })
+    client.getEntry.mockResolvedValue(takenOver)
+    expect(await t.reconcile()).toEqual({
+      status: 'stopped',
+      pendingStop: { entryId: E1, at: '2026-11-08T09:31:00.000Z', projectId: P1, taskId: null },
+    })
+    expect(bodies().map((b) => b?.endedAt)).toEqual(['2026-11-08T09:31:00.000Z'])
+  })
+
+  it('the sync pair (a refused change, then the adoption) sends the same stop', async () => {
+    lastSeen = '2026-11-08T09:31:00.000Z'
+    const t = await make(RUNNING)
+    await t.onSyncEvent({ type: 'entry_reconciled', entry: takenOver })
+    await t.onSyncEvent(adopted(office, takenOver))
+    expect(t.state()).toMatchObject({ status: 'stopped', otherDevice: 'stopped_here', pendingStop: { at: '2026-11-08T09:31:00.000Z' } })
+    expect(bodies().map((b) => b?.endedAt)).toEqual(['2026-11-08T09:31:00.000Z'])
+  })
+
+  it('nothing is sent when the device tracked until now, or the server closed it earlier anyway', async () => {
+    // No prompt: the person was here; the takeover instant is the truth.
+    const t = await make(RUNNING)
+    client.running.mockResolvedValue({ entry: office })
+    expect(await t.reconcile()).toEqual({ status: 'stopped', otherDevice: 'stopped_here' })
+    expect(client.getEntry).not.toHaveBeenCalled()
+    // The other device started before the person left this one: a stop at 09:31 would extend it.
+    lastSeen = '2026-11-08T09:31:00.000Z'
+    const u = await make(RUNNING)
+    client.getEntry.mockResolvedValue(dto(E1, { endedAt: '2026-11-08T09:20:00.000Z' }))
+    await u.onSyncEvent(adopted(office, dto(E1, { endedAt: '2026-11-08T09:20:00.000Z' })))
+    expect(u.state()).toEqual({ status: 'stopped', otherDevice: 'stopped_here' })
+    expect(entryOps()).toEqual([])
+  })
+
+  it('the stop is never before the start + 1 s', async () => {
+    lastSeen = '2026-11-08T08:59:00.000Z'
+    const t = await make(RUNNING)
+    await t.onSyncEvent(adopted(office, takenOver))
+    expect(bodies().map((b) => b?.endedAt)).toEqual(['2026-11-08T09:00:01.000Z'])
   })
 })
 

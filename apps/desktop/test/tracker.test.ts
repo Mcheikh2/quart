@@ -919,6 +919,28 @@ describe('Tracker: sync events', () => {
     ])
   })
 
+  it('taken over while nobody was here: the stop goes out at the idle start, not at the takeover', async () => {
+    const tr = await boot()
+    await tr.startTimer(P1, null)
+    const e1 = (tr.view().timer as { entryId: string }).entryId
+    await workUntil('09:01:00')
+    await until('09:06:00')
+    expect(tr.view().idlePrompt).toEqual({ idleSince: iso('09:01:00') })
+    // Sara walked to the office PC and started there at 09:30, which closed this entry at 09:30.
+    await until('09:35:00')
+    client.entries.set(e1, { ...client.entries.get(e1)!, endedAt: iso('09:30:00') })
+    client.entries.set(E9, { id: E9, projectId: P1, taskId: null, startedAt: iso('09:30:00'), endedAt: null, source: 'desktop', workDay: DAY })
+    power.emit('suspend')
+    power.emit('resume') // any reconcile
+    await tr.settled()
+    expect(upserts().filter((u) => u.id === e1).map((u) => u.endedAt)).toEqual([null, iso('09:01:00')])
+    expect(tr.view()).toMatchObject({ timer: { status: 'stopped' }, idlePrompt: null, lastStoppedAt: iso('09:01:00') })
+    expect(tr.view().notices.map((n) => [n.kind, n.text])).toEqual([
+      ['other_device', "Votre temps est suivi sur un autre appareil, ce minuteur s'est donc arrêté."],
+    ])
+    expect(hook.active).toBe(false)
+  })
+
   it('company_read_only event stops the timer and shows a notice', async () => {
     const tr = await boot()
     await tr.startTimer(P1, null)
