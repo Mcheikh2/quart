@@ -10,6 +10,7 @@ import { fetchImage } from './api/fetch-image'
 import { safeStorageCipher, warmUpSafeStorage } from './auth/safe-storage-cipher'
 import { TokenStore } from './auth/token-store'
 import { ElectronScreenCapturer } from './capture/capture'
+import { runtimeConfig } from './config/app-config'
 import { ServerSetting } from './config/server-setting'
 import { registerIpc } from './ipc'
 import { createGetWindowsSampler } from './os/active-window'
@@ -24,8 +25,15 @@ import { closeBehaviour, fallbackHandlers, quitWhenAllClosed, stopThenQuit } fro
 import { createSecureWindow, isTrustedRendererUrl, loadRenderer } from './windows/secure-window'
 
 const smoke = process.argv.includes('--smoke')
-/** The Quart server; `QUART_API_URL` overrides it (Task 15 documents the setting). */
-const DEFAULT_API_URL = 'http://localhost:3000'
+/**
+ * The default server and the update feed, fixed in the build; the environment overrides them
+ * only in development (config/app-config.ts).
+ */
+const config = runtimeConfig({
+  packaged: app.isPackaged,
+  env: process.env,
+  built: { apiUrl: __QUART_DEFAULT_API_URL__, updateUrl: __QUART_UPDATE_URL__ }
+})
 const platform: Platform = process.platform === 'darwin' ? 'macos' : 'windows'
 const THUMB_TIMEOUT_MS = 15_000
 const WM_SETTINGCHANGE = 0x001a
@@ -125,10 +133,10 @@ function scheduleEvery(ms: number, fn: () => unknown): () => void {
   return () => clearInterval(handle)
 }
 
-/** Update checks run only in a packaged app with QUART_UPDATE_URL set; otherwise nothing is loaded or fetched. */
+/** Update checks run only in a packaged app built with a feed; otherwise nothing is loaded or fetched. */
 async function startUpdater(): Promise<void> {
-  const feedUrl = process.env['QUART_UPDATE_URL']
-  if (!app.isPackaged || !feedUrl?.trim()) return
+  const feedUrl = config.updateUrl
+  if (!app.isPackaged || !feedUrl) return
   try {
     const mod = await import('electron-updater')
     const autoUpdater = (mod.default?.autoUpdater ?? mod.autoUpdater)
@@ -143,7 +151,7 @@ async function startTracker(): Promise<Tracker> {
   await warmUpSafeStorage()
   const dataDir = app.getPath('userData')
   const tokens = new TokenStore(join(dataDir, 'token.bin'), safeStorageCipher)
-  const server = new ServerSetting(process.env['QUART_API_URL']?.trim() || DEFAULT_API_URL)
+  const server = new ServerSetting(config.apiUrl)
   const client = new QuartClient({
     baseUrl: () => server.url,
     getToken: () => tokens.current()

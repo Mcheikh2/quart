@@ -67,8 +67,11 @@ Log in as `sara@demo.quart` / `demo-password-1`. The timer window opens; closing
 
 **Server address.** The app talks to `http://localhost:3000` unless told otherwise:
 
-- `QUART_API_URL` sets the default for a launch or a build, e.g. `QUART_API_URL=https://quart.example.com pnpm --filter @quart/desktop dev`.
+- `QUART_API_URL` sets the default **when the app is built**, e.g. `QUART_API_URL=https://quart.example.com pnpm --filter @quart/desktop dist:win`. It is written into the installer; a packaged app never reads it at run time. It must be https (http only on localhost), or the build fails.
+- In development (`pnpm --filter @quart/desktop dev`, or the built app started with `electron .`), the same variable also works at launch: `QUART_API_URL=http://localhost:3100 pnpm --filter @quart/desktop dev`.
 - In the app, on the sign-in screen: "Avancé" / "Advanced", then the server address. It is saved in `%APPDATA%\@quart\desktop\config.json`. It must be https, except on localhost, and it can't change while someone is signed in or while changes for the current server are still waiting to be sent.
+
+**Updates.** `QUART_UPDATE_URL` is the update feed (a folder serving `latest.yml` and the installers), also fixed when the app is built, and https only. Without it, updates are off and the app never checks. Only a packaged app updates.
 
 **Installer.**
 

@@ -119,7 +119,7 @@ Do this on a clean user account, or reset permissions first: `tccutil reset Scre
 
 - [ ] Open the dmg, drag Quart to Applications, launch it. No "damaged" or "unidentified developer" warning (that proves signing and notarization).
 - [ ] The app opens; French or English follows the system language.
-- [ ] Sign in with a real company account (a local web build or a staging server; set `QUART_API_URL`).
+- [ ] Sign in with a real company account (a local web build or a staging server). A packaged app takes its default server from `QUART_API_URL` at build time only (`QUART_API_URL=https://… pnpm --filter @quart/desktop dist:mac`); otherwise type the address under "Advanced" on the sign-in screen.
 
 ### 5.2 Permission prompts
 
@@ -164,7 +164,7 @@ The tracking state must always be visible. No tray code exists yet in `apps/desk
 
 ### 5.7 Updates
 
-- [ ] Set `QUART_UPDATE_URL` to a static folder that serves `latest-mac.yml`, the zip and the dmg of a newer version. Launch an older packaged build: it finds, downloads and offers the update.
+- [ ] Build both versions with `QUART_UPDATE_URL` set to an https static folder that serves `latest-mac.yml`, the zip and the dmg of the newer one (the feed is fixed in the build; a packaged app ignores the variable at run time, and an http feed fails the build). Launch the older packaged build: it finds, downloads and offers the update.
 - [ ] After the update the app is still signed and notarized (run `spctl --assess` again) and the permissions persist. If macOS asks for the permissions again after an update, the signing identity changed between versions; fix the certificate or Team ID.
 
 ### 5.8 Uninstall

@@ -1,6 +1,7 @@
 import { app, BrowserWindow, shell, type BrowserWindowConstructorOptions } from 'electron'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { devRendererUrl } from '../config/app-config'
 import { isAppUrl, isExternalAllowed, type NavigationPolicy } from './navigation-policy'
 import { secureWebPreferences } from './web-preferences'
 
@@ -10,9 +11,14 @@ function rendererDirUrl(): string {
   return pathToFileURL(join(import.meta.dirname, '../renderer') + '/').href
 }
 
+/** electron-vite's dev server, in development only: a packaged app loads and trusts its own files alone. */
+function devServerUrl(): string | undefined {
+  return devRendererUrl(app.isPackaged, process.env)
+}
+
 function appPolicy(): NavigationPolicy {
   return {
-    devServerUrl: process.env['ELECTRON_RENDERER_URL'],
+    devServerUrl: devServerUrl(),
     rendererDirUrl: rendererDirUrl(),
     externalAllowList: EXTERNAL_ALLOW_LIST
   }
@@ -52,7 +58,7 @@ export function createSecureWindow(
 }
 
 export function loadRenderer(win: BrowserWindow): void {
-  const dev = process.env['ELECTRON_RENDERER_URL']
+  const dev = devServerUrl()
   if (dev) void win.loadURL(dev)
   else void win.loadFile(join(import.meta.dirname, '../renderer/index.html'))
 }
