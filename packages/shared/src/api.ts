@@ -67,10 +67,10 @@ export interface MeResponse {
  * Answer of `POST /api/v1/auth/device-login` (200): the device token and the person's `me`.
  *
  * Errors: 401 `unauthorized` (an unknown email, a wrong password or a deactivated member),
- * 422 `validation`, and 403 `company_suspended` when the seller suspended the person's company:
- * no token is issued and the app shows the suspended message with the seller's contact address.
- * The server sends `company_suspended` from Plan 3 on; clients map it already. A read-only
- * company still signs in (its writes answer 403 `company_read_only`).
+ * 422 `validation`, and 403 `company_suspended` when the seller suspended the person's company
+ * (only after the right password): no token is issued, and the app shows the suspended message
+ * (`company.suspended`, the same sentence as the web page) with the seller's contact address. A
+ * read-only company still signs in; its writes follow the rule in EntryUpsert.
  */
 export interface DeviceLoginResponse {
   token: string;
@@ -98,6 +98,14 @@ export interface DeviceLoginResponse {
  * start and not later than the stored end) is accepted, also while the company is read-only:
  * the entry then ends there, and is the device's like any other closed entry. A stop later than
  * the stored end is `entry_closed`: the server never extends an entry this way.
+ *
+ * While the company is read-only or suspended (`me.company.status`), writes are 403
+ * `company_read_only`, with two exceptions:
+ * - a stop, as above;
+ * - work done before the change: an entry that ended at or before the moment the seller changed
+ *   the status, so a queue filled offline still arrives. Blocks and screenshots follow the same
+ *   rule by the end of their 10-minute slot (BlockRejection, ScreenshotUploadRequest).
+ * A running entry is never accepted then: the status change closed the running ones.
  */
 export interface EntryUpsert {
   projectId: string;
@@ -160,8 +168,15 @@ export interface BlocksUploadRequest {
  *   closes the running one), or because the entry was clamped to 24 h.
  * - `validation`: the block starts in the future (the device clock is ahead).
  * - `not_found`: no entry of this person has this id (not created yet, or someone else's).
+ * - `company_read_only`: the company is read-only or suspended, and the block's 10-minute slot
+ *   ends after the moment the status changed. Slots that ended by then are still stored.
  */
-export const BLOCK_REJECTION_CODES = ['block_outside_entry', 'validation', 'not_found'] as const;
+export const BLOCK_REJECTION_CODES = [
+  'block_outside_entry',
+  'validation',
+  'not_found',
+  'company_read_only',
+] as const;
 export type BlockRejectionCode = (typeof BLOCK_REJECTION_CODES)[number];
 
 export interface BlockRejection {
@@ -175,7 +190,8 @@ export interface BlockRejection {
  * listed by its index. A whole-request error is only for the request itself: 422 `validation`
  * when the body is too big or doesn't match the schema (more than 50 blocks, a slot twice, a
  * block off the 10-minute grid, more active than tracked seconds…), 401, or 403
- * `company_read_only`.
+ * `company_read_only` when the company is read-only or suspended and no block of the request
+ * ended by the status change (an empty request included).
  *
  * What the client does with rejected blocks:
  * - `block_outside_entry`: first `GET /api/v1/entries/running`. If that entry meets the block
@@ -185,6 +201,8 @@ export interface BlockRejection {
  *   that starts at or after it. Don't retry them.
  * - `not_found`: PUT the entry first if it is still queued, then retry; otherwise drop the block.
  * - `validation`: keep the block and retry once its slot has started (fix the clock).
+ * - `company_read_only`: drop the block. Its time is after the status change, which the server
+ *   never takes, even once the company is active again (the change closed its entry).
  */
 export interface BlocksUploadResponse {
   accepted: number;
@@ -207,7 +225,9 @@ export const MAX_THUMB_BYTES = 200_000;
  *    `screenshotId`, the 10-minute `blockStart`, the `takenAt` instant, both byte sizes and
  *    whether the image is `blurred`). The answer holds two signed links, valid for 10 minutes.
  *    Errors: 403 `screenshots_disabled`
- *    (the company setting is 0), 403 `company_read_only`, 409 `screenshot_limit` (the block
+ *    (the company setting is 0), 403 `company_read_only` (the company is read-only or
+ *    suspended, and the block ends after the status changed; one that ended by then, with
+ *    `takenAt` in it, still goes through both steps), 409 `screenshot_limit` (the block
  *    already holds the allowed count), 409 `screenshot_registered` (this id is already
  *    stored with the same block and instant: skip the upload and call register, which is idempotent
  *    and returns the screenshot; no links are ever issued for a stored id), 422 `validation`

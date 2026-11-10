@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { ScreenshotRegisterRequest, ScreenshotUploadRequest } from '@quart/shared';
 import { closeDb, type Db } from '@/server/db/client';
 import { companies, projects, screenshots, timeEntries, users } from '@/server/db/schema';
+import { setCompanyStatus } from '@/server/company-lifecycle';
 import { AppError } from '@/server/errors';
 import {
   getOwnSummary,
@@ -321,6 +322,42 @@ describe('screenshots', () => {
     expect(await code(registerScreenshot(db, viewer, regOf(upReq()), NOW))).toBe(
       'company_read_only:403',
     );
+  });
+
+  it('a screenshot taken before the change can still be requested and registered', async () => {
+    // The timer runs from 12:00; the seller suspends the company at 13:35 (closing it there),
+    // and the laptop, offline since 13:00, sends its queue at 13:45. The company blurs.
+    const { viewer, company } = await setup({ blurScreenshots: true });
+    const T = new Date('2026-11-05T13:35:00Z');
+    const seller = await insertUser(db, { isSuperAdmin: true });
+    await setCompanyStatus(db, { companyId: company.id, status: 'suspended', actorUserId: seller.id, now: T });
+    const frozen = { ...viewer, companyStatus: 'suspended' as const, companyStatusChangedAt: T };
+
+    // Block 13:20 ends at 13:30, before the change: the whole flow works, blurred as the company asks.
+    const before = upReq({ blurred: true });
+    expect(await code(requestScreenshotUpload(db, frozen, upReq({ blurred: false }), NOW))).toBe('validation:422');
+    expect(await code(requestScreenshotUpload(db, frozen, before, NOW))).toBe('ok');
+    const k = keysOf(frozen, before);
+    store.objects.set(k.key, before.bytes);
+    store.objects.set(k.thumbKey, before.thumbBytes);
+    expect(await code(registerScreenshot(db, frozen, regOf(before, false), NOW))).toBe('validation:422');
+    const dto = await registerScreenshot(db, frozen, regOf(before, true), NOW);
+    expect(dto).toMatchObject({ id: before.screenshotId, blockStart: BLOCK, takenAt: TAKEN, blurred: true });
+    // a retry of the registration answers the same
+    expect(await registerScreenshot(db, frozen, regOf(before, true), NOW)).toMatchObject({ id: dto.id });
+
+    // Block 13:30 ends at 13:40, after the change, even for a shot taken at 13:31.
+    const straddling = upReq({
+      blockStart: '2026-11-05T13:30:00.000Z',
+      takenAt: '2026-11-05T13:31:00.000Z',
+      blurred: true,
+    });
+    expect(await code(requestScreenshotUpload(db, frozen, straddling, NOW))).toBe('company_read_only:403');
+    expect(await code(registerScreenshot(db, frozen, regOf(straddling, true), NOW))).toBe('company_read_only:403');
+    // And one taken after the change.
+    const after = upReq({ blockStart: '2026-11-05T13:40:00.000Z', takenAt: '2026-11-05T13:41:00.000Z', blurred: true });
+    expect(await code(requestScreenshotUpload(db, frozen, after, NOW))).toBe('company_read_only:403');
+    expect((await db.select().from(screenshots)).map((s) => s.id)).toEqual([before.screenshotId]);
   });
 
   it('list returns only own, non-deleted, for the day, with deletable flags', async () => {

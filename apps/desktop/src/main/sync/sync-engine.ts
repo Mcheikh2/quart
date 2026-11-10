@@ -290,6 +290,9 @@ export class SyncEngine {
    *   it; otherwise it is dropped.
    * - `validation` (starts in the future: the device clock is ahead): retried with backoff while
    *   its start is less than FUTURE_BLOCK_RETRY_MS from now, either side; otherwise dropped.
+   * - `company_read_only` (the company became read-only or suspended before the block's slot
+   *   ended; the slots before were stored): dropped, counted as `validation`, like any other
+   *   code. The server never takes that time, so retrying would only loop.
    * If a recovery request fails, the whole op is retried later: re-sending blocks is safe.
    */
   private async sendBlocks(
@@ -350,7 +353,7 @@ export class SyncEngine {
         const list = waiting.get(lower(b.entryId)) ?? []
         list.push(b)
         waiting.set(lower(b.entryId), list)
-      } else count('validation')
+      } else count('validation') // company_read_only, and any code this build doesn't know
     })
 
     // Where the server closed each old entry, so later queued blocks past it can go now.

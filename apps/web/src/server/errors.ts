@@ -5,6 +5,7 @@ export type AppErrorCode =
   | 'forbidden'
   | 'not_found'
   | 'company_read_only'
+  | 'company_suspended'
   | 'validation'
   | 'overlap'
   | 'entry_closed'
@@ -21,16 +22,30 @@ export type AppErrorCode =
   | 'screenshot_locked'
   | 'seat_limit';
 
-/** What a refusal's message needs, e.g. `{ used, seats }` for `seat_limit`. Never personal data. */
-export type AppErrorDetails = Readonly<Record<string, string | number>>;
-
 export class AppError extends Error {
   constructor(
     public code: AppErrorCode | (string & {}),
     public status: 400 | 401 | 403 | 404 | 409 | 413 | 422,
-    public details?: AppErrorDetails,
   ) {
     super(code);
     this.name = 'AppError';
+  }
+}
+
+/** The counts the seat-limit message shows. Never personal data. */
+export interface SeatLimitDetails {
+  used: number;
+  seats: number;
+}
+
+/**
+ * 409 `seat_limit`: a new invite would take a seat the company's plan doesn't have. The counts
+ * for its message and its audit row are part of its type, so neither can go without them.
+ */
+export class SeatLimitError extends AppError {
+  readonly details: SeatLimitDetails;
+  constructor(used: number, seats: number) {
+    super('seat_limit', 409);
+    this.details = { used, seats };
   }
 }

@@ -18,8 +18,10 @@ import {
   timeEntries,
 } from '@/server/db/schema';
 import { listProjectsForTracking } from '@/server/projects';
+import { setCompanyStatus } from '@/server/company-lifecycle';
 import {
   deviceLogin,
+  frozenAllows,
   getEntry,
   getMe,
   getRunningEntry,
@@ -855,6 +857,70 @@ describe('tracking', () => {
     });
   });
 
+  describe('after a status change: work that ended by then still counts (spec §5.3a)', () => {
+    /** The seller changed the company's status at 11:00; the requests arrive at 12:00. */
+    const T = new Date('2026-11-05T11:00:00Z');
+    async function frozenWorld(status: 'read_only' | 'suspended') {
+      const w = await world();
+      const seller = await insertUser(db, { isSuperAdmin: true });
+      await setCompanyStatus(db, { companyId: w.company.id, status, actorUserId: seller.id, now: T });
+      return { ...w, frozen: { ...w.viewer, companyStatus: status, companyStatusChangedAt: T } };
+    }
+    const span = (startedAt: string, endedAt: string | null) => ({ startedAt, endedAt });
+
+    it('frozenAllows: active writes anything; frozen, only time that ended by the change', () => {
+      const end = (iso: string) => new Date(iso);
+      const active = { companyStatus: 'active' as const, companyStatusChangedAt: null };
+      expect(frozenAllows(active, end('2030-01-01T00:00:00Z'))).toBe(true);
+      expect(frozenAllows(active, null)).toBe(true);
+      for (const companyStatus of ['read_only', 'suspended'] as const) {
+        const frozen = { companyStatus, companyStatusChangedAt: T };
+        expect(frozenAllows(frozen, end('2026-11-05T10:00:00Z'))).toBe(true);
+        expect(frozenAllows(frozen, T)).toBe(true); // at the change instant itself
+        expect(frozenAllows(frozen, new Date(T.getTime() + 1))).toBe(false);
+        expect(frozenAllows(frozen, null)).toBe(false); // still running: it never ends by then
+        // A status changed before the column existed has no instant: nothing passes.
+        expect(frozenAllows({ companyStatus, companyStatusChangedAt: null }, end('2020-01-01T00:00:00Z'))).toBe(false);
+      }
+    });
+
+    it('a closed entry that ended before the change is accepted after it', async () => {
+      for (const status of ['read_only', 'suspended'] as const) {
+        const { frozen, entry } = await frozenWorld(status);
+        // A laptop offline since 08:00 sends the entries it closed then.
+        const early = await upsertEntry(db, frozen, randomUUID(), entry(span('2026-11-05T08:00:00Z', '2026-11-05T09:30:00Z')), NOW);
+        expect(early).toMatchObject({ startedAt: '2026-11-05T08:00:00.000Z', endedAt: '2026-11-05T09:30:00.000Z' });
+        // ending exactly at the change counts as before it
+        const atT = await upsertEntry(db, frozen, randomUUID(), entry(span('2026-11-05T10:00:00Z', T.toISOString())), NOW);
+        expect(atT.endedAt).toBe(T.toISOString());
+      }
+    });
+
+    it('a closed entry ending after the change is company_read_only', async () => {
+      for (const status of ['read_only', 'suspended'] as const) {
+        const { frozen, entry } = await frozenWorld(status);
+        for (const s of [
+          span('2026-11-05T10:00:00Z', '2026-11-05T11:00:01Z'), // runs one second past it
+          span('2026-11-05T11:10:00Z', '2026-11-05T11:40:00Z'), // all of it after
+        ]) {
+          await expectCode(upsertEntry(db, frozen, randomUUID(), entry(s), NOW), 'company_read_only', 403);
+        }
+        expect(await db.select().from(timeEntries).where(eq(timeEntries.membershipId, frozen.membershipId))).toEqual([]);
+      }
+    });
+
+    it('a new running entry is company_read_only', async () => {
+      for (const status of ['read_only', 'suspended'] as const) {
+        const { frozen, entry } = await frozenWorld(status);
+        // started before the change or after it, it would run on past it
+        for (const startedAt of ['2026-11-05T10:00:00Z', '2026-11-05T11:30:00Z']) {
+          await expectCode(upsertEntry(db, frozen, randomUUID(), entry({ startedAt }), NOW), 'company_read_only', 403);
+        }
+        expect(await getRunningEntry(db, frozen)).toBeNull();
+      }
+    });
+  });
+
   describe('recordBlocks', () => {
     async function withEntry(over: Partial<EntryUpsert> = {}) {
       const w = await world();
@@ -1113,6 +1179,71 @@ describe('tracking', () => {
       });
     });
 
+    /** A timer running from 08:00; the seller suspends the company at 09:35, closing it there. */
+    async function suspendedAt0935() {
+      const w = await world();
+      const entryId = randomUUID();
+      await upsertEntry(db, w.viewer, entryId, w.entry({ startedAt: '2026-11-05T08:00:00Z' }), new Date('2026-11-05T08:00:20Z'));
+      const T = new Date('2026-11-05T09:35:00Z');
+      const seller = await insertUser(db, { isSuperAdmin: true });
+      await setCompanyStatus(db, { companyId: w.company.id, status: 'suspended', actorUserId: seller.id, now: T });
+      const frozen = { ...w.viewer, companyStatus: 'suspended' as const, companyStatusChangedAt: T };
+      const block = (blockStart: string, entry = entryId): BlockUpload => ({
+        entryId: entry,
+        blockStart,
+        trackedSeconds: 600,
+        activeSeconds: 420,
+        keyboardSeconds: 200,
+        mouseSeconds: 380,
+        idleSeconds: 0,
+        apps: [{ kind: 'app', name: 'Figma', seconds: 600 }],
+      });
+      return { ...w, frozen, entryId, block };
+    }
+
+    it('blocks: in one batch, the slot before the change is stored and the slot after is rejected company_read_only', async () => {
+      const { frozen, entryId, block } = await suspendedAt0935();
+      // The laptop was offline from 09:00 and sends its queue at 12:00.
+      const res = await recordBlocks(
+        db,
+        frozen,
+        [
+          block('2026-11-05T09:10:00Z'), // ends 09:20: stored
+          block('2026-11-05T09:20:00Z'), // ends 09:30: stored
+          block('2026-11-05T09:30:00Z'), // ends 09:40, after the change: its counts hold later time
+          block('2026-11-05T09:40:00Z'),
+          block('2026-11-05T09:00:00Z', randomUUID()), // before the change, but no such entry
+        ],
+        NOW,
+      );
+      expect(res).toEqual({
+        accepted: 2,
+        rejected: [
+          { index: 2, code: 'company_read_only' },
+          { index: 3, code: 'company_read_only' },
+          { index: 4, code: 'not_found' },
+        ],
+      });
+      const rows = await db.select().from(activityBlocks).orderBy(activityBlocks.blockStart);
+      expect(rows.map((r) => [r.timeEntryId, r.blockStart.toISOString()])).toEqual([
+        [entryId, '2026-11-05T09:10:00.000Z'],
+        [entryId, '2026-11-05T09:20:00.000Z'],
+      ]);
+      expect(await db.select().from(appUsage)).toHaveLength(2);
+    });
+
+    it('blocks: a batch entirely after the change is 403 company_read_only', async () => {
+      const { frozen, block } = await suspendedAt0935();
+      await expectCode(
+        recordBlocks(db, frozen, [block('2026-11-05T09:30:00Z'), block('2026-11-05T09:40:00Z')], NOW),
+        'company_read_only',
+        403,
+      );
+      // as before: an empty batch from a frozen company is refused whole too
+      await expectCode(recordBlocks(db, frozen, [], NOW), 'company_read_only', 403);
+      expect(await db.select().from(activityBlocks)).toHaveLength(0);
+    });
+
     it('read-only company cannot upload blocks', async () => {
       const { viewer, block } = await withEntry();
       for (const companyStatus of ['read_only', 'suspended'] as const) {
@@ -1236,6 +1367,38 @@ describe('tracking', () => {
       await expectCode(deviceLogin(db, { ...creds, password: 'nope' }, NOW), 'unauthorized', 401);
       await expectCode(deviceLogin(db, { ...creds, email: 'ghost@example.com' }, NOW), 'unauthorized', 401);
       expect(await db.select().from(sessions)).toHaveLength(0);
+    });
+
+    async function setStatus(companyId: string, status: 'read_only' | 'suspended') {
+      const seller = await insertUser(db, { isSuperAdmin: true });
+      await setCompanyStatus(db, { companyId, status, actorUserId: seller.id, now: NOW });
+    }
+
+    it("device login of a suspended company's member is 403 company_suspended and creates no session", async () => {
+      const { company } = await account();
+      await setStatus(company.id, 'suspended');
+      await expectCode(deviceLogin(db, creds, NOW), 'company_suspended', 403);
+      expect(await db.select().from(sessions)).toHaveLength(0);
+      // Only the right password learns that: a wrong one is the usual 401.
+      await expectCode(deviceLogin(db, { ...creds, password: 'nope' }, NOW), 'unauthorized', 401);
+    });
+
+    it("device login of a suspended company's deactivated member is still unauthorized", async () => {
+      const { company } = await account('deactivated');
+      await setStatus(company.id, 'suspended');
+      await expectCode(deviceLogin(db, creds, NOW), 'unauthorized', 401);
+      expect(await db.select().from(sessions)).toHaveLength(0);
+    });
+
+    it('device login of a read_only member still works', async () => {
+      const { company } = await account();
+      await setStatus(company.id, 'read_only');
+      const { token, me } = await deviceLogin(db, creds, NOW);
+      expect(me.company.status).toBe('read_only');
+      expect(await viewerFromToken(db, token, NOW, { kind: 'device' })).toMatchObject({
+        companyStatus: 'read_only',
+        companyStatusChangedAt: NOW,
+      });
     });
 
     it('a deactivated member is unauthorized and keeps no session', async () => {

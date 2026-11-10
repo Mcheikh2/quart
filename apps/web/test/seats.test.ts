@@ -10,7 +10,6 @@
  *
  *   QUART_TEST_POSTGRES_URL=postgres://postgres@localhost:3206/quart_test pnpm --filter @quart/web test -- seats
  */
-import { join } from 'node:path';
 import { and, eq, isNull } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Viewer } from '@/server/auth/viewer';
@@ -28,13 +27,12 @@ import {
   setDbForTests,
   type Db,
 } from '@/server/db/client';
-import * as schema from '@/server/db/schema';
 import { auditLog, companies, invites, memberships } from '@/server/db/schema';
 import { acceptInvite, createInvite, listPendingInvites } from '@/server/invites';
-import { packageRoot } from '@/server/package-root';
 import { seatUsage } from '@/server/seats';
 import { createTestDb } from './helpers/db';
 import { insertCompany, insertMembership, insertUser, viewerFor } from './helpers/factories';
+import { recordingDb } from './helpers/recording-db';
 
 const T0 = new Date('2026-11-12T13:32:00Z');
 const DAY = 86_400_000;
@@ -224,45 +222,46 @@ describe('the seat limit on invites', () => {
     form.set('email', 'nadia.ferjani@medinadigital.tn');
     form.set('role', 'employee');
 
-    // "(2 sur 2)" never breaks across lines: non-breaking spaces around "sur" / "of"
+    // "(2 sur 2)" never breaks across lines: non-breaking spaces around "sur" / "of".
+    // "contactez-nous" / "contact us" links to the seller (SELLER_CONTACT_EMAIL, here its dev default).
     session.viewer = { ...owner, locale: 'fr' };
-    expect(await inviteAction(form)).toEqual({
+    const fr = await inviteAction(form);
+    expect(fr).toEqual({
       ok: false,
       error:
         'Toutes les places de votre offre sont prises (2 sur 2). Libérez une place ou contactez-nous pour en ajouter.',
+      contact: { text: 'contactez-nous', href: 'mailto:contact@quart.app' },
     });
     session.viewer = { ...owner, locale: 'en' };
-    expect(await inviteAction(form)).toEqual({
+    const en = await inviteAction(form);
+    expect(en).toEqual({
       ok: false,
       error: 'Every seat on your plan is taken (2 of 2). Free a seat or contact us to add more.',
+      contact: { text: 'contact us', href: 'mailto:contact@quart.app' },
     });
+    // The panel links those words where they stand in the sentence, so they appear there once.
+    for (const r of [fr, en]) {
+      if (r.ok || !r.contact) throw new Error('expected a refusal with a contact link');
+      expect(r.error.split(r.contact.text)).toHaveLength(2);
+    }
+  });
+
+  it('SELLER_CONTACT_EMAIL sets the address; production refuses to run without it', async () => {
+    const { sellerContactEmail } = await import('@/server/env');
+    try {
+      vi.stubEnv('SELLER_CONTACT_EMAIL', ' ventes@quart.tn ');
+      expect(sellerContactEmail()).toBe('ventes@quart.tn');
+      vi.stubEnv('SELLER_CONTACT_EMAIL', '');
+      expect(sellerContactEmail()).toBe('contact@quart.app');
+      vi.stubEnv('NODE_ENV', 'production');
+      expect(() => sellerContactEmail()).toThrow(/SELLER_CONTACT_EMAIL/);
+      vi.stubEnv('SELLER_CONTACT_EMAIL', 'ventes@quart.tn');
+      expect(sellerContactEmail()).toBe('ventes@quart.tn');
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });
-
-/** A PGlite database that writes down every statement in order, with the transaction edges. */
-async function recordingDb(): Promise<{ db: Db; log: string[]; close: () => Promise<void> }> {
-  const { PGlite } = await import('@electric-sql/pglite');
-  const { drizzle } = await import('drizzle-orm/pglite');
-  const { migrate } = await import('drizzle-orm/pglite/migrator');
-  const client = new PGlite();
-  const log: string[] = [];
-  const db = drizzle(client, { schema, logger: { logQuery: (query) => void log.push(query) } });
-  await migrate(db, { migrationsFolder: join(packageRoot(), 'drizzle') });
-  const transaction = client.transaction.bind(client);
-  client.transaction = (async (fn: Parameters<typeof transaction>[0]) => {
-    log.push('BEGIN');
-    try {
-      const out = await transaction(fn);
-      log.push('COMMIT');
-      return out;
-    } catch (err) {
-      log.push('ROLLBACK');
-      throw err;
-    }
-  }) as typeof client.transaction;
-  log.length = 0;
-  return { db, log, close: () => client.close() };
-}
 
 const LOCK = /^select .+ from "companies" where "companies"\."id" = \$1 for update$/;
 const COUNT = /count\(\*\)/;

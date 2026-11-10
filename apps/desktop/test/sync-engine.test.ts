@@ -667,6 +667,27 @@ describe('SyncEngine', () => {
       expect(outbox.head()).toMatchObject({ kind: 'entry', entryId: E2 }) // nothing stalls behind it
     })
 
+    it('blocks refused company_read_only (after a status change) are dropped like validation; the rest was stored', async () => {
+      // The seller suspended the company at 09:35 while this laptop was offline: the server keeps
+      // the slots that ended by then and refuses the later ones for good.
+      const { outbox, client, engine, events } = await setup()
+      const blocks = [block(E1, at('09:10')), block(E1, at('09:20')), block(E1, at('09:30')), block(E1, at('09:40'))]
+      await outbox.enqueue(blocksOp(blocks))
+      await outbox.enqueue(entryOp(E1, upsert({ endedAt: at('09:50') })))
+      client.uploadBlocks.mockResolvedValueOnce({
+        accepted: 2,
+        rejected: [
+          { index: 2, code: 'company_read_only' },
+          { index: 3, code: 'company_read_only' },
+        ],
+      })
+      expect(await engine.tick()).toBe('progress')
+      expect(events).toEqual([{ type: 'dropped', reason: 'validation', count: 2 }])
+      // not retried, and not a pause: the queued stop goes next
+      expect(outbox.head()).toMatchObject({ kind: 'entry', entryId: E1 })
+      expect(client.running).not.toHaveBeenCalled()
+    })
+
     it('blocks rejected as in the future are kept and retried until the horizon', async () => {
       const { outbox, client, engine, events } = await setup()
       await outbox.enqueue(blocksOp([block(E1, at('09:40')), block(E1, at('09:50'))]))

@@ -7,10 +7,11 @@ import type { Role } from '@/server/db/schema';
 import { createInvite, INVITE_DAYS, listPendingInvites } from '@/server/invites';
 import { changeRole, deactivateMember } from '@/server/members';
 import { createTeam, setTeamComposition } from '@/server/teams';
-import { runAction, text, type ActionState } from '../action';
+import { runAction, text, type ActionState, type MessageLink } from '../action';
 
+/** `contact`: words of `error` that link to the seller (the seat limit's "contactez-nous"). */
 export type InviteResult =
-  | { ok: false; error: string }
+  | { ok: false; error: string; contact?: MessageLink }
   | { ok: true; email: string; url: string; days: number; reissued: boolean };
 
 const INVITABLE = ['admin', 'manager', 'employee'] as const;
@@ -19,6 +20,11 @@ const ROLES: readonly string[] = ['owner', 'admin', 'manager', 'employee'];
 
 function invitable(role: string): Invitable {
   return (INVITABLE as readonly string[]).includes(role) ? (role as Invitable) : 'employee';
+}
+
+/** A refusal as the panel shows it: the sentence, and its link to the seller if it has one. */
+function refused(res: { error: string; contact?: MessageLink }): InviteResult {
+  return res.contact ? { ok: false, error: res.error, contact: res.contact } : { ok: false, error: res.error };
 }
 
 export async function inviteAction(form: FormData): Promise<InviteResult> {
@@ -32,7 +38,7 @@ export async function inviteAction(form: FormData): Promise<InviteResult> {
     },
     { validation: 'team.error.email' },
   );
-  if (res.error !== undefined) return { ok: false, error: res.error };
+  if (res.error !== undefined) return refused(res);
   return { ok: true, email: email.trim().toLowerCase(), url: res.value.url, days: INVITE_DAYS, reissued: false };
 }
 
@@ -51,7 +57,7 @@ export async function reissueInviteAction(inviteId: string): Promise<InviteResul
     revalidatePath('/team');
     return invite;
   });
-  if (res.error !== undefined) return { ok: false, error: res.error };
+  if (res.error !== undefined) return refused(res);
   return { ok: true, email, url: res.value.url, days: INVITE_DAYS, reissued: true };
 }
 

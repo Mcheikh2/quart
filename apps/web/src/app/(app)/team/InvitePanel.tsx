@@ -9,6 +9,7 @@ import { Segmented } from '@/components/Segmented';
 import { Sheet } from '@/components/Sheet';
 import { cx } from '@/components/cx';
 import { FormProblem } from '../ActionForm';
+import type { MessageLink } from '../action';
 import { inviteAction, reissueInviteAction, type InviteResult } from './actions';
 import ui from '../ui.module.css';
 import s from './team.module.css';
@@ -67,6 +68,22 @@ function withBold(template: string, email: string): ReactNode[] {
 }
 
 /**
+ * A refusal with its link to the seller in place (the seat limit's "contactez-nous"). The action
+ * built the sentence around those words, so they stand in it once; without a link, the sentence.
+ */
+function withLink(message: string, link: MessageLink | undefined): ReactNode {
+  const at = link ? message.indexOf(link.text) : -1;
+  if (!link || at < 0) return message;
+  return (
+    <>
+      {message.slice(0, at)}
+      <a href={link.href}>{link.text}</a>
+      {message.slice(at + link.text.length)}
+    </>
+  );
+}
+
+/**
  * "Inviter une personne" (the customer frame of admin-screens.html): a sheet with the address, the
  * role switch and its hint, then any refusal the action returns (the seat limit's place, above the
  * button, the address and role kept), then the one cobalt action. A new link shows in a second
@@ -83,7 +100,8 @@ export function InvitePanel({ locale }: { locale: Locale }) {
     setSeen(result);
     if (result?.ok && !result.reissued) setEmail('');
   }
-  const error = result && !result.ok ? result.error : undefined;
+  const refusal = result && !result.ok ? result : null;
+  const error = refusal?.error;
   const done = result?.ok ? result : null;
 
   return (
@@ -127,7 +145,7 @@ export function InvitePanel({ locale }: { locale: Locale }) {
             />
             <p className={s.hint}>{t(locale, HINTS[role])}</p>
           </div>
-          {error ? <FormProblem id="invite-error">{error}</FormProblem> : null}
+          {refusal ? <FormProblem id="invite-error">{withLink(refusal.error, refusal.contact)}</FormProblem> : null}
           <Button className={s.send} variant="primary" type="submit" disabled={pending}>
             {t(locale, 'team.invite.submit')}
           </Button>

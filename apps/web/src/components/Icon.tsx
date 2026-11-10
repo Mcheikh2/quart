@@ -88,6 +88,8 @@ const DRAWINGS = {
     </>,
   ),
   plus: line(<path d="M12 5.5v13M5.5 12h13" />),
+  /** Log out: a door frame, and an arrow leaving it. */
+  'sign-out': line(<path d="M14 4.5H7a1.5 1.5 0 0 0-1.5 1.5v12A1.5 1.5 0 0 0 7 19.5h7M11 12h9M17 9l3 3-3 3" />),
 } satisfies Record<string, Drawing>;
 
 export type IconName = keyof typeof DRAWINGS;

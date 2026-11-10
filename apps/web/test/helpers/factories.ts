@@ -90,6 +90,7 @@ export function viewerFor(
     companyId: membership.companyId,
     role: membership.role,
     companyStatus: 'active',
+    companyStatusChangedAt: null,
     ...over,
   };
 }

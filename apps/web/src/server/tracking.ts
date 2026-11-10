@@ -61,21 +61,63 @@ function parse<T>(schema: z.ZodType<T>, value: unknown): T {
   return result.data;
 }
 
-/** Read-only and suspended companies can view and export, but not track (spec 8.1). */
-const frozen = (viewer: Viewer) =>
-  viewer.companyStatus === 'read_only' || viewer.companyStatus === 'suspended';
 const readOnly = () => new AppError('company_read_only', 403);
-
-function assertCanTrack(viewer: Viewer): void {
-  if (frozen(viewer)) throw readOnly();
-}
 
 const ownEntries = (viewer: Viewer) =>
   and(eq(timeEntries.membershipId, viewer.membershipId), eq(timeEntries.companyId, viewer.companyId));
 
+/* ---------- the company's status ---------- */
+
+/** What the frozen rule reads: the company's status, and when the seller last changed it. */
+export type CompanyState = Pick<Viewer, 'companyStatus' | 'companyStatusChangedAt'>;
+
+/** Read-only and suspended companies can view and export, but not track (spec 8.1). */
+const isFrozen = (state: CompanyState) =>
+  state.companyStatus === 'read_only' || state.companyStatus === 'suspended';
+
+/**
+ * The frozen rule (spec §5.3a), the one place it is written. A read-only or suspended company
+ * can't track, but work that ended by the status change still counts, so an offline laptop's
+ * queue isn't lost: a write is allowed when all of its time ends at or before
+ * `companyStatusChangedAt`. `endsAt` is an entry's end, or the end of a block's or a screenshot's
+ * 10-minute slot; null is a running entry, which never ends by then. A status changed before
+ * Plan 3 recorded the instant (null) lets nothing through. An active company writes anything.
+ *
+ * Stops are the one other write a frozen company may make (`upsertEntry`), as before Plan 3.
+ */
+export function frozenAllows(state: CompanyState, endsAt: Date | null): boolean {
+  if (!isFrozen(state)) return true;
+  const changedAt = state.companyStatusChangedAt;
+  return endsAt !== null && changedAt !== null && endsAt.getTime() <= changedAt.getTime();
+}
+
+/**
+ * The company's state as it is now. Read it under the member's lock (`lockMember`, taken first):
+ * the request's viewer was read before, so a status change that committed in between applies
+ * too. `setCompanyStatus` takes every member's lock before it closes running entries, so a write
+ * either commits before the change (and the change closes what it started) or sees it here.
+ */
+export async function companyStateNow(tx: Db, companyId: string): Promise<CompanyState> {
+  const [row] = await tx
+    .select({ status: companies.status, changedAt: companies.statusChangedAt })
+    .from(companies)
+    .where(eq(companies.id, companyId));
+  if (!row) throw notFound();
+  return { companyStatus: row.status, companyStatusChangedAt: row.changedAt };
+}
+
+/** The frozen rule under both reads of the company: the request's viewer, and `companyStateNow`. */
+export function bothAllow(viewer: CompanyState, current: CompanyState, endsAt: Date | null): boolean {
+  return frozenAllows(viewer, endsAt) && frozenAllows(current, endsAt);
+}
+
 /* ---------- device login and me ---------- */
 
-/** The same 401 for an unknown email, a wrong password or a deactivated member. */
+/**
+ * The same 401 for an unknown email, a wrong password or a deactivated member. A suspended
+ * company's member who gave the right password gets 403 `company_suspended` and no token, so the
+ * app can say why (spec §5.3a). A read-only company signs in: only its writes are refused.
+ */
 export async function deviceLogin(
   db: Db,
   input: DeviceLoginRequest,
@@ -94,6 +136,10 @@ export async function deviceLogin(
   if (!viewer) {
     await revokeSession(db, token);
     throw new AppError('unauthorized', 401);
+  }
+  if (viewer.companyStatus === 'suspended') {
+    await revokeSession(db, token);
+    throw new AppError('company_suspended', 403);
   }
   return { token, me: await getMe(db, viewer) };
 }
@@ -236,8 +282,9 @@ async function clashes(
  * - closed by its device (`device`, or no reason for older rows): a retry of the request that
  *   closed it, or a stale start, returns it unchanged; anything else is `entry_closed`.
  * Closed entries of the member never overlap (`overlap`).
- * A read-only or suspended company may only stop a running timer (or retry that stop):
- * anything else is `company_read_only`.
+ * A read-only or suspended company may stop an entry (or retry that stop), and write entries
+ * that ended by the status change (`frozenAllows`): an offline laptop's queue arriving late.
+ * Anything else, a new timer above all, is `company_read_only`.
  */
 export async function upsertEntry(
   db: Db,
@@ -248,7 +295,8 @@ export async function upsertEntry(
 ): Promise<EntryDto> {
   const entryId = parse(idSchema, id).toLowerCase();
   const data = parse(entryUpsertSchema, input);
-  if (frozen(viewer) && data.endedAt === null) throw readOnly();
+  // A running entry is never a stop, nor over by the change: refused before anything else.
+  if (data.endedAt === null && !frozenAllows(viewer, null)) throw readOnly();
   // Manual time is requested and approved on the web (spec 4.3); a device never posts it.
   if (data.source === 'manual') throw validation();
   const wanted: WantedEntry = {
@@ -269,6 +317,7 @@ export async function upsertEntry(
 
   return db.transaction(async (tx) => {
     await lockMember(tx, viewer.membershipId);
+    const current = await companyStateNow(tx, viewer.companyId);
     const [existing] = await tx
       .select()
       .from(timeEntries)
@@ -280,7 +329,7 @@ export async function upsertEntry(
       existing.source === wanted.source &&
       existing.projectId === wanted.projectId &&
       existing.taskId === wanted.taskId;
-    if (frozen(viewer) && !isStop) throw readOnly();
+    if (!(isStop && wanted.endedAt) && !bothAllow(viewer, current, wanted.endedAt)) throw readOnly();
     if (!existing) return createEntry(tx, viewer, entryId, wanted, now);
     if (existing.endedAt) {
       if (isStop && wanted.endedAt && serverClosed(existing)) {
@@ -491,9 +540,12 @@ function privateApps(
  * Stores every valid block of an upload of up to 50 and names each rejected one by its index
  * (`BlocksUploadResponse`): a block in the future is `validation`, one whose entry isn't the
  * viewer's `not_found`, one that doesn't meet its entry as stored `block_outside_entry` (another
- * device closed the entry while this one was offline). Only a request that fails the schema is
- * refused whole. A block replaces any earlier upload of the same 10-minute slot, including its
- * apps, so re-sending after a lost response is safe.
+ * device closed the entry while this one was offline). While the company is read-only or
+ * suspended, a block whose slot ends after the status change is `company_read_only`
+ * (`frozenAllows`); the ones before it are stored. A request that fails the schema is refused
+ * whole, and so is a frozen company's request with no block from before the change (403
+ * `company_read_only`, as before Plan 3). A block replaces any earlier upload of the same
+ * 10-minute slot, including its apps, so re-sending after a lost response is safe.
  */
 export async function recordBlocks(
   db: Db,
@@ -501,13 +553,18 @@ export async function recordBlocks(
   blocks: BlockUpload[],
   now: Date,
 ): Promise<BlocksUploadResponse> {
-  assertCanTrack(viewer);
   const batch = parse(blockBatchSchema, blocks);
+  const slotEnd = (b: BlockUpload) => new Date(Date.parse(b.blockStart) + BLOCK_MS);
+  // A frozen company with nothing in it from before the change: refused whole, without the lock.
+  if (isFrozen(viewer) && !batch.some((b) => frozenAllows(viewer, slotEnd(b)))) throw readOnly();
   if (batch.length === 0) return { accepted: 0, rejected: [] };
   const entryIds = [...new Set(batch.map((b) => b.entryId.toLowerCase()))];
 
   return db.transaction(async (tx) => {
     await lockMember(tx, viewer.membershipId);
+    const current = await companyStateNow(tx, viewer.companyId);
+    const writable = batch.map((b) => bothAllow(viewer, current, slotEnd(b)));
+    if (!writable.includes(true)) throw readOnly();
     const [settings] = await tx
       .select({
         trackWindowTitles: companies.trackWindowTitles,
@@ -532,6 +589,7 @@ export async function recordBlocks(
     const planned: Array<{ block: BlockUpload; entry: (typeof entries)[number]; blockStart: Date }> =
       [];
     batch.forEach((b, index) => {
+      if (!writable[index]) return void rejected.push({ index, code: 'company_read_only' });
       const start = Date.parse(b.blockStart);
       if (start > now.getTime()) return void rejected.push({ index, code: 'validation' });
       const entry = byId.get(b.entryId.toLowerCase());

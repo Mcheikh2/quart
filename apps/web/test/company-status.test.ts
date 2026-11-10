@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { displayStatus, trialState, type CompanyDisplayStatus } from '@/server/company-status';
+import { customerHome, displayStatus, trialState, type CompanyDisplayStatus } from '@/server/company-status';
 import type { CompanyPlan, CompanyStatus } from '@/server/db/schema';
 
 const DAY = 86_400_000;
@@ -55,5 +55,14 @@ describe('trialState', () => {
 
   it('a trial plan with no end date has nothing to count down', () => {
     expect(trialState({ plan: 'trial', trialEndsAt: null }, NOW)).toEqual({ kind: 'none' });
+  });
+});
+
+describe('customerHome', () => {
+  it('customerHome sends suspended viewers to /suspended and lets active and read_only through', () => {
+    expect(customerHome({ companyStatus: 'suspended' })).toBe('/suspended');
+    // read-only members keep the dashboard: they view and export, they just can't track
+    expect(customerHome({ companyStatus: 'read_only' })).toBeNull();
+    expect(customerHome({ companyStatus: 'active' })).toBeNull();
   });
 });

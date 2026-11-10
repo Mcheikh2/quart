@@ -1,0 +1,88 @@
+/* "Compte suspendu" (docs/design/admin-screens.html, "customer"): the sign-in sheet, with a 14 px
+   rhythm between the mark, the title, the two sentences and who is signed in. */
+.sheet {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+/* the suspended status's shape (no-entry) on its vermilion wash, as on the seller's pill */
+.mark {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 8px;
+  background: var(--verm-w);
+  color: var(--verm);
+}
+.markIcon {
+  width: 20px;
+  height: 20px;
+}
+
+.body {
+  margin: 0;
+  font-size: 14px;
+  line-height: 21px;
+}
+.body a {
+  border-radius: var(--r-tag);
+  color: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.kept {
+  margin: 0;
+  color: var(--steel);
+  font-size: 13px;
+  line-height: 19px;
+}
+
+/* who is signed in, and the way out */
+.who {
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  margin-top: 4px;
+  padding-top: 16px;
+  border-top: 1px solid var(--rule);
+}
+.avatar {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: var(--frost);
+  box-shadow: inset 0 0 0 1px var(--rule2);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  user-select: none;
+}
+.who p {
+  margin: 0;
+  min-width: 0;
+}
+.who b {
+  display: block;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+.who p span {
+  display: block;
+  color: var(--steel);
+  font-size: 12px;
+  line-height: 16px;
+  overflow-wrap: anywhere;
+}
+.who form {
+  margin: 0;
+}

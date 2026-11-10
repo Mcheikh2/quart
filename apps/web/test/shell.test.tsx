@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
     companyId: 'c1',
     role: 'owner',
     companyStatus: 'active',
+    companyStatusChangedAt: null,
   } as Viewer,
   pathname: '/team',
 }));

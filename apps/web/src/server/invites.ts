@@ -8,7 +8,7 @@ import type { Viewer } from '@/server/auth/viewer';
 import { isValidEmail, MIN_PASSWORD_LENGTH } from '@/server/companies';
 import type { Db } from '@/server/db/client';
 import { companies, invites, memberships, users, type Role } from '@/server/db/schema';
-import { AppError } from '@/server/errors';
+import { AppError, SeatLimitError } from '@/server/errors';
 import { APP_URL, sendMail } from '@/server/mailer';
 import { assertCan } from '@/server/permissions';
 import { seatUsage } from '@/server/seats';
@@ -66,7 +66,7 @@ export async function createInvite(
       const reissue = replaced.some((r) => r.expiresAt > input.now);
       if (usage.seats !== null && !reissue && usage.used >= usage.seats) {
         // Thrown inside, so the delete above rolls back and the earlier invite stays as it was.
-        throw new AppError('seat_limit', 409, { used: usage.used, seats: usage.seats });
+        throw new SeatLimitError(usage.used, usage.seats);
       }
 
       const [row] = await tx
@@ -91,7 +91,7 @@ export async function createInvite(
       return { inviteId: row!.id, companyName: company.name };
     })
     .catch(async (err: unknown) => {
-      if (err instanceof AppError && err.code === 'seat_limit') {
+      if (err instanceof SeatLimitError) {
         // After the rollback, so the refusal stays on record. Counts only, never the address.
         await audit(db, {
           companyId: viewer.companyId,
@@ -99,7 +99,7 @@ export async function createInvite(
           action: 'invite.seat_limit_refused',
           targetType: 'company',
           targetId: viewer.companyId,
-          meta: { seats: err.details!.seats, used: err.details!.used },
+          meta: { seats: err.details.seats, used: err.details.used },
         });
       }
       throw err;

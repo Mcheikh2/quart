@@ -195,6 +195,26 @@ describe('the invite panel', () => {
     expect(alert.compareDocumentPosition(submitButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
+  it('links "contactez-nous" in the seat-limit refusal to the seller, the sentence unchanged', async () => {
+    const refusal =
+      'Toutes les places de votre offre sont prises (25 sur 25). Libérez une place ou contactez-nous pour en ajouter.';
+    team.inviteAction.mockResolvedValue({
+      ok: false,
+      error: refusal,
+      contact: { text: 'contactez-nous', href: 'mailto:contact@quart.app' },
+    });
+    mountPanel();
+    type(byLabel<HTMLInputElement>('E-mail'), 'nadia.ferjani@example.tn');
+    await submit(document.querySelector('form')!);
+
+    const alert = document.querySelector<HTMLElement>('[role="alert"]')!;
+    expect(alert.textContent).toBe(refusal);
+    const links = [...alert.querySelectorAll('a')];
+    expect(links.map((a) => [a.textContent, a.getAttribute('href')])).toEqual([
+      ['contactez-nous', 'mailto:contact@quart.app'],
+    ]);
+  });
+
   it('shows the new link once it exists, ready to copy, and frees the address field', async () => {
     team.inviteAction.mockResolvedValue({
       ok: true,

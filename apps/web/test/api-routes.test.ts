@@ -155,6 +155,14 @@ describe('api routes', () => {
     expect(await db.select().from(sessions)).toHaveLength(0);
   });
 
+  it("a suspended company's member gets exactly what the desktop maps: 403 {error:company_suspended}", async () => {
+    const { company } = await account();
+    await db.update(companies).set({ status: 'suspended', statusChangedAt: new Date() }).where(eq(companies.id, company.id));
+    const res = await deviceLoginPOST(req('POST', '/auth/device-login', { body: loginBody }));
+    await expectError(res, 403, 'company_suspended');
+    expect(await db.select().from(sessions)).toHaveLength(0);
+  });
+
   it('a web session token is rejected by the device API', async () => {
     const { user } = await account();
     const web = await createSession(db, user.id, { kind: 'web', now: new Date() });

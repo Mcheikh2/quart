@@ -5,7 +5,7 @@ import { createSession, loginWithPassword, revokeSession } from '@/server/auth/s
 import { viewerFromToken } from '@/server/auth/viewer';
 import { AppError, SESSION_COOKIE } from '@/server/errors';
 import { closeDb, type Db } from '@/server/db/client';
-import { memberships, sessions } from '@/server/db/schema';
+import { companies, memberships, sessions } from '@/server/db/schema';
 import { createTestDb } from './helpers/db';
 import { insertCompany, insertMembership, insertUser } from './helpers/factories';
 
@@ -78,7 +78,12 @@ describe('auth', () => {
       companyId: company.id,
       role: 'manager',
       companyStatus: 'active',
+      companyStatusChangedAt: null,
     });
+    // after a status change, the viewer carries its instant (the frozen rule needs it)
+    const changedAt = new Date(T0.getTime() - 3_600_000);
+    await db.update(companies).set({ status: 'read_only', statusChangedAt: changedAt }).where(eq(companies.id, company.id));
+    expect(await viewerFromToken(db, token, T0)).toMatchObject({ companyStatus: 'read_only', companyStatusChangedAt: changedAt });
   });
 
   it('user timezone overrides company timezone', async () => {

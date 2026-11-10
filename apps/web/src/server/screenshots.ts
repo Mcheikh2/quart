@@ -38,6 +38,7 @@ import { AppError } from '@/server/errors';
 import { scheduleForMembership, timezoneForMembership } from '@/server/schedules';
 import { assertValidKey, getObjectStore } from '@/server/storage/object-store';
 import { entryDto, lockMember } from '@/server/time-entries';
+import { bothAllow, companyStateNow } from '@/server/tracking';
 
 type ScreenshotRow = typeof screenshots.$inferSelect;
 
@@ -76,11 +77,18 @@ export function screenshotKeys(
 }
 
 /**
- * The company's per-block count and whether it blurs screenshots, after the status checks every
- * write shares.
+ * The company's per-block count and whether it blurs screenshots, after the status rule every
+ * tracking write shares (`frozenAllows`): while the company is read-only or suspended, only a
+ * screenshot taken by the status change, in a block that ended by then too, is still accepted.
+ * Called under the member's lock.
  */
-async function writableSettings(tx: Db, viewer: Viewer): Promise<{ limit: number; blur: boolean }> {
-  if (viewer.companyStatus === 'read_only' || viewer.companyStatus === 'suspended') {
+async function writableSettings(
+  tx: Db,
+  viewer: Viewer,
+  shot: { blockStart: Date; takenAt: Date },
+): Promise<{ limit: number; blur: boolean }> {
+  const endsAt = Math.max(shot.takenAt.getTime(), shot.blockStart.getTime() + BLOCK_MS);
+  if (!bothAllow(viewer, await companyStateNow(tx, viewer.companyId), new Date(endsAt))) {
     throw new AppError('company_read_only', 403);
   }
   const [company] = await tx
@@ -198,7 +206,7 @@ export async function requestScreenshotUpload(
 
   await db.transaction(async (tx) => {
     await lockMember(tx, viewer.membershipId);
-    const { limit, blur } = await writableSettings(tx, viewer);
+    const { limit, blur } = await writableSettings(tx, viewer, { blockStart, takenAt });
     // Never hand out links for an id that exists: they would overwrite its image or orphan keys.
     const existing = await existingById(tx, viewer, id);
     if (existing) {
@@ -279,7 +287,7 @@ export async function registerScreenshot(
 
   const row = await db.transaction(async (tx) => {
     await lockMember(tx, viewer.membershipId);
-    const { limit, blur } = await writableSettings(tx, viewer);
+    const { limit, blur } = await writableSettings(tx, viewer, { blockStart, takenAt });
     const existing = await existingById(tx, viewer, id);
     if (existing) {
       if (

@@ -33,3 +33,13 @@ export function trialState(c: { plan: CompanyPlan; trialEndsAt: Date | null }, n
     ? { kind: 'running', endsAt: c.trialEndsAt }
     : { kind: 'ended', endedAt: c.trialEndsAt };
 }
+
+/**
+ * Where a signed-in customer must go instead of the page they asked for, or null to let them
+ * through (`requireWebViewer` applies it to every customer page and server action). A suspended
+ * company's members only see `/suspended`. Read-only members keep the dashboard: they can view and
+ * export, they just can't track.
+ */
+export function customerHome(viewer: { companyStatus: CompanyStatus }): '/suspended' | null {
+  return viewer.companyStatus === 'suspended' ? '/suspended' : null;
+}

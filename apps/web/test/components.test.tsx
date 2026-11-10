@@ -477,6 +477,7 @@ describe('Icon', () => {
     'archive',
     'mail',
     'plus',
+    'sign-out',
   ];
 
   it('draws every icon of the set, decorative unless labelled', () => {

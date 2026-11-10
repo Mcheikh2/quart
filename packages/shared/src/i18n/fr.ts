@@ -262,7 +262,8 @@ export const fr: Messages = {
       copied: 'Lien copié',
       linkLabel: "Lien d'invitation",
       seatLimit:
-        'Toutes les places de votre offre sont prises ({used}\u00a0sur\u00a0{seats}). Libérez une place ou contactez-nous pour en ajouter.',
+        'Toutes les places de votre offre sont prises ({used}\u00a0sur\u00a0{seats}). Libérez une place ou {contact} pour en ajouter.',
+      contactUs: 'contactez-nous',
     },
     teams: {
       title: 'Équipes',
@@ -424,6 +425,8 @@ export const fr: Messages = {
   },
   company: {
     suspended: 'Le compte de votre entreprise est suspendu. Pour toute question, écrivez à {email}.',
+    suspendedTitle: 'Compte suspendu',
+    suspendedKept: 'Le suivi du temps est arrêté sur tous les appareils. Les heures déjà suivies sont conservées.',
   },
   desktop: {
     notice: {

@@ -259,7 +259,9 @@ export const en = {
       copy: 'Copy link',
       copied: 'Link copied',
       linkLabel: 'Invitation link',
-      seatLimit: 'Every seat on your plan is taken ({used}\u00a0of\u00a0{seats}). Free a seat or contact us to add more.',
+      seatLimit: 'Every seat on your plan is taken ({used}\u00a0of\u00a0{seats}). Free a seat or {contact} to add more.',
+      /** `{contact}` in `seatLimit`: a link to the seller's address. */
+      contactUs: 'contact us',
     },
     teams: {
       title: 'Teams',
@@ -422,6 +424,9 @@ export const en = {
   /** A customer company whose account the seller suspended (the web page and the desktop app). */
   company: {
     suspended: "Your company's account is suspended. For any question, write to {email}.",
+    /** The web page that says so (`/suspended`): its title, and what happens to the hours. */
+    suspendedTitle: 'Account suspended',
+    suspendedKept: 'Time tracking is stopped on every device. Hours already tracked are kept.',
   },
   /** The desktop app. */
   desktop: {

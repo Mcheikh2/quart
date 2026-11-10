@@ -23,6 +23,12 @@ export interface Viewer {
   companyId: string;
   role: Role;
   companyStatus: CompanyStatus;
+  /**
+   * When the seller last changed `companyStatus`; null if never (or before Plan 3 recorded it).
+   * While the company is read-only or suspended, work that ended by then is still accepted
+   * (`frozenAllows` in tracking.ts).
+   */
+  companyStatusChangedAt: Date | null;
 }
 
 /**
@@ -54,6 +60,7 @@ export async function viewerFromToken(
       companyId: companies.id,
       companyTimezone: companies.timezone,
       companyStatus: companies.status,
+      companyStatusChangedAt: companies.statusChangedAt,
     })
     .from(sessions)
     .innerJoin(users, eq(users.id, sessions.userId))
@@ -87,5 +94,6 @@ export async function viewerFromToken(
     companyId: row.companyId,
     role: row.role,
     companyStatus: row.companyStatus,
+    companyStatusChangedAt: row.companyStatusChangedAt,
   };
 }
