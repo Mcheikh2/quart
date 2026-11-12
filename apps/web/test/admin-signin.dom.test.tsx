@@ -155,7 +155,7 @@ describe('the setup', () => {
     mount(<SetupFlow locale="fr" setup={{ qr: 'data:image/png;base64,AAAA', secret: 'MZXW6YTBK4HN3LPQWE7VNSA5TGD2RCJF' }} />);
     expect(document.querySelector('h1')!.textContent).toBe('Activez la double authentification');
     expect(document.querySelector('img')!.getAttribute('alt')).toBe('Code QR à scanner');
-    const groups = [...document.querySelectorAll('[aria-labelledby="setup-key-label"] span')].map((s) => s.textContent);
+    const groups = [...document.querySelectorAll('#setup-key span')].map((s) => s.textContent);
     expect(groups).toEqual(['MZXW', '6YTB', 'K4HN', '3LPQ', 'WE7V', 'NSA5', 'TGD2', 'RCJF']);
     // the code field is named by the step's sentence
     expect(document.querySelector('label[for="setup-code"]')!.textContent).toBe("Entrez le code à 6 chiffres affiché par l'application");
@@ -194,6 +194,21 @@ describe('the setup', () => {
     expect(text).toContain('yassine@quart.app');
     for (const code of ['k7mp-3xq9', 'w2rf-h9na']) expect(text).toContain(code);
     clicked.mockRestore();
+  });
+
+  it('"Copier" puts the ten codes on the clipboard, one per line, and says "Copié"', async () => {
+    const writeText = vi.fn(async (text: string) => void text);
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    mount(<SetupFlow locale="fr" setup={{ qr: 'data:image/png;base64,AAAA', secret: 'MZXW6YTBK4HN3LPQWE7VNSA5TGD2RCJF' }} />);
+    (byId('setup-code') as HTMLInputElement).value = '482913';
+    await click(submit());
+    const copy = [...document.querySelectorAll('button')].find((b) => b.textContent === 'Copier')!;
+    await act(async () => copy.click());
+    const shown = [...document.querySelectorAll('ul[aria-label="Codes de secours"] li')].map((li) => li.textContent);
+    expect(writeText).toHaveBeenCalledOnce();
+    expect(writeText.mock.calls[0]![0].split(/\r?\n/)).toEqual(shown);
+    expect(copy.textContent).toBe('Copié');
+    expect(document.querySelector('[role="status"]')!.textContent).toBe('Copié');
   });
 
   it('a wrong code keeps the digits and puts the focus back in the field', async () => {

@@ -71,10 +71,9 @@ export function SetupFlow({ locale, setup }: SetupProps) {
             </span>
           </p>
           <div className={a.indent}>
-            <p className={a.keyLabel} id="setup-key-label">
-              {t(locale, 'admin.setup.noCamera')}
-            </p>
-            <p className={a.secret} aria-labelledby="setup-key-label">
+            <p className={a.keyLabel}>{t(locale, 'admin.setup.noCamera')}</p>
+            {/* read right after its sentence; a paragraph can't carry a name of its own */}
+            <p className={a.secret} id="setup-key">
               {groups.map((g, i) => (
                 <span key={i}>{g}</span>
               ))}
@@ -147,7 +146,8 @@ function CodesSheet({ locale, codes, email, issuedAt }: { locale: Locale; codes:
     document.body.append(link);
     link.click();
     link.remove();
-    URL.revokeObjectURL(url);
+    // not at once: the browser may not have started reading the file yet, and would cancel it
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
   }
 
   return (

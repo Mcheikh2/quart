@@ -203,7 +203,7 @@
 /* "Utiliser un code de secours": a ghost button under the main one */
 .swap {
   align-self: flex-start;
-  margin: -4px 0 0 -8px;
+  margin: 6px 0 0 -8px;
 }
 
 /* the small print at the foot of a two-step sheet, with its way out */
