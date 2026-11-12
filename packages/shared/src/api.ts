@@ -22,11 +22,20 @@ export interface ApiError {
   error: string;
 }
 
-export interface DeviceLoginRequest {
-  email: string;
-  password: string;
+/** The device a key is issued to: its name as the person sees it, and its platform. */
+export interface DeviceInfo {
   deviceName: string;
   platform: Platform;
+}
+
+/**
+ * @deprecated Quart has no passwords since Plan 3C (accounts are Clerk's), and
+ * `POST /api/v1/auth/device-login` is gone. Kept only until the desktop signs in through Clerk
+ * (Plan 3C Task 6) and `simulate:device` gets its key from the dev route (Task 5).
+ */
+export interface DeviceLoginRequest extends DeviceInfo {
+  email: string;
+  password: string;
 }
 
 export interface TrackingSettings {
@@ -64,11 +73,12 @@ export interface MeResponse {
 }
 
 /**
- * Answer of `POST /api/v1/auth/device-login` (200): the device token and the person's `me`.
+ * A new device key (200): the token and the person's `me`. Since Plan 3C it is issued once the
+ * person's identity is proven through Clerk (the device-key exchange, Task 5).
  *
- * Errors: 401 `unauthorized` (an unknown email, a wrong password or a deactivated member),
- * 422 `validation`, and 403 `company_suspended` when the seller suspended the person's company
- * (only after the right password): no token is issued, and the app shows the suspended message
+ * Errors: 401 `unauthorized` (no Quart account, a deactivated member, or a seller),
+ * 422 `validation` (the device fields), and 403 `company_suspended` when the seller suspended the
+ * person's company: no token is issued, and the app shows the suspended message
  * (`company.suspended`, the same sentence as the web page) with the seller's contact address. A
  * read-only company still signs in; its writes follow the rule in EntryUpsert.
  */
@@ -343,11 +353,19 @@ export interface OwnSummary {
 export const idSchema = z.guid();
 const instant = z.iso.datetime({ offset: true });
 
+const deviceInfoShape = {
+  deviceName: z.string().trim().min(1).max(120),
+  platform: z.enum(PLATFORMS),
+};
+
+/** The device fields of a key request: the name trimmed, 1 to 120 characters; a known platform. */
+export const deviceInfoSchema: z.ZodType<DeviceInfo> = z.object(deviceInfoShape);
+
+/** @deprecated See `DeviceLoginRequest`: removed with the desktop's password sign-in (Plan 3C Task 6). */
 export const deviceLoginSchema: z.ZodType<DeviceLoginRequest> = z.object({
   email: z.string().trim().min(3).max(320),
   password: z.string().min(1).max(1024),
-  deviceName: z.string().trim().min(1).max(120),
-  platform: z.enum(PLATFORMS),
+  ...deviceInfoShape,
 });
 
 export const entryUpsertSchema: z.ZodType<EntryUpsert> = z.object({

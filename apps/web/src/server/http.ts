@@ -57,7 +57,7 @@ export function withDevice<C = unknown>(
     const token = bearerToken(req);
     if (!token) throw new AppError('unauthorized', 401);
     const db = await getDb();
-    const viewer = await viewerFromToken(db, token, new Date(), { kind: 'device' });
+    const viewer = await viewerFromToken(db, token, new Date());
     if (!viewer) throw new AppError('unauthorized', 401);
     return handler(req, viewer, db, ctx);
   });

@@ -5,6 +5,7 @@ import {
   blockBatchSchema,
   blockUploadSchema,
   blocksUploadSchema,
+  deviceInfoSchema,
   deviceLoginSchema,
   entryUpsertSchema,
   heartbeatSchema,
@@ -38,7 +39,19 @@ const ok = (schema: { safeParse: (v: unknown) => { success: boolean } }, v: unkn
   schema.safeParse(v).success;
 
 describe('api schemas', () => {
-  it('device login', () => {
+  it('device info: a trimmed name of 1 to 120 characters and a known platform', () => {
+    const good = { deviceName: 'PC', platform: 'windows' };
+    expect(ok(deviceInfoSchema, good)).toBe(true);
+    for (const platform of ['macos', 'chrome', 'edge']) expect(ok(deviceInfoSchema, { ...good, platform })).toBe(true);
+    expect(ok(deviceInfoSchema, { ...good, platform: 'linux' })).toBe(false);
+    expect(ok(deviceInfoSchema, { ...good, deviceName: '   ' })).toBe(false);
+    expect(ok(deviceInfoSchema, { ...good, deviceName: 'x'.repeat(121) })).toBe(false);
+    expect(ok(deviceInfoSchema, { ...good, deviceName: ` ${'x'.repeat(120)} ` })).toBe(true);
+    expect(deviceInfoSchema.parse({ deviceName: '  PC  ', platform: 'edge' })).toEqual({ deviceName: 'PC', platform: 'edge' });
+    expect(ok(deviceInfoSchema, { platform: 'windows' })).toBe(false);
+  });
+
+  it('device login (the desktop until Plan 3C Task 6)', () => {
     const good = { email: 'sam@example.com', password: 'pw', deviceName: 'PC', platform: 'windows' };
     expect(ok(deviceLoginSchema, good)).toBe(true);
     for (const platform of ['macos', 'chrome', 'edge']) {

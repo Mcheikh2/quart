@@ -85,10 +85,9 @@ describe('auth', () => {
     expect((await viewerFromToken(db, token, T0))!.timezone).toBe('Europe/Paris');
   });
 
-  it('a device key opens the device API, whether the kind is asked for or not', async () => {
+  it('a device key opens the device API', async () => {
     const { user } = await setup();
     const { token } = await device(user.id);
-    expect(await viewerFromToken(db, token, T0, { kind: 'device' })).not.toBeNull();
     expect(await viewerFromToken(db, token, T0)).not.toBeNull();
   });
 

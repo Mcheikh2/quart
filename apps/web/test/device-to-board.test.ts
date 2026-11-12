@@ -33,7 +33,7 @@ describe('device API to Today board', () => {
     // starts the timer on the first project.
     const t0 = at('2026-11-05T08:00:05Z');
     const { token, me } = await issueDeviceKey(db, saraUser.id, { deviceName: 'Sara laptop', platform: 'windows' }, t0);
-    const device = (await viewerFromToken(db, token, t0, { kind: 'device' }))!;
+    const device = (await viewerFromToken(db, token, t0))!;
     expect(device.membershipId).toBe(sara.id);
     const id = randomUUID();
     const running: EntryUpsert = {

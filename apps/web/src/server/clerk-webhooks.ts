@@ -2,7 +2,10 @@
  * What Quart does with Clerk's webhooks (spec §4.3). Each handler is idempotent: Clerk (Svix)
  * retries a delivery until it gets a 2xx, and may deliver one twice.
  *
- * - `user.updated`: the verified primary address and the name go into `users`.
+ * - `user.updated`: the verified primary address and the name go into `users`, as Clerk holds them
+ *   NOW (read back through the seam), not as the event carried them: Svix doesn't keep the order
+ *   and retries for hours, so an old event delivered late must not bring an old address back.
+ * - Both make Quart forget what it cached about the user (`forgetClerkUser`).
  * - `user.deleted`: the person's membership is deactivated (as `deactivateMember` does: the timer
  *   closed, no team managed), their device keys revoked, the user anonymised (the address is freed)
  *   and unlinked, and it is audited. Self-deletion is off in Clerk, so this should only follow
@@ -15,7 +18,8 @@
  */
 import { and, eq, isNull, ne } from 'drizzle-orm';
 import { audit } from '@/server/audit';
-import type { ClerkEvent, ClerkUserInfo } from '@/server/auth/clerk-types';
+import type { ClerkEvent } from '@/server/auth/clerk-types';
+import { clerkUser, forgetClerkUser } from '@/server/auth/clerk-users';
 import { normalizeEmail } from '@/server/auth/sessions';
 import type { Db } from '@/server/db/client';
 import { memberships, sessions, teamManagers, timeEntries, users } from '@/server/db/schema';
@@ -35,22 +39,30 @@ const isUniqueViolation = (err: unknown) =>
   (err as { cause?: { code?: unknown } } | null)?.cause?.code === '23505';
 
 export async function handleClerkEvent(db: Db, event: ClerkEvent, now: Date): Promise<void> {
-  if (event.type === 'user.updated') await syncClerkUser(db, event.user);
-  else if (event.type === 'user.deleted') await clerkUserDeleted(db, event.userId, now);
+  if (event.type === 'user.updated') {
+    forgetClerkUser(event.user.id);
+    await syncClerkUser(db, event.user.id, now);
+  } else if (event.type === 'user.deleted') {
+    forgetClerkUser(event.userId);
+    await clerkUserDeleted(db, event.userId, now);
+  }
 }
 
 /**
  * The name, unless Clerk's is empty; the primary address, only once verified and only if no other
  * Quart user has it (Clerk lets each address belong to one account, but Quart may hold one from
- * before Clerk). A Clerk user linked to nobody is left alone: linking reads Clerk live.
+ * before Clerk). Both as Clerk holds them now. A Clerk user linked to nobody is left alone (linking
+ * reads Clerk itself), and one Clerk no longer has is left to its `user.deleted`.
  */
-async function syncClerkUser(db: Db, info: ClerkUserInfo): Promise<void> {
+async function syncClerkUser(db: Db, clerkUserId: string, now: Date): Promise<void> {
   const [user] = await db
     .select({ id: users.id, email: users.email, name: users.name })
     .from(users)
-    .where(eq(users.clerkUserId, info.id))
+    .where(eq(users.clerkUserId, clerkUserId))
     .limit(1);
   if (!user) return;
+  const info = await clerkUser(clerkUserId, now);
+  if (!info) return;
 
   const name = info.name.trim();
   const nameChange = name && name !== user.name ? { name } : {};

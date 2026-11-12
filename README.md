@@ -53,7 +53,13 @@ Without the demo data, sign up at `/signup`. The app does not migrate on startup
 `apps/web/.env.example` lists every variable with a comment. Two matter before going live:
 
 - `SELLER_CONTACT_EMAIL`: the seller's address, shown to a suspended company and in the seat-limit message. Required in production, and it must be one plain address.
-- Clerk: `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY` and `CLERK_WEBHOOK_SIGNING_SECRET` (webhooks at `/api/clerk/webhook`). Production refuses to start without them, or with `QUART_FAKE_CLERK=1`. In development, either put the development instance's keys in `apps/web/.env.local`, or set `QUART_FAKE_CLERK=1` to run against Quart's fake Clerk (no network, no real accounts).
+- Clerk: `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY` and `CLERK_WEBHOOK_SIGNING_SECRET` (webhooks at `/api/clerk/webhook`). Production refuses to start without them, or with `QUART_FAKE_CLERK=1`. In development, either put the development instance's keys in `apps/web/.env.local`, or run against Quart's fake Clerk (no network, no real accounts), bound to this machine only:
+
+  ```sh
+  QUART_FAKE_CLERK=1 pnpm --filter @quart/web dev -H 127.0.0.1
+  ```
+
+  Its sessions are an unsigned cookie anyone could forge, so fake mode answers loopback requests only (`localhost`, `127.0.0.1`, `[::1]`; anything else gets 403), and production refuses it whatever else is set.
 
 ### Seller area (`/admin`)
 

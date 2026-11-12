@@ -38,12 +38,15 @@ export function liveClerk(): ClerkSeam {
     },
 
     async verifySessionToken(token, { authorizedParties }) {
+      // Clerk checks `azp` only when the list has an entry: an empty one would accept any origin.
+      const parties = authorizedParties.map((p) => p.trim()).filter(Boolean);
+      if (parties.length === 0) return null;
       const { clerkClient, verifyToken } = await server();
       let claims: Awaited<ReturnType<typeof verifyToken>>;
       try {
         // signature, expiry and `azp` (one of authorizedParties), checked networklessly once the
         // instance's keys are cached
-        claims = await verifyToken(token, { secretKey: process.env.CLERK_SECRET_KEY, authorizedParties });
+        claims = await verifyToken(token, { secretKey: process.env.CLERK_SECRET_KEY, authorizedParties: parties });
       } catch {
         return null;
       }

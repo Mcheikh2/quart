@@ -25,7 +25,10 @@ export function setClerkForTests(seam: ClerkSeam | null): void {
 
 export function getClerk(): ClerkSeam {
   if (forTests) return forTests;
-  if (clerkMode() === 'fake') return fakeModeClerk();
+  const mode = clerkMode();
+  // clerkMode() refuses fake mode in production already; this test is inlined by the build
+  if (mode === 'fake' && process.env.NODE_ENV !== 'production') return fakeModeClerk();
+  if (mode === 'fake') throw new Error('QUART_FAKE_CLERK=1: production refuses the fake Clerk');
   if (process.env.VITEST) {
     throw new Error('The test suite never calls Clerk: install a fake with setClerkForTests(createFakeClerk())');
   }

@@ -9,7 +9,7 @@ import { eq } from 'drizzle-orm';
 import { NextRequest, type NextFetchEvent } from 'next/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const jar = vi.hoisted(() => ({ values: new Map<string, string>(), deleted: [] as string[] }));
+const jar = vi.hoisted(() => ({ values: new Map<string, string>(), deleted: [] as string[], host: 'localhost:3200' }));
 vi.mock('next/headers', () => ({
   cookies: async () => ({
     get: (name: string) => (jar.values.has(name) ? { name, value: jar.values.get(name)! } : undefined),
@@ -19,7 +19,7 @@ vi.mock('next/headers', () => ({
       jar.values.delete(name);
     },
   }),
-  headers: async () => new Headers(),
+  headers: async () => new Headers({ host: jar.host }),
 }));
 vi.mock('next/navigation', async (original) => ({
   ...(await original<typeof import('next/navigation')>()),
@@ -29,14 +29,20 @@ vi.mock('next/navigation', async (original) => ({
 }));
 
 import { logoutAction } from '@/app/(auth)/actions';
+import { adminFromClerk } from '@/server/admin/require-admin';
 import { getClerk, setClerkForTests } from '@/server/auth/clerk';
 import {
   FAKE_SESSION_COOKIE,
   createFakeClerk,
   encodeFakeSession,
   fakeClerkIdFor,
+  fakeModeClerk,
   type FakeClerk,
 } from '@/server/auth/clerk-fake';
+import { liveClerk } from '@/server/auth/clerk-live';
+import { CLERK_USER_CACHE_MAX, CLERK_USER_TTL_MS, clerkUser, forgetClerkUser } from '@/server/auth/clerk-users';
+import { handleClerkEvent } from '@/server/clerk-webhooks';
+import { isLoopbackHost } from '@/server/loopback';
 import { secondFactorAge, signupDraftFrom, userInfoFromJSON } from '@/server/auth/clerk-types';
 import { resolveClerkUser, viewerFromClerkUser } from '@/server/auth/viewer';
 import { closeDb, resetDbForTests, setDbForTests, type Db } from '@/server/db/client';
@@ -58,6 +64,7 @@ beforeEach(async () => {
   setClerkForTests(clerk);
   jar.values = new Map();
   jar.deleted.length = 0;
+  jar.host = 'localhost:3200';
 });
 afterEach(async () => {
   setClerkForTests(null);
@@ -192,9 +199,22 @@ describe('linking a Clerk account to an existing Quart user (spec §5.2)', () =>
     expect(await linkOf(user.id)).toBeNull();
     expect(await db.select().from(auditLog)).toEqual([]);
 
-    // verified later: it links then
+    // verified later: it links then (Clerk's user.updated webhook makes Quart forget the old answer)
     clerk.updateUser('user_nour', { emailVerified: true });
+    forgetClerkUser('user_nour');
     expect(await viewerFromClerkUser(db, 'user_nour', NOW)).toMatchObject({ userId: user.id });
+  });
+
+  it("an unlinked seller is never linked by email: only superadmin:grant links a seller", async () => {
+    const seller = await insertUser(db, { clerkUserId: null, email: 'seller@quart.app', isSuperAdmin: true });
+    clerk.addUser({ id: 'user_claimant', email: 'Seller@Quart.app', totpEnabled: true });
+    clerk.signIn('user_claimant', { secondFactorAgeMinutes: 1 });
+    expect(await viewerFromClerkUser(db, 'user_claimant', NOW)).toBeNull();
+    expect(await resolveClerkUser(db, 'user_claimant', NOW)).toEqual({ kind: 'no_user', pendingInvite: null, signupDraft: null });
+    expect(await getWebViewer()).toBeNull();
+    expect(await adminFromClerk(db, clerk, NOW)).toBeNull();
+    expect(await linkOf(seller.id)).toBeNull();
+    expect(await db.select().from(auditLog)).toEqual([]);
   });
 
   it('a different verified email, or a user linked to another Clerk account, never links', async () => {
@@ -263,6 +283,7 @@ describe('resolveClerkUser', () => {
     expect(await resolveClerkUser(db, 'user_nour', NOW)).toMatchObject({ pendingInvite: newest.id });
     // the same invite is no use to an unverified address
     clerk.updateUser('user_nour', { emailVerified: false });
+    forgetClerkUser('user_nour');
     expect(await resolveClerkUser(db, 'user_nour', NOW)).toMatchObject({ pendingInvite: null });
   });
 
@@ -284,6 +305,63 @@ describe('resolveClerkUser', () => {
 
   it('a Clerk account that Clerk no longer knows is no user, with nothing to offer', async () => {
     expect(await resolveClerkUser(db, 'user_gone', NOW)).toEqual({ kind: 'no_user', pendingInvite: null, signupDraft: null });
+  });
+});
+
+describe('asking Clerk about a user, at most once a minute', () => {
+  const asked = () => clerk.calls.filter((c) => c === 'getUser').length;
+
+  it('an unlinked account costs one Backend API call a minute, not one per request', async () => {
+    clerk.addUser({ id: 'user_ghost', email: 'ghost@example.com' });
+    for (let i = 0; i < 5; i++) expect(await viewerFromClerkUser(db, 'user_ghost', new Date(NOW.getTime() + i * 1000))).toBeNull();
+    expect(asked()).toBe(1);
+    // an id Clerk doesn't know is remembered too
+    await resolveClerkUser(db, 'user_gone', NOW);
+    await resolveClerkUser(db, 'user_gone', NOW);
+    expect(asked()).toBe(2);
+    // after the minute, Clerk is asked again
+    await viewerFromClerkUser(db, 'user_ghost', new Date(NOW.getTime() + CLERK_USER_TTL_MS + 1));
+    expect(asked()).toBe(3);
+  });
+
+  it("the seller's guard reads the authenticator from the same cache", async () => {
+    await insertUser(db, { clerkUserId: 'user_seller', email: 'seller@quart.app', isSuperAdmin: true });
+    clerk.addUser({ id: 'user_seller', email: 'seller@quart.app', totpEnabled: true });
+    clerk.signIn('user_seller', { secondFactorAgeMinutes: 3 });
+    expect(await adminFromClerk(db, clerk, NOW)).not.toBeNull();
+    expect(await adminFromClerk(db, clerk, new Date(NOW.getTime() + 30_000))).not.toBeNull();
+    expect(asked()).toBe(1);
+  });
+
+  it('user.updated and user.deleted make Quart forget what it knew', async () => {
+    const { user } = await member({ clerkUserId: null, email: 'nour@example.com' });
+    clerk.addUser({ id: 'user_nour', email: 'nour@example.com', emailVerified: false });
+    expect(await viewerFromClerkUser(db, 'user_nour', NOW)).toBeNull();
+    clerk.updateUser('user_nour', { emailVerified: true });
+    // still the cached answer, until Clerk says something changed
+    expect(await viewerFromClerkUser(db, 'user_nour', NOW)).toBeNull();
+    const info = (await clerk.getUser('user_nour'))!;
+    await handleClerkEvent(db, { type: 'user.updated', user: info }, NOW);
+    expect(await viewerFromClerkUser(db, 'user_nour', NOW)).toMatchObject({ userId: user.id });
+
+    clerk.addUser({ id: 'user_x', email: 'x@example.com' });
+    await clerkUser('user_x', NOW, clerk);
+    const before = asked();
+    await handleClerkEvent(db, { type: 'user.deleted', userId: 'user_x' }, NOW);
+    await clerkUser('user_x', NOW, clerk);
+    expect(asked()).toBe(before + 1);
+  });
+
+  it('keeps a bounded number of users, dropping the oldest', async () => {
+    for (let i = 0; i <= CLERK_USER_CACHE_MAX; i++) await clerkUser(`user_${i}`, NOW, clerk);
+    const filled = asked();
+    expect(filled).toBe(CLERK_USER_CACHE_MAX + 1);
+    // the newest are still known; the very first was dropped
+    await clerkUser(`user_${CLERK_USER_CACHE_MAX}`, NOW, clerk);
+    await clerkUser('user_1', NOW, clerk);
+    expect(asked()).toBe(filled);
+    await clerkUser('user_0', NOW, clerk);
+    expect(asked()).toBe(filled + 1);
   });
 });
 
@@ -350,6 +428,17 @@ describe('the fake seam', () => {
     expect(await clerk.verifySessionToken(token, parties)).toBeNull();
   });
 
+  it('no authorized party means no token at all, in the fake and in the live seam alike', async () => {
+    const { sessionId } = clerk.signIn('user_sara');
+    const token = clerk.issueSessionToken({ userId: 'user_sara', sessionId, azp: 'quart-auth://app' });
+    expect(await clerk.verifySessionToken(token, { authorizedParties: [] })).toBeNull();
+    expect(await clerk.verifySessionToken(token, { authorizedParties: ['', '  '] })).toBeNull();
+    // the live seam answers before it loads Clerk (which the suite never does)
+    const live = liveClerk();
+    expect(await live.verifySessionToken('eyJhbGciOiJSUzI1NiJ9.e30.c2ln', { authorizedParties: [] })).toBeNull();
+    expect(await live.verifySessionToken('eyJhbGciOiJSUzI1NiJ9.e30.c2ln', { authorizedParties: [' '] })).toBeNull();
+  });
+
   it("the second factor's age and the accounts Quart creates", async () => {
     clerk.signIn('user_x', { secondFactorAgeMinutes: 30 });
     expect(await clerk.secondFactorAgeMinutes()).toBe(30);
@@ -384,6 +473,26 @@ describe('fake mode (QUART_FAKE_CLERK=1, development only)', () => {
     await getClerk().signOut();
     expect(jar.deleted).toContain(FAKE_SESSION_COOKIE);
     expect(await getClerk().currentUserId()).toBeNull();
+  });
+
+  it('takes its cookie only from a loopback host', async () => {
+    setClerkForTests(null);
+    vi.stubEnv('QUART_FAKE_CLERK', '1');
+    const id = fakeClerkIdFor('owner@demo.quart');
+    jar.values.set(FAKE_SESSION_COOKIE, encodeFakeSession({ userId: id, sessionId: 'sess_fake_2', secondFactorAt: null }));
+    for (const host of ['localhost:3200', '127.0.0.1:3200', '[::1]:3200', 'localhost']) {
+      jar.host = host;
+      expect(await getClerk().currentUserId(), host).toBe(id);
+    }
+    for (const host of ['192.168.56.1:3200', 'quart.example.com', 'localhost.evil.example', '127.0.0.1.nip.io', '']) {
+      jar.host = host;
+      expect(await getClerk().currentUserId(), host).toBeNull();
+    }
+  });
+
+  it('knows a loopback host when it sees one', () => {
+    expect(['localhost', 'LOCALHOST:3000', '127.0.0.1', '127.0.0.1:3200', '[::1]', '[::1]:3200'].every(isLoopbackHost)).toBe(true);
+    expect(['192.168.56.1:3200', '10.0.0.2', 'example.com', 'localhost.example.com', '127.0.0.2', '[::2]', '', null].some(isLoopbackHost)).toBe(false);
   });
 });
 
@@ -435,6 +544,17 @@ describe('the start-up checks', () => {
     expect(() => clerkMode()).toThrow(/CLERK_SECRET_KEY/);
   });
 
+  it('production refuses fake mode even when NEXT_PHASE says it is building', () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    vi.stubEnv('NEXT_PHASE', 'phase-production-build');
+    vi.stubEnv('QUART_FAKE_CLERK', '1');
+    expect(() => clerkMode()).toThrow(/QUART_FAKE_CLERK/);
+    setClerkForTests(null);
+    expect(() => getClerk()).toThrow(/QUART_FAKE_CLERK/);
+    // and the fake itself never runs in production, whatever the environment says
+    expect(() => fakeModeClerk()).toThrow(/production/);
+  });
+
   it('development: fake mode needs no keys; with neither, a message saying what to set', () => {
     vi.stubEnv('NODE_ENV', 'development');
     vi.stubEnv('CLERK_SECRET_KEY', '');
@@ -461,6 +581,14 @@ describe('the start-up checks', () => {
     vi.stubEnv('QUART_FAKE_CLERK', '1');
     const res = await proxy(new NextRequest('http://localhost:3000/today'), {} as NextFetchEvent);
     expect(res?.headers.get('x-middleware-next')).toBe('1');
+    // fake mode answers loopback only: anyone else on the network gets nothing
+    const remote = await proxy(
+      new NextRequest('http://192.168.56.1:3200/today', { headers: { host: '192.168.56.1:3200' } }),
+      {} as NextFetchEvent,
+    );
+    expect(remote?.status).toBe(403);
+    const local = await proxy(new NextRequest('http://127.0.0.1:3200/today', { headers: { host: '127.0.0.1:3200' } }), {} as NextFetchEvent);
+    expect(local?.headers.get('x-middleware-next')).toBe('1');
     vi.stubEnv('NODE_ENV', 'production');
     keys();
     await expect(proxy(new NextRequest('http://localhost:3000/today'), {} as NextFetchEvent)).rejects.toThrow(/QUART_FAKE_CLERK/);

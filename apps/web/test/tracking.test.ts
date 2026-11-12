@@ -1356,7 +1356,26 @@ describe('tracking', () => {
       expect(me.membership.id).toBe(membership.id);
       const [session] = await db.select().from(sessions);
       expect(session).toMatchObject({ userId: user.id, kind: 'device', deviceName: 'Sara PC', platform: 'windows' });
-      expect(await viewerFromToken(db, token, NOW, { kind: 'device' })).not.toBeNull();
+      expect(await viewerFromToken(db, token, NOW)).not.toBeNull();
+    });
+
+    it('checks the device fields again, whoever calls it: 422 validation, and no key', async () => {
+      const { user } = await account();
+      const bad: Array<Record<string, unknown>> = [
+        { deviceName: '', platform: 'windows' },
+        { deviceName: '   ', platform: 'windows' },
+        { deviceName: 'x'.repeat(121), platform: 'windows' },
+        { deviceName: 'Sara PC', platform: 'linux' },
+        { deviceName: 'Sara PC' },
+        { platform: 'windows' },
+      ];
+      for (const device of bad) {
+        await expectCode(issueDeviceKey(db, user.id, device as never, NOW), 'validation', 422);
+      }
+      expect(await db.select().from(sessions)).toHaveLength(0);
+      // the name is trimmed
+      await issueDeviceKey(db, user.id, { deviceName: '  Sara PC  ', platform: 'macos' }, NOW);
+      expect(await db.select().from(sessions)).toMatchObject([{ deviceName: 'Sara PC', platform: 'macos' }]);
     });
 
     it('an unknown user, a seller and a user without a company are unauthorized', async () => {
@@ -1393,7 +1412,7 @@ describe('tracking', () => {
       await setStatus(company.id, 'read_only');
       const { token, me } = await issue(user.id);
       expect(me.company.status).toBe('read_only');
-      expect(await viewerFromToken(db, token, NOW, { kind: 'device' })).toMatchObject({
+      expect(await viewerFromToken(db, token, NOW)).toMatchObject({
         companyStatus: 'read_only',
         companyFrozenSince: NOW,
       });

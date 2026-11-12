@@ -37,7 +37,8 @@ export interface ClerkSeam {
   /**
    * A Clerk session token from elsewhere (the desktop's sign-in window): its user when the token is
    * genuine, unexpired, made for one of `authorizedParties` (its `azp`) and its session still
-   * active; otherwise null. Never throws for a bad token.
+   * active; otherwise null. An empty `authorizedParties` is always null (Clerk itself would skip
+   * the `azp` check). Never throws for a bad token.
    */
   verifySessionToken(token: string, opts: { authorizedParties: string[] }): Promise<{ userId: string } | null>;
   /** The Clerk user, or null when Clerk doesn't know the id. */

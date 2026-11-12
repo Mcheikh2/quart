@@ -16,6 +16,7 @@ import { eq } from 'drizzle-orm';
 import { redirect } from 'next/navigation';
 import { getClerk } from '@/server/auth/clerk';
 import type { ClerkSeam } from '@/server/auth/clerk-types';
+import { clerkUser } from '@/server/auth/clerk-users';
 import { getDb, type Db } from '@/server/db/client';
 import { memberships, users } from '@/server/db/schema';
 
@@ -42,7 +43,8 @@ export async function adminFromClerk(db: Db, clerk: ClerkSeam, now: Date): Promi
     .where(eq(users.clerkUserId, clerkUserId))
     .limit(1);
   if (!user?.isSuperAdmin || user.membershipId) return null;
-  if (!(await clerk.getUser(clerkUserId))?.totpEnabled) return null;
+  // the authenticator, as Clerk said within the last minute (or since its last user.updated)
+  if (!(await clerkUser(clerkUserId, now, clerk))?.totpEnabled) return null;
   const age = await clerk.secondFactorAgeMinutes();
   if (age === null || age > ADMIN_SECOND_FACTOR_MAX_MINUTES) return null;
   return { userId: user.id, name: user.name, email: user.email, secondFactorAt: new Date(now.getTime() - age * 60_000) };

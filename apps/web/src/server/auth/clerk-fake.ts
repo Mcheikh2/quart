@@ -8,9 +8,11 @@
  * - **Fake mode** (`QUART_FAKE_CLERK=1`, development only; production refuses it) uses one shared
  *   instance whose session is the `quart_fake_clerk` cookie, and which also knows every
  *   `fakeClerkIdFor(email)` id (what the seeds store without Clerk keys) as that verified address.
- *   Anyone can forge that cookie: that is why it never runs in production.
+ *   Anyone can forge that cookie: that is why it never runs in production, and why the cookie only
+ *   counts on a request to a loopback host (run fake mode with `next dev -H 127.0.0.1`).
  */
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { isLoopbackHost } from '@/server/loopback';
 import { eventFromWebhook, type ClerkEvent, type ClerkSeam, type ClerkUserInfo } from './clerk-types';
 
 /** Fake mode's session cookie. */
@@ -60,9 +62,13 @@ export function decodeFakeSession(value: string | undefined): FakeSession | null
   }
 }
 
-/** Fake mode: the session is the request's `quart_fake_clerk` cookie (read through next/headers). */
+/**
+ * Fake mode: the session is the request's `quart_fake_clerk` cookie (read through next/headers),
+ * on a request to a loopback host only: nobody else on the network can sign in with a forged one.
+ */
 async function cookieSession(): Promise<FakeSession | null> {
-  const { cookies } = await import('next/headers');
+  const { cookies, headers } = await import('next/headers');
+  if (!isLoopbackHost((await headers()).get('host'))) return null;
   return decodeFakeSession((await cookies()).get(FAKE_SESSION_COOKIE)?.value);
 }
 
@@ -198,7 +204,9 @@ export class FakeClerk implements ClerkSeam {
     const found = this.tokens.get(token);
     if (!found) return null;
     if (found.expiresAt <= this.now().getTime()) return null;
-    if (!opts.authorizedParties.includes(found.azp)) return null;
+    // no authorized party means no token at all (the live seam says the same)
+    const parties = opts.authorizedParties.map((p) => p.trim()).filter(Boolean);
+    if (!parties.includes(found.azp)) return null;
     if (this.endedSessions.has(found.sessionId)) return null;
     return { userId: found.userId };
   }
@@ -293,8 +301,13 @@ declare global {
   var __quartFakeClerk: FakeClerk | undefined;
 }
 
-/** Fake mode's one instance (kept on globalThis, so Next's dev reloads keep its users). */
+/**
+ * Fake mode's one instance (kept on globalThis, so Next's dev reloads keep its users). Never in
+ * production, whatever the environment says: the build inlines NODE_ENV, so no setting at run time
+ * can undo this check.
+ */
 export function fakeModeClerk(): FakeClerk {
+  if (process.env.NODE_ENV === 'production') throw new Error('The fake Clerk never runs in production');
   globalThis.__quartFakeClerk ??= createFakeClerk({ fakeMode: true });
   return globalThis.__quartFakeClerk;
 }

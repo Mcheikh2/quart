@@ -12,9 +12,9 @@ const DEV_SELLER_CONTACT = 'contact@quart.app';
  * instrumentation's `register()`, so a misconfigured server fails at start-up and on every request
  * rather than half-working.
  *
- * - **Production** refuses fake mode, and needs `CLERK_SECRET_KEY`,
+ * - **Production** refuses fake mode, always (`NEXT_PHASE` included), and needs `CLERK_SECRET_KEY`,
  *   `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` and `CLERK_WEBHOOK_SIGNING_SECRET`. `next build` itself
- *   runs without them (Next sets `NEXT_PHASE` while building); the server it builds checks them.
+ *   runs without the keys (Next sets `NEXT_PHASE` while building); the server it builds checks them.
  * - **Development and tests** take fake mode with no keys. Without it, they need the two keys, and
  *   say so, rather than let Clerk's keyless mode create an application over the network.
  */
@@ -32,8 +32,10 @@ export function clerkMode(): ClerkMode {
   }
   const fake = flag === '1';
   if (process.env.NODE_ENV === 'production') {
-    if (process.env.NEXT_PHASE === 'phase-production-build') return fake ? 'fake' : 'live';
+    // first, whatever else the environment says (NEXT_PHASE included: it is only read at run time)
     if (fake) throw new Error('QUART_FAKE_CLERK=1 is for tests and local runs: production refuses it');
+    // `next build` runs without the keys; it never gets the fake either
+    if (process.env.NEXT_PHASE === 'phase-production-build') return 'live';
     const absent = missing(PRODUCTION_CLERK_KEYS);
     if (absent.length > 0) throw new Error(`${absent.join(', ')} ${absent.length > 1 ? 'are' : 'is'} required in production`);
     return 'live';

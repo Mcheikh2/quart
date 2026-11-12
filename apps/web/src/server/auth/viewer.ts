@@ -10,10 +10,9 @@ import {
   users,
   type CompanyStatus,
   type Role,
-  type SessionKind,
 } from '@/server/db/schema';
-import { getClerk } from './clerk';
 import { signupDraftFrom, type ClerkUserInfo, type SignupDraft } from './clerk-types';
+import { clerkUser } from './clerk-users';
 import { REFRESH_AFTER_MS, SESSION_LIFETIME_MS, hashToken, normalizeEmail } from './sessions';
 
 export interface Viewer {
@@ -37,15 +36,10 @@ export interface Viewer {
 
 /**
  * The customer behind a device key, or null for an unknown, expired or deactivated one. Device
- * keys are the only Quart sessions left (`device`; the web is Clerk's), so `opts.kind` can only ask
- * for that. A super-admin is never a customer (they have no company anyway).
+ * keys are the only Quart sessions left (the web signs in with Clerk). A super-admin is never a
+ * customer (they have no company anyway).
  */
-export async function viewerFromToken(
-  db: Db,
-  token: string,
-  now: Date,
-  opts: { kind?: SessionKind } = {},
-): Promise<Viewer | null> {
+export async function viewerFromToken(db: Db, token: string, now: Date): Promise<Viewer | null> {
   if (!token) return null;
   const [row] = await db
     .select({
@@ -75,7 +69,6 @@ export async function viewerFromToken(
 
   if (!row) return null;
   if (row.kind !== 'device' || row.isSuperAdmin) return null;
-  if (opts.kind && row.kind !== opts.kind) return null;
   if (row.expiresAt.getTime() <= now.getTime()) return null;
   if (row.membershipStatus !== 'active') return null;
 
@@ -115,11 +108,13 @@ async function linkedUserId(db: Db, clerkUserId: string): Promise<string | null>
 }
 
 /**
- * The Quart user a Clerk user signs in as: the one linked to it, or else, ONCE, the unlinked user
- * whose address is the Clerk user's VERIFIED primary address (spec §5.2: people created before
- * Clerk, the seeds without keys, an invite accepted before the first sign-in). An unverified
- * address never links, and a user already linked to another Clerk account is never taken over.
- * `info` is the Clerk user when it had to be asked (only for an unlinked id).
+ * The Quart user a Clerk user signs in as: the one linked to it, or else, ONCE, the unlinked
+ * CUSTOMER whose address is the Clerk user's VERIFIED primary address (spec §5.2: people created
+ * before Clerk, the seeds without keys, an invite accepted before the first sign-in). An unverified
+ * address never links, a user already linked to another Clerk account is never taken over, and a
+ * seller (`is_super_admin`) is never linked by address: only `superadmin:grant` links a seller
+ * (spec §5.3), so controlling a seller's inbox is not enough to become one.
+ * `info` is the Clerk user when it had to be asked (only for an unlinked id; cached a minute).
  */
 async function quartUserFor(
   db: Db,
@@ -129,14 +124,14 @@ async function quartUserFor(
   const linked = await linkedUserId(db, clerkUserId);
   if (linked) return { userId: linked, info: null, asked: false };
 
-  const info = await getClerk().getUser(clerkUserId);
+  const info = await clerkUser(clerkUserId, now);
   if (!info?.emailVerified || !info.primaryEmail) return { userId: null, info, asked: true };
   const email = normalizeEmail(info.primaryEmail);
   try {
     const [row] = await db
       .update(users)
       .set({ clerkUserId })
-      .where(and(eq(users.email, email), isNull(users.clerkUserId)))
+      .where(and(eq(users.email, email), isNull(users.clerkUserId), eq(users.isSuperAdmin, false)))
       .returning({ id: users.id });
     if (row) {
       const [membership] = await db
@@ -243,7 +238,7 @@ export async function resolveClerkUser(db: Db, clerkUserId: string, now: Date): 
     if (row.membershipId) return { kind: 'deactivated' };
   }
 
-  const info = found.asked ? found.info : await getClerk().getUser(clerkUserId);
+  const info = found.asked ? found.info : await clerkUser(clerkUserId, now);
   let pendingInvite: string | null = null;
   if (info?.emailVerified && info.primaryEmail) {
     const [invite] = await db

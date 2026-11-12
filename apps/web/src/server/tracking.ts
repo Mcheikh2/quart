@@ -8,6 +8,7 @@ import {
   BLOCK_SECONDS,
   attributeWorkDay,
   blockBatchSchema,
+  deviceInfoSchema,
   entryUpsertSchema,
   heartbeatSchema,
   idSchema,
@@ -15,8 +16,8 @@ import {
   type BlockRejection,
   type BlockUpload,
   type BlocksUploadResponse,
+  type DeviceInfo,
   type DeviceLoginResponse,
-  type Platform,
   type EntryDto,
   type EntryUpsert,
   type MeResponse,
@@ -123,18 +124,20 @@ export function bothAllow(viewer: CompanyState, current: CompanyState, endsAt: D
 export async function issueDeviceKey(
   db: Db,
   userId: string,
-  device: { deviceName: string; platform: Platform },
+  device: DeviceInfo,
   now: Date,
 ): Promise<DeviceLoginResponse> {
+  // checked here, whoever calls (the exchange route, the dev key route): 422 `validation`
+  const info = parse(deviceInfoSchema, device);
   const [known] = await db.select({ id: users.id }).from(users).where(eq(users.id, userId)).limit(1);
   if (!known) throw new AppError('unauthorized', 401);
   const { token } = await createSession(db, userId, {
     kind: 'device',
-    deviceName: device.deviceName,
-    platform: device.platform,
+    deviceName: info.deviceName,
+    platform: info.platform,
     now,
   });
-  const viewer = await viewerFromToken(db, token, now, { kind: 'device' });
+  const viewer = await viewerFromToken(db, token, now);
   if (!viewer) {
     await revokeSession(db, token);
     throw new AppError('unauthorized', 401);

@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { POST } from '@/app/api/clerk/webhook/route';
 import { setClerkForTests } from '@/server/auth/clerk';
 import { createFakeClerk, type FakeClerk } from '@/server/auth/clerk-fake';
+import { userInfoFromJSON } from '@/server/auth/clerk-types';
 import { createSession } from '@/server/auth/sessions';
 import { viewerFromToken } from '@/server/auth/viewer';
 import { DELETED_NAME } from '@/server/clerk-webhooks';
@@ -135,33 +136,71 @@ describe('the signature', () => {
 });
 
 describe('user.updated', () => {
+  /** What Clerk holds now for a user (the handler reads it back; the event only names the user). */
+  const inClerk = (json: ReturnType<typeof userJSON>) => {
+    clerk.users.set(json.id, userInfoFromJSON(json));
+  };
+  /** Clerk's state changes, then Clerk says so. */
+  const update = (json: ReturnType<typeof userJSON>) => {
+    inClerk(json);
+    return deliver(event('user.updated', json));
+  };
+
   it('user.updated syncs email and name', async () => {
     const { user } = await sara();
-    const res = await deliver(event('user.updated', userJSON({ first: 'Sara', last: 'Trabelsi', email: 'Sara.Trabelsi@Atlas.TN' })));
+    const res = await update(userJSON({ first: 'Sara', last: 'Trabelsi', email: 'Sara.Trabelsi@Atlas.TN' }));
     expect(res.status).toBe(200);
     expect(await userRow(user.id)).toMatchObject({ name: 'Sara Trabelsi', email: 'sara.trabelsi@atlas.tn', clerkUserId: 'user_sara' });
     // the same delivery again changes nothing more
     rec.log.length = 0;
-    expect((await deliver(event('user.updated', userJSON({ first: 'Sara', last: 'Trabelsi', email: 'sara.trabelsi@atlas.tn' })))).status).toBe(200);
+    expect((await update(userJSON({ first: 'Sara', last: 'Trabelsi', email: 'sara.trabelsi@atlas.tn' }))).status).toBe(200);
     expect(rec.log.filter(isWrite)).toEqual([]);
+  });
+
+  it('applies what Clerk holds now, so an old event delivered late changes nothing back', async () => {
+    const { user } = await sara();
+    const b = userJSON({ email: 'b@atlas.tn', first: 'Sara', last: 'B.' });
+    const c = userJSON({ email: 'c@atlas.tn', first: 'Sara', last: 'C.' });
+    // Sara moved to b, then to c; Clerk delivers c first and retries b later
+    inClerk(c);
+    await deliver(event('user.updated', c));
+    expect(await userRow(user.id)).toMatchObject({ email: 'c@atlas.tn', name: 'Sara C.' });
+    rec.log.length = 0;
+    expect((await deliver(event('user.updated', b))).status).toBe(200);
+    expect(await userRow(user.id)).toMatchObject({ email: 'c@atlas.tn', name: 'Sara C.' });
+    expect(rec.log.filter(isWrite)).toEqual([]);
+    // the other way round too: b's event, arriving when Clerk already holds c, writes c
+    await db.update(users).set({ email: 'sara@example.com', name: 'Sara' }).where(eq(users.id, user.id));
+    await deliver(event('user.updated', b));
+    expect(await userRow(user.id)).toMatchObject({ email: 'c@atlas.tn', name: 'Sara C.' });
   });
 
   it('keeps the address when the new one is unverified or already someone else’s, and never blanks the name', async () => {
     const { user } = await sara();
     await insertUser(db, { email: 'taken@example.com' });
-    await deliver(event('user.updated', userJSON({ email: 'new@example.com', verified: false, first: 'Sara', last: 'B.' })));
+    await update(userJSON({ email: 'new@example.com', verified: false, first: 'Sara', last: 'B.' }));
     expect(await userRow(user.id)).toMatchObject({ email: 'sara@example.com', name: 'Sara B.' });
-    await deliver(event('user.updated', userJSON({ email: 'taken@example.com', first: 'Sara', last: 'C.' })));
+    await update(userJSON({ email: 'taken@example.com', first: 'Sara', last: 'C.' }));
     expect(await userRow(user.id)).toMatchObject({ email: 'sara@example.com', name: 'Sara C.' });
-    await deliver(event('user.updated', userJSON({ first: null, last: '  ' })));
+    await update(userJSON({ first: null, last: '  ' }));
     expect(await userRow(user.id)).toMatchObject({ name: 'Sara C.' });
   });
 
-  it('for a Clerk account linked to nobody, writes nothing (linking reads Clerk live)', async () => {
+  it('for a Clerk account linked to nobody, writes nothing and asks Clerk nothing', async () => {
     await sara();
-    const res = await deliver(event('user.updated', userJSON({ id: 'user_stranger', email: 'stranger@example.com' })));
+    clerk.calls.length = 0;
+    const res = await update(userJSON({ id: 'user_stranger', email: 'stranger@example.com' }));
     expect(res.status).toBe(200);
     expect(rec.log.filter(isWrite)).toEqual([]);
+    expect(clerk.calls).not.toContain('getUser');
+  });
+
+  it('for a user Clerk no longer has, writes nothing (user.deleted does the rest)', async () => {
+    const { user } = await sara();
+    // the event is genuine, but the account is gone by the time it is handled
+    expect((await deliver(event('user.updated', userJSON({ email: 'late@atlas.tn' })))).status).toBe(200);
+    expect(rec.log.filter(isWrite)).toEqual([]);
+    expect(await userRow(user.id)).toMatchObject({ email: 'sara@example.com', name: 'Sara' });
   });
 });
 
