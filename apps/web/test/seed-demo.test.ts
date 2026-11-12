@@ -200,6 +200,9 @@ describe('seedDemo screenshots', () => {
   });
 
   const opts = { now: MOCKUP_DAY.now, timezone: MOCKUP_DAY.timezone, passwordHash: 'hash' };
+  // Encoding every demo image with sharp takes ~1.3 s alone, but several times that while the
+  // whole web suite runs in parallel (many PGlite databases and argon2 hashes at once).
+  const ENCODING = { timeout: 30_000 };
 
   it('the seeded screenshots list without error through listOwnScreenshots', async () => {
     const { ids, day } = await seedDemo(db, opts);
@@ -219,7 +222,7 @@ describe('seedDemo screenshots', () => {
     bytes.subarray(0, 4).toString('latin1') === 'RIFF' &&
     bytes.subarray(8, 12).toString('latin1') === 'WEBP';
 
-  it('stores a small WebP image and thumbnail for each seeded screenshot, with local storage', async () => {
+  it('stores a small WebP image and thumbnail for each seeded screenshot, with local storage', ENCODING, async () => {
     const { ids, objects } = await seedDemo(db, opts);
     const rows = await keysOf(ids.companyId);
     expect(rows.length).toBeGreaterThan(0);
@@ -239,7 +242,7 @@ describe('seedDemo screenshots', () => {
     }
   });
 
-  it("re-seeding removes the replaced demo's images", async () => {
+  it("re-seeding removes the replaced demo's images", ENCODING, async () => {
     const first = await seedDemo(db, opts);
     await storeDemoImages(first.objects);
     const old = await keysOf(first.ids.companyId);
