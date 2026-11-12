@@ -44,7 +44,7 @@ Demo people:
 - `owner@demo.quart` - the owner, sees everyone on Today
 - `sara@demo.quart` - an employee, sees only her own day
 
-Accounts and sign-in are Clerk's (Plan 3C): a Clerk user with one of these addresses, verified, is linked to it at its first sign-in. Without Clerk keys, run the app with `QUART_FAKE_CLERK=1` (development only; see Environment).
+Accounts and sign-in are Clerk's (Plan 3C). With `CLERK_SECRET_KEY` in `apps/web/.env.local`, `seed:demo` finds or creates each demo person in that Clerk application, with the password `demo-password-1` and the address verified, and links them; re-running finds the same accounts. Without the key (or with `QUART_FAKE_CLERK=1`) they get the fake ids fake mode knows: run the app with `QUART_FAKE_CLERK=1` (development only; see Environment) and sign in with the same password. Either way, a Clerk user with one of these addresses, verified, is also linked at its first sign-in.
 
 Without the demo data, sign up at `/signup`. The app does not migrate on startup, so on a fresh database run `pnpm --filter @quart/web db:migrate` once first (`seed:demo` does it for you). Invitation emails are not sent yet: the invite link is shown on the Team page and written to the dev mail outbox (`MAIL_OUTBOX_DIR`, default `.mail-outbox`).
 
@@ -67,6 +67,9 @@ Without the demo data, sign up at `/signup`. The app does not migrate on startup
   - `QUART_FAKE_CLERK_TOTP=sara@demo.quart` (comma-separated addresses) gives those accounts the authenticator: its code is always `424242`, and the backup codes are `k7mp3xq2`, `4hdwtn8c`, `r9vb2kzt`, `m3qx8wfa` and `p6jt4ncy` (each works once).
   - Five wrong passwords or codes lock the account for an hour; a password in the fake's breach list (`password1234`, for one) is refused.
   - A seller's authenticator setup works there too: the key is made up, the code that turns it on is `424242`, and it gives ten new backup codes. A session's password and code can be made older with `POST /api/dev/fake-clerk` `{"op":"session.age","minutes":721}` (sent with the browser's cookies), to reach the 12-hour code step without waiting.
+  - The desktop's sign-in can be played too: `{"op":"session.token"}` (with the session's cookies) gives the session's token, for a minute and for the desktop's origin, as Clerk does in the desktop's sign-in window; `POST /api/v1/auth/device-exchange` trades it for a device key.
+  - `POST /api/dev/device-key` `{"email":…,"deviceName":…,"platform":…}` gives a device key with no password and no Clerk token (`simulate:device` uses it). Same gate: a 404 anywhere but `next dev` with `QUART_FAKE_CLERK=1` on a loopback host.
+- `QUART_DESKTOP_ORIGIN`: the desktop's sign-in window origin, default `quart-auth://app`. `POST /api/v1/auth/device-exchange` accepts only Clerk session tokens made for it (their `azp`).
 
   Every page is sent with a strict, nonce-based Content-Security-Policy (`apps/web/src/server/csp.ts`): scripts run only with the response's nonce, and only Clerk's hosts are allowed besides this origin (none in fake mode).
 
@@ -106,7 +109,7 @@ pnpm --filter @quart/web dev        # the server, http://localhost:3000
 pnpm --filter @quart/desktop dev    # the app
 ```
 
-Log in as `sara@demo.quart` / `demo-password-1`. The timer window opens; closing it hides it to the tray icon, where tracking goes on. Quit from the tray menu.
+Log in as `sara@demo.quart` / `demo-password-1`. The timer window opens; closing it hides it to the tray icon, where tracking goes on. Quit from the tray menu. (Plan 3C: the server's password sign-in for devices is gone; until the desktop signs in through Clerk, Plan 3C Task 6, its sign-in screen can't get a key.)
 
 **Server address.** The app talks to `http://localhost:3000` unless told otherwise:
 
@@ -145,14 +148,18 @@ The Windows walkthrough, with what works and what's left for the Mac, is [docs/d
 
 ## Simulate a desktop app
 
-`simulate:device` plays the part of the desktop app using only the public API: it signs in as a device, starts a timer on the first project and task, uploads 10-minute activity blocks, sends a heartbeat, then stops the timer. It is the reference client for the desktop app.
+`simulate:device` plays the part of the desktop app: it gets a device key, starts a timer on the first project and task, uploads 10-minute activity blocks, sends a heartbeat, then stops the timer. Past the key it uses only the public API; it is the reference client for the desktop app.
+
+The key comes from the dev-only `POST /api/dev/device-key`, with no password and no Clerk token, so the server must run in fake mode on loopback:
 
 ```sh
+QUART_FAKE_CLERK=1 pnpm --filter @quart/web dev -H 127.0.0.1
 pnpm --filter @quart/web simulate:device -- \
-  --email sara@demo.quart --password demo-password-1 --minutes 30 \
-  [--base http://localhost:3000] [--keep-running]
+  --email sara@demo.quart --minutes 30 \
+  [--base http://127.0.0.1:3000] [--keep-running]
 ```
 
+- The real desktop signs in through Clerk instead, then trades Clerk's session token for the key at `POST /api/v1/auth/device-exchange` (`DeviceExchangeRequest` in `packages/shared/src/api.ts` lists its errors).
 - `--minutes` is how long ago the timer started (up to 7 days).
 - `--keep-running` leaves the timer running, so the person shows as working on Today.
 - It exits with a non-zero code and prints the error code if the API refuses anything, including each activity block it rejects (by index and code; see `BlocksUploadResponse` in `packages/shared/src/api.ts`).

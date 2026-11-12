@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { eq, inArray } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { MAX_SCREENSHOT_BYTES, MAX_THUMB_BYTES } from '@quart/shared';
+import { createFakeClerk, fakeClerkIdFor } from '@/server/auth/clerk-fake';
 import { closeDb, type Db } from '@/server/db/client';
 import { companies, memberships, screenshots, sessions, users } from '@/server/db/schema';
 import { listOwnScreenshots } from '@/server/screenshots';
@@ -13,7 +14,9 @@ import {
   DEMO_COMPANY_NAME,
   DEMO_EMAILS,
   DEMO_OWNER_EMAIL,
+  DEMO_PASSWORD,
   assertSeedTarget,
+  demoClerkMode,
   planDemoReset,
   seedDemo,
 } from '../scripts/demo';
@@ -166,6 +169,93 @@ describe('seedDemo', () => {
     expect(outside.sort()).toEqual(['bystander@example.com', 'mehdi@medina-digital.tn']);
     const demoUsers = await db.select().from(users).where(inArray(users.email, [...DEMO_EMAILS]));
     expect(demoUsers).toHaveLength(DEMO_EMAILS.length);
+  });
+});
+
+describe('seedDemo and Clerk', () => {
+  let db: Db;
+  beforeEach(async () => {
+    db = await createTestDb();
+  });
+  afterEach(() => closeDb(db));
+
+  const opts = { now: MOCKUP_DAY.now, timezone: MOCKUP_DAY.timezone };
+  const demoUsers = async () =>
+    (
+      await db
+        .select({ email: users.email, name: users.name, clerkUserId: users.clerkUserId })
+        .from(users)
+        .where(inArray(users.email, [...DEMO_EMAILS]))
+    ).sort((a, b) => a.email.localeCompare(b.email));
+
+  it('seed:demo without Clerk keys gives fake ids', async () => {
+    const first = await seedDemo(db, opts);
+    expect(first.clerk).toEqual({ mode: 'fake', created: 0, found: 0, skipped: [] });
+    const people = await demoUsers();
+    expect(people).toHaveLength(DEMO_EMAILS.length);
+    // the ids fake mode knows as these verified addresses (with the demo password)
+    for (const person of people) expect(person.clerkUserId).toBe(fakeClerkIdFor(person.email));
+
+    // idempotent: the same ids again, no clash with the replaced demo's
+    await seedDemo(db, opts);
+    expect(await demoUsers()).toEqual(people);
+  });
+
+  it('the command picks fake ids in fake mode or without CLERK_SECRET_KEY, and never refuses', () => {
+    expect(demoClerkMode({})).toBe('fake');
+    expect(demoClerkMode({ CLERK_SECRET_KEY: '   ' })).toBe('fake');
+    expect(demoClerkMode({ QUART_FAKE_CLERK: '1' })).toBe('fake');
+    // fake mode wins: a fake-mode server knows the fake ids, never the real ones
+    expect(demoClerkMode({ QUART_FAKE_CLERK: '1', CLERK_SECRET_KEY: 'sk_test_x' })).toBe('fake');
+    expect(demoClerkMode({ CLERK_SECRET_KEY: 'sk_test_x' })).toBe('live');
+  });
+
+  it('with Clerk keys: each demo person is a Clerk user with the demo password and a verified address, linked; a re-run finds them', async () => {
+    const clerk = createFakeClerk();
+    const first = await seedDemo(db, { ...opts, clerk });
+    expect(first.clerk).toEqual({ mode: 'live', created: DEMO_EMAILS.length, found: 0, skipped: [] });
+    const people = await demoUsers();
+    for (const person of people) {
+      const account = [...clerk.users.values()].find((u) => u.primaryEmail === person.email);
+      expect(account, person.email).toMatchObject({ emailVerified: true, password: DEMO_PASSWORD, name: person.name });
+      expect(person.clerkUserId).toBe(account!.id);
+    }
+
+    const second = await seedDemo(db, { ...opts, clerk });
+    expect(second.clerk).toEqual({ mode: 'live', created: 0, found: DEMO_EMAILS.length, skipped: [] });
+    expect(await demoUsers()).toEqual(people);
+    expect(clerk.calls.filter((c) => c === 'createUser')).toHaveLength(DEMO_EMAILS.length);
+    expect(clerk.users.size).toBe(DEMO_EMAILS.length);
+  });
+
+  it('a Clerk account without the demo address as its verified primary one is left unlinked', async () => {
+    const clerk = createFakeClerk();
+    clerk.addUser({ email: 'sara@demo.quart', emailVerified: false });
+    const { clerk: result } = await seedDemo(db, { ...opts, clerk });
+    expect(result.created).toBe(DEMO_EMAILS.length - 1);
+    expect(result.skipped).toEqual([expect.stringMatching(/^sara@demo\.quart: /)]);
+    const sara = (await demoUsers()).find((p) => p.email === 'sara@demo.quart');
+    expect(sara?.clerkUserId).toBeNull();
+    // nothing made over it
+    expect([...clerk.users.values()].filter((u) => u.primaryEmail === 'sara@demo.quart')).toHaveLength(1);
+  });
+
+  it('a Clerk id another Quart user already holds is left alone', async () => {
+    const outsider = await insertUser(db, { email: 'sara.moved@example.com', clerkUserId: fakeClerkIdFor('sara@demo.quart') });
+    const { clerk: result } = await seedDemo(db, opts);
+    expect(result.skipped).toEqual([expect.stringMatching(/^sara@demo\.quart: /)]);
+    expect((await demoUsers()).find((p) => p.email === 'sara@demo.quart')?.clerkUserId).toBeNull();
+    const [kept] = await db.select({ clerkUserId: users.clerkUserId }).from(users).where(eq(users.id, outsider.id));
+    expect(kept!.clerkUserId).toBe(fakeClerkIdFor('sara@demo.quart'));
+  });
+
+  it('refuses before asking Clerk when the demo cannot be reset', async () => {
+    const clerk = createFakeClerk();
+    const { ids } = await seedDemo(db, opts);
+    const outsider = await insertUser(db, { email: 'real.person@example.com' });
+    await insertMembership(db, ids.companyId, outsider.id, 'employee');
+    await expect(seedDemo(db, { ...opts, clerk })).rejects.toThrow(/real\.person@example\.com/);
+    expect(clerk.calls).toEqual([]);
   });
 });
 

@@ -30,13 +30,62 @@ export interface DeviceInfo {
 
 /**
  * @deprecated Quart has no passwords since Plan 3C (accounts are Clerk's), and
- * `POST /api/v1/auth/device-login` is gone. Kept only until the desktop signs in through Clerk
- * (Plan 3C Task 6) and `simulate:device` gets its key from the dev route (Task 5).
+ * `POST /api/v1/auth/device-login` is gone: the desktop signs in with `DeviceExchangeRequest`.
+ * Kept only until the desktop's sign-in moves to Clerk (Plan 3C Task 6), which deletes it.
  */
 export interface DeviceLoginRequest extends DeviceInfo {
   email: string;
   password: string;
 }
+
+/**
+ * The origin of the desktop's sign-in window (`quart-auth://` through `protocol.handle`, spec
+ * §4.2). Clerk writes the origin a session token was made for into its `azp` claim, and
+ * `device-exchange` accepts only tokens made for this one (the server's `QUART_DESKTOP_ORIGIN`
+ * overrides it, e.g. for a staging build with its own scheme).
+ */
+export const DEFAULT_DESKTOP_ORIGIN = 'quart-auth://app';
+
+/**
+ * Body of `POST /api/v1/auth/device-exchange`: the desktop's sign-in (Plan 3C, spec §4.2). Once
+ * Clerk has signed the person in, inside the sign-in window, main sends Clerk's short-lived
+ * session token (`session.getToken()`, about a minute) with the device, and gets a Quart device
+ * key and `me` back: `DeviceLoginResponse`, the same as the old password sign-in. From there the
+ * key alone does everything (sync, the outbox, offline); the Clerk session can end and the key
+ * keeps working. The token is used once, never stored, never logged.
+ *
+ * Errors, each `{ error: code }`, so the app can say why (see `DEVICE_EXCHANGE_ERRORS`):
+ * - 422 `validation`: the body (no token, a token over 8192 characters, the device fields). Clerk
+ *   is not asked.
+ * - 401 `unauthorized`: the token isn't one: garbage, expired, made for another origin (`azp`),
+ *   or its Clerk session has ended (signed out, or ended by a password reset). Sign in again.
+ * - 401 `account_incomplete`: a genuine Clerk account with no Quart user to sign in as: a sign-up
+ *   never finished, or an invitation not accepted yet. "Finish creating your company on the web"
+ *   (or accept the invitation there).
+ * - 401 `account_deactivated`: the person's membership was deactivated by their company.
+ * - 401 `seller_account`: a seller (super-admin) account, which never tracks time.
+ * - 403 `company_suspended`: the seller suspended the company: no key; the app shows the suspended
+ *   message (`company.suspended`) with the seller's contact address. A read-only company signs in.
+ * - 503 `clerk_unavailable`: Quart could not reach Clerk to check the token. Nothing was issued;
+ *   try again shortly (with a fresh token: this one may have expired by then).
+ *
+ * The caller has just proven it owns the account, so naming the account's state leaks nothing.
+ */
+export interface DeviceExchangeRequest extends DeviceInfo {
+  clerkToken: string;
+}
+
+/** Every error code of `POST /api/v1/auth/device-exchange` (see `DeviceExchangeRequest`). */
+export const DEVICE_EXCHANGE_ERRORS = [
+  'validation',
+  'unauthorized',
+  'account_incomplete',
+  'account_deactivated',
+  'seller_account',
+  'company_suspended',
+  'clerk_unavailable',
+] as const;
+export type DeviceExchangeError = (typeof DEVICE_EXCHANGE_ERRORS)[number];
 
 export interface TrackingSettings {
   screenshotsPer10Min: 0 | 1 | 2 | 3;
@@ -74,13 +123,10 @@ export interface MeResponse {
 
 /**
  * A new device key (200): the token and the person's `me`. Since Plan 3C it is issued once the
- * person's identity is proven through Clerk (the device-key exchange, Task 5).
- *
- * Errors: 401 `unauthorized` (no Quart account, a deactivated member, or a seller),
- * 422 `validation` (the device fields), and 403 `company_suspended` when the seller suspended the
- * person's company: no token is issued, and the app shows the suspended message
- * (`company.suspended`, the same sentence as the web page) with the seller's contact address. A
- * read-only company still signs in; its writes follow the rule in EntryUpsert.
+ * person's identity is proven through Clerk: `POST /api/v1/auth/device-exchange`, whose errors
+ * are listed on `DeviceExchangeRequest`. The key is the bearer token of every other `/api/v1`
+ * route; it lasts 180 days, renewed as it is used, until it is revoked. A read-only company still
+ * signs in; its writes follow the rule in EntryUpsert.
  */
 export interface DeviceLoginResponse {
   token: string;
@@ -360,6 +406,15 @@ const deviceInfoShape = {
 
 /** The device fields of a key request: the name trimmed, 1 to 120 characters; a known platform. */
 export const deviceInfoSchema: z.ZodType<DeviceInfo> = z.object(deviceInfoShape);
+
+/** A Clerk session token is a JWT of a kilobyte or two; anything far longer isn't one. */
+const MAX_CLERK_TOKEN_LENGTH = 8192;
+
+/** `POST /api/v1/auth/device-exchange`: a Clerk session token (1 to 8192 characters) and the device. */
+export const deviceExchangeSchema: z.ZodType<DeviceExchangeRequest> = z.object({
+  clerkToken: z.string().min(1).max(MAX_CLERK_TOKEN_LENGTH),
+  ...deviceInfoShape,
+});
 
 /** @deprecated See `DeviceLoginRequest`: removed with the desktop's password sign-in (Plan 3C Task 6). */
 export const deviceLoginSchema: z.ZodType<DeviceLoginRequest> = z.object({

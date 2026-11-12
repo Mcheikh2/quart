@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BlockUpload, EntryDto, EntryUpsert, MeResponse } from '@quart/shared';
+import { POST as exchangePOST } from '@/app/api/v1/auth/device-exchange/route';
 import { POST as blocksPOST } from '@/app/api/v1/blocks/route';
 import { GET as entryGET, PUT as entryPUT } from '@/app/api/v1/entries/[id]/route';
 import { GET as runningGET } from '@/app/api/v1/entries/running/route';
@@ -16,11 +17,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { POST as heartbeatPOST } from '@/app/api/v1/heartbeat/route';
 import { GET as meGET } from '@/app/api/v1/me/route';
+import { setClerkForTests } from '@/server/auth/clerk';
+import { createFakeClerk, type FakeClerk } from '@/server/auth/clerk-fake';
 import { createSession } from '@/server/auth/sessions';
 import { closeDb, resetDbForTests, setDbForTests, type Db } from '@/server/db/client';
-import { activityBlocks, companies, memberships, presence, projects, sessions, timeEntries, users } from '@/server/db/schema';
+import { activityBlocks, companies, memberships, presence, projects, sessions, timeEntries } from '@/server/db/schema';
 import { MAX_BODY_BYTES, apiRoute, withDevice } from '@/server/http';
-import { issueDeviceKey } from '@/server/tracking';
 import { AppError } from '@/server/errors';
 import { createTestDb } from './helpers/db';
 import { insertCompany, insertMembership, insertUser } from './helpers/factories';
@@ -50,11 +52,15 @@ async function expectError(res: Response, status: number, error: string) {
 
 describe('api routes', () => {
   let db: Db;
+  let clerk: FakeClerk;
   beforeEach(async () => {
     db = await createTestDb();
     setDbForTests(db);
+    clerk = createFakeClerk();
+    setClerkForTests(clerk);
   });
   afterEach(async () => {
+    setClerkForTests(null);
     resetDbForTests();
     await closeDb(db);
     vi.restoreAllMocks();
@@ -63,20 +69,29 @@ describe('api routes', () => {
   async function account(status: 'active' | 'deactivated' = 'active') {
     const company = await insertCompany(db, { name: 'Atlas' });
     const user = await insertUser(db, { email: 'sara@example.com', name: 'Sara', clerkUserId: 'user_sara' });
+    clerk.addUser({ id: 'user_sara', email: 'sara@example.com' });
     const membership = await insertMembership(db, company.id, user.id, 'employee', status);
     const [project] = await db.insert(projects).values({ companyId: company.id, name: 'Website' }).returning();
     return { company, user, membership, project: project! };
   }
 
-  /**
-   * Sara's device key, as the desktop gets it once its Clerk sign-in is traded for one (Plan 3C
-   * Task 5's device-exchange route; `issueDeviceKey` is what it ends with).
-   */
+  /** The desktop's sign-in: Sara's Clerk session token, from the sign-in window, traded for a device key. */
+  const exchange = () =>
+    exchangePOST(
+      req('POST', '/auth/device-exchange', {
+        body: {
+          clerkToken: clerk.issueSessionToken({ userId: 'user_sara', sessionId: 'sess_sara', azp: 'quart-auth://app' }),
+          deviceName: 'Sara laptop',
+          platform: 'macos',
+        },
+      }),
+    );
+
+  /** Sara's device key and `me`, as they crossed the wire. */
   async function login(): Promise<{ token: string; me: MeResponse }> {
-    const [sara] = await db.select({ id: users.id }).from(users).where(eq(users.email, 'sara@example.com'));
-    const res = await issueDeviceKey(db, sara!.id, { deviceName: 'Sara laptop', platform: 'macos' }, new Date());
-    // what crossed the wire as JSON
-    return JSON.parse(JSON.stringify(res)) as { token: string; me: MeResponse };
+    const res = await exchange();
+    expect(res.status).toBe(200);
+    return (await res.json()) as { token: string; me: MeResponse };
   }
 
   /** The authenticated endpoints, each called with no body problems. */
@@ -130,7 +145,7 @@ describe('api routes', () => {
   it("a suspended company's member gets no key: 403 company_suspended, which the desktop maps", async () => {
     const { company } = await account();
     await db.update(companies).set({ status: 'suspended', statusChangedAt: new Date() }).where(eq(companies.id, company.id));
-    await expect(login()).rejects.toMatchObject({ code: 'company_suspended', status: 403 });
+    await expectError(await exchange(), 403, 'company_suspended');
     expect(await db.select().from(sessions)).toHaveLength(0);
   });
 
@@ -138,6 +153,9 @@ describe('api routes', () => {
     const { user } = await account();
     const clerkToken = 'eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ1c2VyX3NhcmEiLCJzaWQiOiJzZXNzXzEifQ.c2lnbmF0dXJl';
     for (const call of authed(clerkToken)) await expectError(await call(), 401, 'unauthorized');
+    // a genuine one, which device-exchange would accept, isn't a key either
+    const genuine = clerk.issueSessionToken({ userId: 'user_sara', sessionId: 'sess_sara', azp: 'quart-auth://app' });
+    for (const call of authed(genuine)) await expectError(await call(), 401, 'unauthorized');
     const device = await createSession(db, user.id, { kind: 'device', now: new Date() });
     expect((await meGET(req('GET', '/me', { token: device.token }))).status).toBe(200);
   });

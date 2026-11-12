@@ -15,6 +15,8 @@
  *   request), and the 12-hour
  *   code (second-factor reverification). `session.age` makes the session's factors older, so a
  *   walk-through can reach the 12-hour check without waiting.
+ * - the desktop: `session.token` gives the signed-in session's token (a minute, for the desktop's
+ *   origin unless `azp` says another), which `POST /api/v1/auth/device-exchange` trades for a key.
  *
  * Accounts are the fake's own (signed up in this process) or, as the seeds without keys assume,
  * every Quart user: one known by its address, with the demo password (`FAKE_DEFAULT_PASSWORD`,
@@ -25,7 +27,7 @@
  */
 import { randomBytes, randomInt } from 'node:crypto';
 import type { FlowError, SignInState, SignUpState } from '@/app/(auth)/flow-types';
-import { clerkMode } from '@/server/env';
+import { clerkMode, desktopOrigin } from '@/server/env';
 import { isLoopbackHost } from '@/server/loopback';
 import { fakeClerkIdFor, type FakeClerk, type FakeSession, type FakeUser } from './clerk-fake';
 
@@ -447,6 +449,18 @@ export class FakeFlows {
           body: { ok: true, status: 'aged' },
           session: { ...current, firstFactorAt: older(current.firstFactorAt), secondFactorAt: older(current.secondFactorAt) },
         };
+      }
+      case 'session.token': {
+        // the session's token, as Clerk's `session.getToken()` gives it in the desktop's sign-in
+        // window (a minute; `azp` = the window's origin), for `POST /api/v1/auth/device-exchange`
+        if (!current) return fail('signed_out');
+        const token = this.deps.fake.issueSessionToken({
+          userId: current.userId,
+          sessionId: current.sessionId,
+          azp: str('azp') || desktopOrigin(),
+          ttlMs: 60_000,
+        });
+        return { body: { ok: true, status: 'token', token } };
       }
 
       default:

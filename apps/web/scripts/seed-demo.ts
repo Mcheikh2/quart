@@ -12,18 +12,26 @@
  * - `--tz` picks the company's time zone, e.g. one where it is mid-afternoon right now.
  * - With local storage (STORAGE_DRIVER=local, the default) each demo screenshot gets a placeholder
  *   image under STORAGE_LOCAL_DIR, and the replaced demo's images are deleted.
+ * - Clerk: with CLERK_SECRET_KEY set (and no QUART_FAKE_CLERK=1), each demo person is found or
+ *   created in that Clerk application, with the demo password and the address verified, and
+ *   linked. Otherwise they get fake ids, the accounts fake mode knows (same password). It never
+ *   deletes anything in Clerk.
  */
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DateTime, IANAZone } from 'luxon';
+import { getClerk } from '../src/server/auth/clerk';
 import { closeDb, createDb, runMigrations } from '../src/server/db/client';
 import {
   DEMO_COMPANY_NAME,
   DEMO_EMPLOYEE_EMAIL,
   DEMO_OWNER_EMAIL,
+  DEMO_PASSWORD,
   assertSeedTarget,
+  demoClerkMode,
   seedDemo,
+  type DemoClerkResult,
 } from './demo';
 import { storeDemoImages } from './demo-images';
 
@@ -39,6 +47,27 @@ function zoneArg(): string {
   return zone;
 }
 
+/** A Clerk Backend API refusal in its own words (a weak or breached password, say), or the error. */
+function describe(err: unknown): string {
+  const first = (err as { errors?: Array<{ longMessage?: string; message?: string }> } | null)?.errors?.[0];
+  return first?.longMessage ?? first?.message ?? (err instanceof Error ? err.message : String(err));
+}
+
+function clerkLines(result: DemoClerkResult): string[] {
+  const lines =
+    result.mode === 'fake'
+      ? [
+          `  Clerk     fake ids (no CLERK_SECRET_KEY, or QUART_FAKE_CLERK=1): sign in with fake mode,`,
+          `            QUART_FAKE_CLERK=1 pnpm --filter @quart/web dev -H 127.0.0.1, password ${DEMO_PASSWORD}`,
+        ]
+      : [
+          `  Clerk     ${result.created} account(s) created, ${result.found} found in the application of`,
+          `            CLERK_SECRET_KEY; new ones have the password ${DEMO_PASSWORD}`,
+        ];
+  for (const skipped of result.skipped) lines.push(`  Unlinked  ${skipped}`);
+  return lines;
+}
+
 async function main(): Promise<void> {
   const envFile = join(root, '.env.local');
   if (existsSync(envFile)) process.loadEnvFile(envFile);
@@ -48,12 +77,15 @@ async function main(): Promise<void> {
     nodeEnv: process.env.NODE_ENV,
   });
   const timezone = zoneArg();
+  // the real Clerk only with its keys, and never in fake mode (getClerk() says what is missing)
+  const clerk = demoClerkMode() === 'live' ? getClerk() : null;
 
   const db = await createDb(url);
   try {
     await runMigrations(db);
     const now = new Date();
-    const { day, replaced, objects } = await seedDemo(db, { now, timezone });
+    const seeded = await seedDemo(db, { now, timezone, clerk });
+    const { day, replaced, objects } = seeded;
     const images = await storeDemoImages(objects);
 
     const local = DateTime.fromJSDate(now, { zone: timezone });
@@ -64,8 +96,7 @@ async function main(): Promise<void> {
       '  Open      http://localhost:3000/login',
       `  Owner     ${DEMO_OWNER_EMAIL}`,
       `  Employee  ${DEMO_EMPLOYEE_EMAIL}`,
-      "  Signing in is Clerk's: a Clerk user with one of these addresses, verified, is linked to it",
-      '  at its first sign-in.',
+      ...clerkLines(seeded.clerk),
       '',
       images.stored
         ? `${images.written} demo screenshots, each with a placeholder image in local storage.`
@@ -86,6 +117,7 @@ async function main(): Promise<void> {
 }
 
 main().catch((err: unknown) => {
-  console.error(err instanceof Error ? err.message : err);
+  // a Clerk refusal comes after the demo's rows were committed: re-running is safe
+  console.error(describe(err));
   process.exitCode = 1;
 });

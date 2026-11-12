@@ -1,7 +1,17 @@
+import { DEFAULT_DESKTOP_ORIGIN } from '@quart/shared';
 import { isPlainEmail } from '@/server/email';
 
 /** The app's public address, without a trailing slash. */
 export const APP_URL = (process.env.APP_URL ?? 'http://localhost:3000').replace(/\/+$/, '');
+
+/**
+ * The origin of the desktop's sign-in window (`QUART_DESKTOP_ORIGIN`, default `quart-auth://app`),
+ * without a trailing slash: `device-exchange` accepts only Clerk session tokens made for it (their
+ * `azp`). Read at each use. A blank value is the default, never "any origin".
+ */
+export function desktopOrigin(): string {
+  return process.env.QUART_DESKTOP_ORIGIN?.trim().replace(/\/+$/, '') || DEFAULT_DESKTOP_ORIGIN;
+}
 
 /** The desktop app's default `QUART_SELLER_CONTACT`, so both say the same address in development. */
 const DEV_SELLER_CONTACT = 'contact@quart.app';

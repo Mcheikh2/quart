@@ -22,12 +22,18 @@ export type AppErrorCode =
   | 'screenshot_registered'
   | 'screenshot_block_open'
   | 'screenshot_locked'
-  | 'seat_limit';
+  | 'seat_limit'
+  /** device-exchange (Plan 3C): what a genuine Clerk account is to Quart, so the desktop can say why. */
+  | 'account_incomplete'
+  | 'account_deactivated'
+  | 'seller_account'
+  /** Clerk could not be reached to check a session token (503). */
+  | 'clerk_unavailable';
 
 export class AppError extends Error {
   constructor(
     public code: AppErrorCode | (string & {}),
-    public status: 400 | 401 | 403 | 404 | 409 | 413 | 422,
+    public status: 400 | 401 | 403 | 404 | 409 | 413 | 422 | 503,
   ) {
     super(code);
     this.name = 'AppError';

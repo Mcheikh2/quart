@@ -7,9 +7,12 @@
  * - The demo is the company whose owner is owner@demo.quart. Its name is never used to find it.
  * - The only users ever deleted are the demo's own, by their fixed @demo.quart addresses.
  * - Every check runs before anything is deleted, and the reset is one transaction.
+ * - Clerk is asked only after that transaction, and only to find or create the demo people.
  */
-import { and, eq, inArray, or } from 'drizzle-orm';
+import { and, eq, inArray, ne, or } from 'drizzle-orm';
 import { DateTime } from 'luxon';
+import { fakeClerkIdFor } from '../src/server/auth/clerk-fake';
+import type { ClerkSeam } from '../src/server/auth/clerk-types';
 import type { Db } from '../src/server/db/client';
 import {
   activityBlocks,
@@ -183,12 +186,87 @@ export interface DemoObjects {
 }
 
 /**
+ * Where the demo people's Clerk accounts come from (spec §5.2): the real Clerk's Backend API when
+ * `CLERK_SECRET_KEY` is set (`live`), else fake ids (`fake`), the ones fake mode knows as those
+ * verified addresses with the demo password. Fake mode (`QUART_FAKE_CLERK=1`) always gets fake
+ * ids, keys or not: a fake-mode server would not know real ids. Never refuses.
+ */
+export function demoClerkMode(env: Record<string, string | undefined> = process.env): 'fake' | 'live' {
+  if (env.QUART_FAKE_CLERK?.trim() === '1') return 'fake';
+  return env.CLERK_SECRET_KEY?.trim() ? 'live' : 'fake';
+}
+
+/** How the demo people were linked to Clerk: made there, found there, or left unlinked (and why). */
+export interface DemoClerkResult {
+  mode: 'fake' | 'live';
+  created: number;
+  found: number;
+  /** "<address>: <why>", for each demo person left unlinked; they still link at a first verified sign-in. */
+  skipped: string[];
+}
+
+/**
+ * Gives each demo person their `clerk_user_id`. With a Clerk seam (keys set): the Clerk user with
+ * that address, or a new one with the demo password and the address verified (the Backend API
+ * marks it so). Without: `fakeClerkIdFor(address)`. Idempotent: a re-run finds the same accounts.
+ * A person is left unlinked, and named in `skipped`, when Clerk's account doesn't have the
+ * address as its verified primary one, or when another Quart user already holds that id.
+ */
+async function linkDemoPeople(db: Db, clerk: ClerkSeam | null): Promise<DemoClerkResult> {
+  const result: DemoClerkResult = { mode: clerk ? 'live' : 'fake', created: 0, found: 0, skipped: [] };
+  const people = await db
+    .select({ id: users.id, email: users.email, name: users.name })
+    .from(users)
+    .where(inArray(users.email, [...DEMO_EMAILS]))
+    .orderBy(users.email);
+  for (const person of people) {
+    let clerkUserId: string;
+    if (!clerk) {
+      clerkUserId = fakeClerkIdFor(person.email);
+    } else {
+      const account = await clerk.findUserByEmail(person.email);
+      if (account) {
+        if (!account.emailVerified || account.primaryEmail?.trim().toLowerCase() !== person.email) {
+          result.skipped.push(`${person.email}: Clerk's account doesn't have it as its verified primary address`);
+          continue;
+        }
+        clerkUserId = account.id;
+        result.found++;
+      } else {
+        clerkUserId = await clerk.createUser({ email: person.email, password: DEMO_PASSWORD, name: person.name });
+        result.created++;
+      }
+    }
+    const [holder] = await db
+      .select({ email: users.email })
+      .from(users)
+      .where(and(eq(users.clerkUserId, clerkUserId), ne(users.id, person.id)))
+      .limit(1);
+    if (holder) {
+      result.skipped.push(`${person.email}: its Clerk account already signs in as ${holder.email}`);
+      continue;
+    }
+    await db.update(users).set({ clerkUserId }).where(eq(users.id, person.id));
+  }
+  return result;
+}
+
+/**
  * (Re)creates the demo company with the mockup day for today in `timezone`, as one transaction.
  * The company schedule covers all seven days so the demo
  * has late people on a weekend too. The screenshot images are left to `storeDemoImages`
- * (scripts/demo-images.ts), after the commit.
+ * (scripts/demo-images.ts), after the commit. Then the demo people get their Clerk ids: through
+ * `clerk` (the Backend API, when the keys are set), or fake ids without it (`demoClerkMode`).
  */
 export async function seedDemo(
+  db: Db,
+  opts: { now: Date; timezone: string; clerk?: ClerkSeam | null },
+): Promise<{ day: string; replaced: boolean; ids: MockupIds; objects: DemoObjects; clerk: DemoClerkResult }> {
+  const seeded = await seedDemoRows(db, opts);
+  return { ...seeded, clerk: await linkDemoPeople(db, opts.clerk ?? null) };
+}
+
+async function seedDemoRows(
   db: Db,
   opts: { now: Date; timezone: string },
 ): Promise<{ day: string; replaced: boolean; ids: MockupIds; objects: DemoObjects }> {

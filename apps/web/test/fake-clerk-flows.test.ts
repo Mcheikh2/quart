@@ -267,8 +267,30 @@ describe('the fake flows', () => {
     expect((await run('seller.createBackupCodes', {}, 'c1', session)).body).toEqual({ ok: false, error: { code: 'totp_missing' } });
   });
 
+  it("session.token: the session's token as the desktop's sign-in window hands it over (60 s, the desktop's origin)", async () => {
+    quart.set('sara@example.com', { clerkUserId: 'user_sara' });
+    const signedIn = await run('signIn.password', { emailAddress: 'sara@example.com', password: FAKE_DEFAULT_PASSWORD });
+    const session = signedIn.session!;
+    const minted = await run('session.token', {}, 'c1', session);
+    expect(minted.body).toEqual({ ok: true, status: 'token', token: expect.stringMatching(/^fake_jwt_/) });
+    const token = (minted.body as { token: string }).token;
+    expect(await fake.verifySessionToken(token, { authorizedParties: ['quart-auth://app'] })).toEqual({ userId: 'user_sara' });
+    expect(await fake.verifySessionToken(token, { authorizedParties: ['http://localhost:3000'] })).toBeNull();
+    // another origin when asked (the web's own pages, say), never one the token wasn't made for
+    const web = (await run('session.token', { azp: 'http://localhost:3000' }, 'c1', session)).body as { token: string };
+    expect(await fake.verifySessionToken(web.token, { authorizedParties: ['quart-auth://app'] })).toBeNull();
+    // a minute, as Clerk's
+    now = new Date(T0.getTime() + 60_000);
+    expect(await fake.verifySessionToken(token, { authorizedParties: ['quart-auth://app'] })).toBeNull();
+    // and dead with its session
+    now = T0;
+    const fresh = (await run('session.token', {}, 'c1', session)).body as { token: string };
+    fake.endSession(session.sessionId);
+    expect(await fake.verifySessionToken(fresh.token, { authorizedParties: ['quart-auth://app'] })).toBeNull();
+  });
+
   it('the seller steps need a session', async () => {
-    for (const op of ['seller.confirmPassword', 'seller.createTotp', 'seller.enableTotp', 'seller.createBackupCodes', 'seller.verify', 'session.age']) {
+    for (const op of ['seller.confirmPassword', 'seller.createTotp', 'seller.enableTotp', 'seller.createBackupCodes', 'seller.verify', 'session.age', 'session.token']) {
       expect((await run(op, { password: 'x', code: FAKE_TOTP_CODE, strategy: 'totp', minutes: 1 })).body, op).toEqual({
         ok: false,
         error: { code: 'signed_out' },

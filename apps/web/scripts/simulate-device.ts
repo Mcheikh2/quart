@@ -1,19 +1,22 @@
 /**
- * Device simulator and reference client for the desktop app. Uses only the public /api/v1
- * endpoints and the @quart/shared types and schemas.
+ * Device simulator and reference client for the desktop app. Once it has a device key it uses
+ * only the public /api/v1 endpoints and the @quart/shared types and schemas.
  *
- *   pnpm --filter @quart/web simulate:device -- --email e --password p --minutes 30 \
+ *   pnpm --filter @quart/web simulate:device -- --email sara@demo.quart --minutes 30 \
  *     [--base http://localhost:3000] [--keep-running]
  *
- * Logs in as a device, starts a timer on the first project/task from `me` that began `--minutes`
- * ago (at most 7 days), uploads 10-minute activity blocks for the span, sends a heartbeat, then
- * stops the timer (or leaves it running with --keep-running). Prints any rejected block. Exits 1 on
- * any HTTP error or rejected block.
+ * Gets a device key for `--email` from the dev-only `POST /api/dev/device-key` (no password and
+ * no Clerk token), which answers only a development server in fake mode on a loopback address:
+ * `QUART_FAKE_CLERK=1 pnpm --filter @quart/web dev -H 127.0.0.1`. The real desktop trades its
+ * Clerk sign-in for the key instead (`POST /api/v1/auth/device-exchange`). Then it starts a timer
+ * on the first project/task from `me` that began `--minutes` ago (at most 7 days), uploads 10-minute
+ * activity blocks for the span, sends a heartbeat, then stops the timer (or leaves it running with
+ * --keep-running). Prints any rejected block. Exits 1 on any HTTP error or rejected block.
  */
 import { randomUUID } from 'node:crypto';
 import {
   blocksUploadSchema,
-  deviceLoginSchema,
+  deviceInfoSchema,
   entryUpsertSchema,
   heartbeatSchema,
   type BlocksUploadResponse,
@@ -43,19 +46,21 @@ class HttpError extends Error {
 async function main(): Promise<void> {
   const base = (arg('base') ?? 'http://localhost:3000').replace(/\/$/, '');
   const email = arg('email');
-  const password = arg('password');
   const minutes = Number(arg('minutes') ?? 30);
   const keepRunning = process.argv.includes('--keep-running');
-  if (!email || !password) throw new Error('Usage: --email <e> --password <p> [--minutes 30] [--base url] [--keep-running]');
+  if (!email || email.startsWith('--')) {
+    throw new Error('Usage: --email <address> [--minutes 30] [--base url] [--keep-running]');
+  }
+  if (process.argv.includes('--password')) console.warn('--password is ignored: the dev key route needs none.');
   if (!Number.isFinite(minutes) || minutes < 1 || minutes > MAX_MINUTES) {
     throw new Error(`--minutes must be between 1 and ${MAX_MINUTES} (7 days)`);
   }
 
-  // Read by call() below before the login assigns it, so it cannot be a const.
+  // Read by call() below before the key is assigned, so it cannot be a const.
   // eslint-disable-next-line prefer-const
   let token: string | undefined;
-  async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
-    const res = await fetch(`${base}/api/v1${path}`, {
+  async function call<T>(method: string, path: string, body?: unknown, prefix = '/api/v1'): Promise<T> {
+    const res = await fetch(`${base}${prefix}${path}`, {
       method,
       headers: {
         ...(body === undefined ? {} : { 'content-type': 'application/json' }),
@@ -64,12 +69,23 @@ async function main(): Promise<void> {
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     const json = (await res.json().catch(() => ({}))) as { error?: string };
-    if (!res.ok) throw new HttpError(res.status, json.error ?? 'unknown_error', `${method} ${path}`);
+    if (!res.ok) throw new HttpError(res.status, json.error ?? 'unknown_error', `${method} ${prefix}${path}`);
     return json as T;
   }
 
-  const login = deviceLoginSchema.parse({ email, password, deviceName: 'Quart device simulator', platform: 'windows' });
-  const session = await call<DeviceLoginResponse>('POST', '/auth/device-login', login);
+  const device = deviceInfoSchema.parse({ deviceName: 'Quart device simulator', platform: 'windows' });
+  let session: DeviceLoginResponse;
+  try {
+    session = await call<DeviceLoginResponse>('POST', '/device-key', { email, ...device }, '/api/dev');
+  } catch (err) {
+    if (err instanceof HttpError && err.status === 404) {
+      throw new Error(
+        `${base}/api/dev/device-key is not there: it answers only a development server in fake mode on a ` +
+          'loopback address (QUART_FAKE_CLERK=1 pnpm --filter @quart/web dev -H 127.0.0.1, then --base http://127.0.0.1:3000)',
+      );
+    }
+    throw err;
+  }
   token = session.token;
   const me: MeResponse = await call<MeResponse>('GET', '/me');
   const project = me.projects.find((p) => p.tasks.length > 0) ?? me.projects[0];

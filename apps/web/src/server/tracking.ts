@@ -8,6 +8,7 @@ import {
   BLOCK_SECONDS,
   attributeWorkDay,
   blockBatchSchema,
+  deviceExchangeSchema,
   deviceInfoSchema,
   entryUpsertSchema,
   heartbeatSchema,
@@ -16,6 +17,7 @@ import {
   type BlockRejection,
   type BlockUpload,
   type BlocksUploadResponse,
+  type DeviceExchangeRequest,
   type DeviceInfo,
   type DeviceLoginResponse,
   type EntryDto,
@@ -24,8 +26,9 @@ import {
   type TrackingSettings,
 } from '@quart/shared';
 import type { z } from 'zod';
+import { getClerk } from '@/server/auth/clerk';
 import { createSession, revokeSession } from '@/server/auth/sessions';
-import { viewerFromToken, type Viewer } from '@/server/auth/viewer';
+import { resolveClerkUser, viewerFromToken, type Viewer } from '@/server/auth/viewer';
 import type { Db } from '@/server/db/client';
 import {
   activityBlocks,
@@ -39,6 +42,7 @@ import {
   users,
   type TimeEntry,
 } from '@/server/db/schema';
+import { desktopOrigin } from '@/server/env';
 import { AppError } from '@/server/errors';
 import { listProjectsForTracking } from '@/server/projects';
 import { scheduleForMembership, timezoneForMembership } from '@/server/schedules';
@@ -147,6 +151,60 @@ export async function issueDeviceKey(
     throw new AppError('company_suspended', 403);
   }
   return { token, me: await getMe(db, viewer) };
+}
+
+/** What a failed Clerk call says, for the log: its kind, status and code, never what was sent. */
+function clerkFailure(err: unknown): string {
+  const e = err as { status?: unknown; errors?: Array<{ code?: unknown }>; name?: unknown } | null;
+  const parts = [typeof e?.name === 'string' ? e.name : 'Error'];
+  if (typeof e?.status === 'number') parts.push(`status ${e.status}`);
+  const code = e?.errors?.[0]?.code;
+  if (typeof code === 'string') parts.push(code);
+  return parts.join(', ');
+}
+
+/**
+ * The desktop's sign-in (spec §4.2): trades the Clerk session token its sign-in window got for a
+ * Quart device key and `me`, the same answer the password sign-in gave. In order:
+ *
+ * 1. the body (422 `validation`), before Clerk is asked;
+ * 2. the token, through the seam: genuine, unexpired, made for the desktop's origin
+ *    (`authorizedParties` = `QUART_DESKTOP_ORIGIN`), and its Clerk session still active, so a
+ *    token replayed after sign-out is refused. Anything else is 401 `unauthorized`; Clerk not
+ *    answering is 503 `clerk_unavailable`;
+ * 3. the account, as the web routes it after sign-in (`resolveClerkUser`, which links an unlinked
+ *    member by their verified address once): no Quart user (an unfinished sign-up or a pending
+ *    invite) is 401 `account_incomplete`, a deactivated member 401 `account_deactivated`, a seller
+ *    401 `seller_account`, a suspended company 403 `company_suspended`;
+ * 4. `issueDeviceKey`, which checks the membership and the company again as it makes the key.
+ *
+ * The token is used for nothing else: never stored, never logged, and not passed further.
+ */
+export async function deviceExchange(db: Db, input: DeviceExchangeRequest, now: Date): Promise<DeviceLoginResponse> {
+  const { clerkToken, deviceName, platform } = parse(deviceExchangeSchema, input);
+  // outside the try: a server without its Clerk configuration is a 500 with the reason logged
+  const clerk = getClerk();
+  let verified: { userId: string } | null;
+  try {
+    verified = await clerk.verifySessionToken(clerkToken, { authorizedParties: [desktopOrigin()] });
+  } catch (err) {
+    console.error(`[api] device-exchange: Clerk could not check the session (${clerkFailure(err)})`);
+    throw new AppError('clerk_unavailable', 503);
+  }
+  if (!verified) throw new AppError('unauthorized', 401);
+
+  const account = await resolveClerkUser(db, verified.userId, now);
+  switch (account.kind) {
+    case 'no_user':
+      throw new AppError('account_incomplete', 401);
+    case 'deactivated':
+      throw new AppError('account_deactivated', 401);
+    case 'super_admin':
+      throw new AppError('seller_account', 401);
+    case 'viewer':
+      if (account.viewer.companyStatus === 'suspended') throw new AppError('company_suspended', 403);
+      return issueDeviceKey(db, account.viewer.userId, { deviceName, platform }, now);
+  }
 }
 
 export async function getMe(db: Db, viewer: Viewer): Promise<MeResponse> {

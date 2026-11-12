@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { eq } from 'drizzle-orm';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BlockUpload, EntryUpsert, Schedule } from '@quart/shared';
+import { setClerkForTests } from '@/server/auth/clerk';
+import { createFakeClerk, type FakeClerk } from '@/server/auth/clerk-fake';
 import { viewerFromToken } from '@/server/auth/viewer';
 import { closeDb, type Db } from '@/server/db/client';
 import {
@@ -15,10 +17,12 @@ import {
   sessions,
   tasks,
   timeEntries,
+  users,
 } from '@/server/db/schema';
 import { listProjectsForTracking } from '@/server/projects';
 import { setCompanyStatus } from '@/server/company-lifecycle';
 import {
+  deviceExchange,
   frozenAllows,
   getEntry,
   getMe,
@@ -1425,5 +1429,73 @@ describe('tracking', () => {
       await db.update(memberships).set({ status: 'active' }).where(eq(memberships.id, membership.id));
       await issue(user.id);
     });
+  });
+
+  /** The service behind `POST /api/v1/auth/device-exchange` (the route's own tests: device-exchange.test.ts). */
+  describe('deviceExchange', () => {
+    let clerk: FakeClerk;
+    beforeEach(() => {
+      clerk = createFakeClerk({ now: () => NOW });
+      setClerkForTests(clerk);
+    });
+    afterEach(() => {
+      setClerkForTests(null);
+      vi.unstubAllEnvs();
+    });
+
+    async function linked() {
+      const company = await insertCompany(db);
+      const user = await insertUser(db, { email: 'sara@example.com', clerkUserId: 'user_sara' });
+      await insertMembership(db, company.id, user.id, 'employee');
+      clerk.addUser({ id: 'user_sara', email: 'sara@example.com' });
+      const clerkToken = clerk.issueSessionToken({ userId: 'user_sara', sessionId: 'sess_1', azp: 'quart-auth://app' });
+      return { company, user, clerkToken };
+    }
+    const device = { deviceName: 'Sara PC', platform: 'windows' } as const;
+
+    it('verifies the token for the desktop origin only, then ends in issueDeviceKey', async () => {
+      const { user, clerkToken } = await linked();
+      const verify = vi.spyOn(clerk, 'verifySessionToken');
+      const { token, me } = await deviceExchange(db, { clerkToken, ...device }, NOW);
+      expect(verify).toHaveBeenCalledTimes(1);
+      expect(verify).toHaveBeenCalledWith(clerkToken, { authorizedParties: ['quart-auth://app'] });
+      expect(me.user.id).toBe(user.id);
+      expect(await db.select().from(sessions)).toMatchObject([{ userId: user.id, kind: 'device', deviceName: 'Sara PC' }]);
+      expect(await viewerFromToken(db, token, NOW)).toMatchObject({ userId: user.id });
+
+      vi.stubEnv('QUART_DESKTOP_ORIGIN', ' quart-auth://staging/ ');
+      await expectCode(deviceExchange(db, { clerkToken, ...device }, NOW), 'unauthorized', 401);
+      expect(verify).toHaveBeenLastCalledWith(clerkToken, { authorizedParties: ['quart-auth://staging'] });
+    });
+
+    it('checks the body before Clerk is asked: 422 validation', async () => {
+      const { clerkToken } = await linked();
+      await expectCode(deviceExchange(db, { clerkToken, deviceName: '', platform: 'windows' }, NOW), 'validation', 422);
+      await expectCode(deviceExchange(db, { clerkToken: '', ...device }, NOW), 'validation', 422);
+      await expectCode(deviceExchange(db, { ...device } as never, NOW), 'validation', 422);
+      expect(clerk.calls).toEqual([]);
+      expect(await db.select().from(sessions)).toHaveLength(0);
+    });
+
+    it('names the account state: account_incomplete, account_deactivated, seller_account, company_suspended', async () => {
+      const { company, user, clerkToken } = await linked();
+      const again = () => deviceExchange(db, { clerkToken, ...device }, NOW);
+      await db.update(memberships).set({ status: 'deactivated' }).where(eq(memberships.userId, user.id));
+      await expectCode(again(), 'account_deactivated', 401);
+      await db.update(memberships).set({ status: 'active' }).where(eq(memberships.userId, user.id));
+      await setStatus(company.id, 'suspended');
+      await expectCode(again(), 'company_suspended', 403);
+      await db.update(users).set({ isSuperAdmin: true }).where(eq(users.id, user.id));
+      await expectCode(again(), 'seller_account', 401);
+      await db.delete(memberships).where(eq(memberships.userId, user.id));
+      await db.update(users).set({ isSuperAdmin: false }).where(eq(users.id, user.id));
+      await expectCode(again(), 'account_incomplete', 401);
+      expect(await db.select().from(sessions)).toHaveLength(0);
+    });
+
+    async function setStatus(companyId: string, status: 'read_only' | 'suspended') {
+      const seller = await insertUser(db, { isSuperAdmin: true });
+      await setCompanyStatus(db, { companyId, status, actorUserId: seller.id, now: NOW });
+    }
   });
 });

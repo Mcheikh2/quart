@@ -5,6 +5,9 @@ import {
   blockBatchSchema,
   blockUploadSchema,
   blocksUploadSchema,
+  DEFAULT_DESKTOP_ORIGIN,
+  DEVICE_EXCHANGE_ERRORS,
+  deviceExchangeSchema,
   deviceInfoSchema,
   deviceLoginSchema,
   entryUpsertSchema,
@@ -49,6 +52,23 @@ describe('api schemas', () => {
     expect(ok(deviceInfoSchema, { ...good, deviceName: ` ${'x'.repeat(120)} ` })).toBe(true);
     expect(deviceInfoSchema.parse({ deviceName: '  PC  ', platform: 'edge' })).toEqual({ deviceName: 'PC', platform: 'edge' });
     expect(ok(deviceInfoSchema, { platform: 'windows' })).toBe(false);
+  });
+
+  it('device exchange: a Clerk session token and the device fields', () => {
+    const good = { clerkToken: 'eyJhbGciOiJSUzI1NiJ9.e30.c2ln', deviceName: 'PC', platform: 'windows' };
+    expect(ok(deviceExchangeSchema, good)).toBe(true);
+    expect(deviceExchangeSchema.parse({ ...good, deviceName: '  PC  ' })).toEqual(good);
+    expect(ok(deviceExchangeSchema, { ...good, clerkToken: '' })).toBe(false);
+    expect(ok(deviceExchangeSchema, { ...good, clerkToken: 'x'.repeat(8192) })).toBe(true);
+    expect(ok(deviceExchangeSchema, { ...good, clerkToken: 'x'.repeat(8193) })).toBe(false);
+    expect(ok(deviceExchangeSchema, { ...good, platform: 'linux' })).toBe(false);
+    expect(ok(deviceExchangeSchema, { ...good, deviceName: '   ' })).toBe(false);
+    expect(ok(deviceExchangeSchema, { deviceName: 'PC', platform: 'windows' })).toBe(false);
+    // the desktop's sign-in window is served from this origin; the server checks the token's azp against it
+    expect(DEFAULT_DESKTOP_ORIGIN).toBe('quart-auth://app');
+    expect([...DEVICE_EXCHANGE_ERRORS].sort()).toEqual(
+      ['account_deactivated', 'account_incomplete', 'clerk_unavailable', 'company_suspended', 'seller_account', 'unauthorized', 'validation'].sort(),
+    );
   });
 
   it('device login (the desktop until Plan 3C Task 6)', () => {
