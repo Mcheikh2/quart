@@ -311,8 +311,6 @@ export const fr: Messages = {
       useApp: "Utiliser l'application d'authentification",
       wrong: 'Code incorrect. Entrez le code affiché en ce moment.',
       wrongRecovery: 'Code de secours incorrect, ou déjà utilisé.',
-      expires: 'Cette étape expire à {time}. Pas vous\u00a0?',
-      restart: 'Recommencer',
     },
   },
   role: {

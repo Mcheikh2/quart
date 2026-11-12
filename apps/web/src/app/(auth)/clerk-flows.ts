@@ -6,7 +6,9 @@
  *
  * - **Live:** Clerk Core 3's custom-flow API in the browser, the `signIn` / `signUp` futures from
  *   `useSignIn()` / `useSignUp()` with `finalize()`, and `useClerk().signOut()`. No prebuilt Clerk
- *   component and nothing from `/legacy`. Sign-up's bot check renders into `#clerk-captcha`.
+ *   component and nothing from `/legacy`. Sign-up's bot check renders into `#clerk-captcha`. The
+ *   seller's steps (Plan 3C Task 4) use the signed-in session and user from `useClerk()`: session
+ *   reverification, and the user's `createTOTP` / `verifyTOTP` / `createBackupCode`.
  * - **Fake** (`QUART_FAKE_CLERK=1`, development only): the same steps through the dev route
  *   `POST /api/dev/fake-clerk`, which plays Clerk's Frontend API with the fake.
  *

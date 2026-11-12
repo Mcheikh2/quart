@@ -66,12 +66,28 @@ Without the demo data, sign up at `/signup`. The app does not migrate on startup
   - Email codes (sign-up, reset) are written to the dev mail outbox (`MAIL_OUTBOX_DIR`) and printed in the server log.
   - `QUART_FAKE_CLERK_TOTP=sara@demo.quart` (comma-separated addresses) gives those accounts the authenticator: its code is always `424242`, and the backup codes are `k7mp3xq2`, `4hdwtn8c`, `r9vb2kzt`, `m3qx8wfa` and `p6jt4ncy` (each works once).
   - Five wrong passwords or codes lock the account for an hour; a password in the fake's breach list (`password1234`, for one) is refused.
+  - A seller's authenticator setup works there too: the key is made up, the code that turns it on is `424242`, and it gives ten new backup codes. A session's password and code can be made older with `POST /api/dev/fake-clerk` `{"op":"session.age","minutes":721}` (sent with the browser's cookies), to reach the 12-hour code step without waiting.
 
   Every page is sent with a strict, nonce-based Content-Security-Policy (`apps/web/src/server/csp.ts`): scripts run only with the response's nonce, and only Clerk's hosts are allowed besides this origin (none in fake mode).
 
 ### Seller area (`/admin`)
 
-Quart's own team works at `/admin`. Since Plan 3C its accounts are Clerk users too: a seller is a Quart super-admin with no membership, whose Clerk account has the authenticator app on, and who passed a second factor in the last 12 hours. Anyone else is sent to `/admin/login`; a customer never opens `/admin`, and a seller never opens the dashboard or the desktop API. The command that makes seller accounts (`superadmin:grant`) and the seller's sign-in screens on Clerk come with Plan 3C Task 4.
+Quart's own team works at `/admin`. Since Plan 3C its accounts are Clerk users too: a seller is a Quart super-admin with no membership, whose Clerk account has the authenticator app on, and who passed a second factor in the last 12 hours. A customer never opens `/admin`, and a seller never opens the dashboard or the desktop API.
+
+Seller access is given from the command line, in a real terminal (stop `pnpm dev` first for a local PGlite database):
+
+```sh
+pnpm --filter @quart/web superadmin:grant -- --email seller@quart.app --name "Yassine Amri"
+```
+
+It uses the Clerk account with that address, or makes one through Clerk's Backend API (asking for its password, twice, without showing it), links it to a Quart user and sets the flag. An address with a company membership is refused. In fake mode (`QUART_FAKE_CLERK=1`) every address is already an account, with the demo password.
+
+Then sign in at `/admin/login`:
+- the first time, the authenticator's setup (`/admin/setup`): the key as a QR code and as text, the first code, then ten backup codes shown once. Clerk wants a password typed in the last 10 minutes before it makes the key, so a longer gap asks for it again first;
+- after that, the password and a code from the authenticator (or a backup code);
+- every 12 hours, the code again (`/admin/verify`).
+
+Each sign-in is recorded once in the audit log (`admin.signin`). Failed attempts stay with Clerk, which locks an account after repeated failures.
 
 Other commands:
 

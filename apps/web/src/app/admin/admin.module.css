@@ -162,7 +162,7 @@
   margin-left: -8px;
 }
 
-/* ---------- setup and verify: the big code field ---------- */
+/* ---------- setup: the big code field (the code step's is in (auth)/auth.module.css) ---------- */
 .confirm {
   display: flex;
   flex-direction: column;
@@ -194,41 +194,6 @@
 }
 .code input::placeholder {
   font-weight: 500;
-}
-.recovery input {
-  font-size: 18px;
-  letter-spacing: 0.06em;
-}
-
-/* "Utiliser un code de secours": a ghost button under the main one */
-.swap {
-  align-self: flex-start;
-  margin: 6px 0 0 -8px;
-}
-
-/* the small print at the foot of a two-step sheet, with its way out */
-.fine {
-  margin: 18px 0 0;
-  padding-top: 12px;
-  border-top: 1px solid var(--rule);
-  color: var(--steel);
-  font-size: 12px;
-  line-height: 17px;
-}
-.inlineLink {
-  padding: 0;
-  border: 0;
-  border-radius: var(--r-tag);
-  background: none;
-  color: var(--ink);
-  font: inherit;
-  font-weight: 600;
-  text-decoration: underline;
-  text-underline-offset: 2px;
-  cursor: pointer;
-}
-.inlineLink:hover {
-  color: var(--cobalt-d);
 }
 
 /* ---------- the recovery codes ---------- */

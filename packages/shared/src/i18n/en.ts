@@ -309,8 +309,6 @@ export const en = {
       useApp: 'Use the authenticator app',
       wrong: 'Wrong code. Enter the code the app shows right now.',
       wrongRecovery: 'Wrong backup code, or already used.',
-      expires: 'This step expires at {time}. Not you?',
-      restart: 'Start again',
     },
   },
   role: {
