@@ -60,7 +60,7 @@ describe('seedDemo', () => {
   });
   afterEach(() => closeDb(db));
 
-  const opts = { now: MOCKUP_DAY.now, timezone: MOCKUP_DAY.timezone, passwordHash: 'hash' };
+  const opts = { now: MOCKUP_DAY.now, timezone: MOCKUP_DAY.timezone };
   const companyIds = async () => (await db.select({ id: companies.id }).from(companies)).map((c) => c.id);
   const emails = async () => (await db.select({ email: users.email }).from(users)).map((u) => u.email);
 
@@ -71,7 +71,7 @@ describe('seedDemo', () => {
     await insertMembership(db, company.id, user.id, 'owner');
     await db.insert(sessions).values({
       userId: user.id,
-      kind: 'web',
+      kind: 'device',
       tokenHash: 'lookalike-token',
       expiresAt: new Date('2027-01-01T00:00:00Z'),
     });
@@ -199,9 +199,9 @@ describe('seedDemo screenshots', () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
-  const opts = { now: MOCKUP_DAY.now, timezone: MOCKUP_DAY.timezone, passwordHash: 'hash' };
+  const opts = { now: MOCKUP_DAY.now, timezone: MOCKUP_DAY.timezone };
   // Encoding every demo image with sharp takes ~1.3 s alone, but several times that while the
-  // whole web suite runs in parallel (many PGlite databases and argon2 hashes at once).
+  // whole web suite runs in parallel (many PGlite databases at once).
   const ENCODING = { timeout: 30_000 };
 
   it('the seeded screenshots list without error through listOwnScreenshots', async () => {

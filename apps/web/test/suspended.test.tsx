@@ -12,10 +12,11 @@ import { exportedActions, guardIsFirst, inlineServerActions, parse, serverAction
 
 const m = vi.hoisted(() => ({ viewer: null as Viewer | null }));
 vi.mock('next/headers', () => ({
-  cookies: async () => ({ get: () => ({ value: 'a-web-session-token' }) }),
+  cookies: async () => ({ get: () => undefined }),
   headers: async () => new Headers(),
 }));
-vi.mock('@/server/auth/viewer', () => ({ viewerFromToken: async () => m.viewer }));
+// whoever Clerk says is signed in, the viewer is m.viewer (null: none)
+vi.mock('@/server/auth/viewer', () => ({ viewerFromClerkUser: async () => m.viewer }));
 vi.mock('@/app/(app)/data', () => ({ getCompanyName: async () => 'Oasis Retail' }));
 vi.mock('next/navigation', async (original) => ({
   ...(await original<typeof import('next/navigation')>()),
@@ -25,6 +26,8 @@ vi.mock('next/navigation', async (original) => ({
 }));
 
 import SuspendedPage, { generateMetadata } from '@/app/(auth)/suspended/page';
+import { setClerkForTests } from '@/server/auth/clerk';
+import { createFakeClerk } from '@/server/auth/clerk-fake';
 import { resetDbForTests, setDbForTests } from '@/server/db/client';
 import { requireWebViewer } from '@/server/web-session';
 
@@ -43,10 +46,14 @@ const viewer = (over: Partial<Viewer> = {}): Viewer => ({
 });
 
 beforeEach(() => {
-  // viewerFromToken is mocked: the database is never asked anything.
+  // viewerFromClerkUser is mocked: the database is never asked anything.
   setDbForTests({} as Db);
+  const clerk = createFakeClerk();
+  clerk.signIn('user_rania');
+  setClerkForTests(clerk);
 });
 afterEach(() => {
+  setClerkForTests(null);
   resetDbForTests();
   m.viewer = null;
   vi.unstubAllEnvs();

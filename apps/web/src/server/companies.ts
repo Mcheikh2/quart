@@ -2,7 +2,6 @@ import { eq } from 'drizzle-orm';
 import { IANAZone } from 'luxon';
 import type { Locale } from '@quart/shared';
 import { audit } from '@/server/audit';
-import { hashPassword } from '@/server/auth/password';
 import { normalizeEmail } from '@/server/auth/sessions';
 import type { Db } from '@/server/db/client';
 import { companies, memberships, schedules, users } from '@/server/db/schema';
@@ -12,14 +11,17 @@ import { AppError } from '@/server/errors';
 export { isValidEmail };
 
 export const TRIAL_DAYS = 14;
-export const MIN_PASSWORD_LENGTH = 10;
 const DAY_MS = 86_400_000;
 
 export interface SignUpInput {
   companyName: string;
   ownerName: string;
   email: string;
-  password: string;
+  /**
+   * The Clerk user who signs up (their password, address check and session are Clerk's). Without
+   * one, the user stays unlinked until a Clerk user with this verified address signs in.
+   */
+  clerkUserId?: string | null;
   locale: Locale;
   timezone: string;
   now: Date;
@@ -34,10 +36,7 @@ export async function signUpCompany(
   const email = normalizeEmail(input.email);
   if (!companyName || !ownerName) throw new AppError('validation', 422);
   if (!isValidEmail(email)) throw new AppError('validation', 422);
-  if (input.password.length < MIN_PASSWORD_LENGTH) throw new AppError('validation', 422);
   if (!IANAZone.isValidZone(input.timezone)) throw new AppError('validation', 422);
-
-  const passwordHash = await hashPassword(input.password);
 
   return db.transaction(async (tx) => {
     const [existing] = await tx
@@ -60,7 +59,7 @@ export async function signUpCompany(
       .returning({ id: companies.id });
     const [user] = await tx
       .insert(users)
-      .values({ email, passwordHash, name: ownerName, locale: input.locale })
+      .values({ email, clerkUserId: input.clerkUserId ?? null, name: ownerName, locale: input.locale })
       .returning({ id: users.id });
     const [membership] = await tx
       .insert(memberships)

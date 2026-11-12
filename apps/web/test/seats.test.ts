@@ -162,7 +162,6 @@ describe('the seat limit on invites', () => {
     const accepted = await acceptInvite(db, {
       token: a.token,
       name: 'Aïcha Mejri',
-      password: 'correct-horse-battery',
       locale: 'fr',
       now: new Date(T0.getTime() + DAY),
     });

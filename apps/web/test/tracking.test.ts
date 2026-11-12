@@ -2,7 +2,6 @@ import { randomUUID } from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { BlockUpload, EntryUpsert, Schedule } from '@quart/shared';
-import { hashPassword } from '@/server/auth/password';
 import { viewerFromToken } from '@/server/auth/viewer';
 import { closeDb, type Db } from '@/server/db/client';
 import {
@@ -20,12 +19,12 @@ import {
 import { listProjectsForTracking } from '@/server/projects';
 import { setCompanyStatus } from '@/server/company-lifecycle';
 import {
-  deviceLogin,
   frozenAllows,
   getEntry,
   getMe,
   getRunningEntry,
   heartbeat,
+  issueDeviceKey,
   recordBlocks,
   reduceToHost,
   upsertEntry,
@@ -1340,21 +1339,19 @@ describe('tracking', () => {
     });
   });
 
-  describe('deviceLogin', () => {
+  describe('issueDeviceKey', () => {
     async function account(status: 'active' | 'deactivated' = 'active') {
       const company = await insertCompany(db);
-      const user = await insertUser(db, {
-        email: 'sara@example.com',
-        passwordHash: await hashPassword('pw-12345'),
-      });
+      const user = await insertUser(db, { email: 'sara@example.com' });
       const membership = await insertMembership(db, company.id, user.id, 'employee', status);
       return { company, user, membership };
     }
-    const creds = { email: 'Sara@Example.com', password: 'pw-12345', deviceName: 'Sara PC', platform: 'windows' } as const;
+    const device = { deviceName: 'Sara PC', platform: 'windows' } as const;
+    const issue = (userId: string) => issueDeviceKey(db, userId, device, NOW);
 
     it('creates a device session and returns me', async () => {
       const { user, membership } = await account();
-      const { token, me } = await deviceLogin(db, creds, NOW);
+      const { token, me } = await issue(user.id);
       expect(me.user.id).toBe(user.id);
       expect(me.membership.id).toBe(membership.id);
       const [session] = await db.select().from(sessions);
@@ -1362,10 +1359,13 @@ describe('tracking', () => {
       expect(await viewerFromToken(db, token, NOW, { kind: 'device' })).not.toBeNull();
     });
 
-    it('wrong password and unknown email are both unauthorized', async () => {
+    it('an unknown user, a seller and a user without a company are unauthorized', async () => {
       await account();
-      await expectCode(deviceLogin(db, { ...creds, password: 'nope' }, NOW), 'unauthorized', 401);
-      await expectCode(deviceLogin(db, { ...creds, email: 'ghost@example.com' }, NOW), 'unauthorized', 401);
+      await expectCode(issue(randomUUID()), 'unauthorized', 401);
+      const seller = await insertUser(db, { email: 'seller@quart.app', isSuperAdmin: true });
+      await expectCode(issue(seller.id), 'unauthorized', 401);
+      const loner = await insertUser(db, { email: 'loner@example.com' });
+      await expectCode(issue(loner.id), 'unauthorized', 401);
       expect(await db.select().from(sessions)).toHaveLength(0);
     });
 
@@ -1374,26 +1374,24 @@ describe('tracking', () => {
       await setCompanyStatus(db, { companyId, status, actorUserId: seller.id, now: NOW });
     }
 
-    it("device login of a suspended company's member is 403 company_suspended and creates no session", async () => {
-      const { company } = await account();
+    it("a suspended company's member gets 403 company_suspended and no session", async () => {
+      const { company, user } = await account();
       await setStatus(company.id, 'suspended');
-      await expectCode(deviceLogin(db, creds, NOW), 'company_suspended', 403);
-      expect(await db.select().from(sessions)).toHaveLength(0);
-      // Only the right password learns that: a wrong one is the usual 401.
-      await expectCode(deviceLogin(db, { ...creds, password: 'nope' }, NOW), 'unauthorized', 401);
-    });
-
-    it("device login of a suspended company's deactivated member is still unauthorized", async () => {
-      const { company } = await account('deactivated');
-      await setStatus(company.id, 'suspended');
-      await expectCode(deviceLogin(db, creds, NOW), 'unauthorized', 401);
+      await expectCode(issue(user.id), 'company_suspended', 403);
       expect(await db.select().from(sessions)).toHaveLength(0);
     });
 
-    it('device login of a read_only member still works', async () => {
-      const { company } = await account();
+    it("a suspended company's deactivated member is still unauthorized", async () => {
+      const { company, user } = await account('deactivated');
+      await setStatus(company.id, 'suspended');
+      await expectCode(issue(user.id), 'unauthorized', 401);
+      expect(await db.select().from(sessions)).toHaveLength(0);
+    });
+
+    it('a read_only member still gets a key', async () => {
+      const { company, user } = await account();
       await setStatus(company.id, 'read_only');
-      const { token, me } = await deviceLogin(db, creds, NOW);
+      const { token, me } = await issue(user.id);
       expect(me.company.status).toBe('read_only');
       expect(await viewerFromToken(db, token, NOW, { kind: 'device' })).toMatchObject({
         companyStatus: 'read_only',
@@ -1402,11 +1400,11 @@ describe('tracking', () => {
     });
 
     it('a deactivated member is unauthorized and keeps no session', async () => {
-      const { membership } = await account('deactivated');
-      await expectCode(deviceLogin(db, creds, NOW), 'unauthorized', 401);
+      const { membership, user } = await account('deactivated');
+      await expectCode(issue(user.id), 'unauthorized', 401);
       expect(await db.select().from(sessions)).toHaveLength(0);
       await db.update(memberships).set({ status: 'active' }).where(eq(memberships.id, membership.id));
-      await deviceLogin(db, creds, NOW);
+      await issue(user.id);
     });
   });
 });

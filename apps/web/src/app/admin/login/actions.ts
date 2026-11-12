@@ -1,41 +1,29 @@
 'use server';
 
 /**
- * The seller's first sign-in step. These actions answer anyone (that is their job), so they guard
- * themselves differently from the other admin actions: the password step decides everything in
- * `adminPasswordStep` (lock first, then one password check), and cancelling only ever ends an
- * `admin` session or challenge, never a customer's.
+ * The seller's sign-in step. Since Plan 3C the password and the authenticator are Clerk's: Plan 3C
+ * Task 4 wires this form to Clerk's custom sign-in flow in the browser. Until then the password
+ * step checks nothing and writes nothing (Quart has no passwords any more), and says so with the
+ * generic message. Cancelling ends a SELLER's Clerk session only, never a customer's.
  */
 import { redirect } from 'next/navigation';
 import { t } from '@quart/shared';
-import { adminPasswordStep, revokeAdminSession } from '@/server/admin/auth';
-import { adminTime } from '@/server/admin/clock';
-import { adminCookieToken, clearAdminCookie, setAdminCookie } from '@/server/admin/session';
+import { getClerk } from '@/server/auth/clerk';
+import { resolveClerkUser } from '@/server/auth/viewer';
 import { getDb } from '@/server/db/client';
 import { getRequestLocale } from '@/server/locale';
 import { formText, type AdminLoginState } from '../form-state';
 
-/** Email and password: a 10-minute challenge cookie, then setup or verify. */
 export async function adminLoginAction(_prev: AdminLoginState, form: FormData): Promise<AdminLoginState> {
-  const email = formText(form, 'email');
-  const res = await adminPasswordStep(await getDb(), { email, password: formText(form, 'password'), now: new Date() });
-  if (res.ok) {
-    await setAdminCookie(res.token, res.expiresAt);
-    redirect(res.next === 'setup' ? '/admin/setup' : '/admin/verify');
-  }
-  const locale = await getRequestLocale();
-  // the address stays; the password is cleared (the form resets to its default values)
-  const values = { email };
-  if (res.reason === 'locked') {
-    return { error: t(locale, 'admin.login.locked', { time: adminTime(res.until, locale) }), locked: true, values };
-  }
-  return { error: t(locale, 'auth.invalid'), values };
+  return { error: t(await getRequestLocale(), 'auth.generic'), values: { email: formText(form, 'email') } };
 }
 
-/** "Annuler et se déconnecter", "Recommencer": ends the challenge (or session) and starts over. */
+/** "Annuler et se déconnecter", "Recommencer": a seller's session ends, and the login starts over. */
 export async function cancelChallengeAction(): Promise<void> {
-  const token = await adminCookieToken();
-  if (token) await revokeAdminSession(await getDb(), token);
-  await clearAdminCookie();
+  const clerk = getClerk();
+  const clerkUserId = await clerk.currentUserId();
+  if (clerkUserId && (await resolveClerkUser(await getDb(), clerkUserId, new Date())).kind === 'super_admin') {
+    await clerk.signOut();
+  }
   redirect('/admin/login');
 }

@@ -32,7 +32,6 @@ export async function insertUser(
     .insert(users)
     .values({
       email: `u${Math.random().toString(36).slice(2)}@example.com`,
-      passwordHash: 'x',
       name: 'Test User',
       ...over,
     })

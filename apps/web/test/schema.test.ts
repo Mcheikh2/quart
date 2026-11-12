@@ -50,7 +50,7 @@ async function seed() {
     .returning();
   const [user] = await db
     .insert(schema.users)
-    .values({ email: 'a@acme.test', passwordHash: 'x', name: 'A', locale: 'fr' })
+    .values({ email: 'a@acme.test', name: 'A', locale: 'fr' })
     .returning();
   const [membership] = await db
     .insert(schema.memberships)
@@ -83,13 +83,12 @@ const schedule = (companyId: string) => ({
 });
 
 describe('data model', () => {
-  it('company scoping: every table except companies, users, sessions and admin_recovery_codes has company_id', () => {
-    expect(tables).toHaveLength(18);
+  it('company scoping: every table except companies, users and sessions has company_id', () => {
+    expect(tables).toHaveLength(17);
     for (const t of tables) {
       const name = getTableName(t);
-      // companies is the tenant itself; users and sessions are not company-owned, and recovery
-      // codes belong to a seller (a super-admin, who has no company)
-      if (['companies', 'users', 'sessions', 'admin_recovery_codes'].includes(name)) continue;
+      // companies is the tenant itself; users and sessions (device keys) are not company-owned
+      if (['companies', 'users', 'sessions'].includes(name)) continue;
       const cols = getTableColumns(t);
       expect(cols, name).toHaveProperty('companyId');
       const col = (cols as Record<string, { notNull: boolean }>).companyId!;

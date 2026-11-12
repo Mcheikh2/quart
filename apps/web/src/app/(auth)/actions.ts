@@ -1,13 +1,16 @@
 'use server';
 
+/**
+ * The sign-in pages' actions. Since Plan 3C the password, the address check and the session are
+ * Clerk's, through Clerk's custom flows in the browser; Plan 3C Task 3 wires these forms to them
+ * (and the company and invite steps to `signUpFlow` / `acceptInviteFlow` for the verified Clerk
+ * user). Until then the three form actions write nothing and answer the generic message, so a form
+ * posted without a Clerk session can't create anything. Logging out ends the Clerk session.
+ */
 import { redirect } from 'next/navigation';
-import { cookies } from 'next/headers';
-import { acceptInviteFlow, loginFlow, signUpFlow, type FlowResult } from '@/server/auth-flows';
-import { revokeSession } from '@/server/auth/sessions';
-import { getDb } from '@/server/db/client';
-import { SESSION_COOKIE } from '@/server/errors';
+import { t } from '@quart/shared';
+import { getClerk } from '@/server/auth/clerk';
 import { getRequestLocale } from '@/server/locale';
-import { clearSessionCookie, setSessionCookie } from '@/server/web-session';
 import type { FormState } from './form-state';
 
 /** Entered values to show again after an error. The password is never one of them. */
@@ -20,30 +23,16 @@ function keep(form: FormData, keys: string[]): Record<string, string> {
   return values;
 }
 
-async function finish(res: FlowResult, form: FormData, keys: string[]): Promise<FormState> {
-  if (!res.ok) return { error: res.error, field: res.field, values: keep(form, keys) };
-  await setSessionCookie(res.token);
-  redirect('/today');
-}
-
-async function context() {
-  return { db: await getDb(), ctx: { locale: await getRequestLocale(), now: new Date() } };
+async function notOnClerkYet(form: FormData, keys: string[]): Promise<FormState> {
+  return { error: t(await getRequestLocale(), 'auth.generic'), values: keep(form, keys) };
 }
 
 export async function signUpAction(_prev: FormState, form: FormData): Promise<FormState> {
-  const { db, ctx } = await context();
-  return finish(await signUpFlow(db, form, ctx), form, [
-    'companyName',
-    'ownerName',
-    'email',
-    'timezone',
-    'locale',
-  ]);
+  return notOnClerkYet(form, ['companyName', 'ownerName', 'email', 'timezone', 'locale']);
 }
 
 export async function loginAction(_prev: FormState, form: FormData): Promise<FormState> {
-  const { db, ctx } = await context();
-  return finish(await loginFlow(db, form, ctx), form, ['email']);
+  return notOnClerkYet(form, ['email']);
 }
 
 export async function acceptInviteAction(
@@ -51,13 +40,10 @@ export async function acceptInviteAction(
   _prev: FormState,
   form: FormData,
 ): Promise<FormState> {
-  const { db, ctx } = await context();
-  return finish(await acceptInviteFlow(db, token, form, ctx), form, ['name']);
+  return notOnClerkYet(form, ['name']);
 }
 
 export async function logoutAction(): Promise<void> {
-  const token = (await cookies()).get(SESSION_COOKIE)?.value;
-  if (token) await revokeSession(await getDb(), token);
-  await clearSessionCookie();
+  await getClerk().signOut();
   redirect('/login');
 }

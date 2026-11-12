@@ -597,7 +597,6 @@ describe('Today board', () => {
         companyName: 'Vide',
         ownerName: 'Seule Personne',
         email: 'seule@example.com',
-        password: 'correct horse battery',
         locale: 'fr',
         timezone: TZ,
         now: NOW,
@@ -917,7 +916,6 @@ describe('Today board', () => {
         .values(
           Array.from({ length: n }, (_, i) => ({
             email: `p${i}.${c.id}@example.com`,
-            passwordHash: 'x',
             name: `Person ${String(i).padStart(3, '0')}`,
           })),
         )

@@ -188,7 +188,7 @@ describe('teams, roles, deactivation', () => {
 
   it('deactivate revokes sessions and stops timer', async () => {
     const s = await seed();
-    const { token } = await createSession(db, s.emp.user.id, { kind: 'web', now: NOW });
+    const { token } = await createSession(db, s.emp.user.id, { kind: 'device', now: NOW });
     expect(await viewerFromToken(db, token, NOW)).not.toBeNull();
     const [project] = await db
       .insert(projects)

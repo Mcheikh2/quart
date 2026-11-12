@@ -4,7 +4,7 @@ import { redirect } from 'next/navigation';
 import { t } from '@quart/shared';
 import { Sheet } from '@/components/Sheet';
 import { cx } from '@/components/cx';
-import { getAdmin } from '@/server/admin/session';
+import { getAdmin } from '@/server/admin/require-admin';
 import { getRequestLocale } from '@/server/locale';
 import auth from '../../(auth)/auth.module.css';
 import { SignInFrame } from '../SignInFrame';

@@ -17,13 +17,11 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DateTime, IANAZone } from 'luxon';
-import { hashPassword } from '../src/server/auth/password';
 import { closeDb, createDb, runMigrations } from '../src/server/db/client';
 import {
   DEMO_COMPANY_NAME,
   DEMO_EMPLOYEE_EMAIL,
   DEMO_OWNER_EMAIL,
-  DEMO_PASSWORD,
   assertSeedTarget,
   seedDemo,
 } from './demo';
@@ -55,11 +53,7 @@ async function main(): Promise<void> {
   try {
     await runMigrations(db);
     const now = new Date();
-    const { day, replaced, objects } = await seedDemo(db, {
-      now,
-      timezone,
-      passwordHash: await hashPassword(DEMO_PASSWORD),
-    });
+    const { day, replaced, objects } = await seedDemo(db, { now, timezone });
     const images = await storeDemoImages(objects);
 
     const local = DateTime.fromJSDate(now, { zone: timezone });
@@ -68,8 +62,10 @@ async function main(): Promise<void> {
       `${replaced ? 'Re-seeded' : 'Seeded'} "${DEMO_COMPANY_NAME}" for ${day}, ${clock} in ${timezone}.`,
       '',
       '  Open      http://localhost:3000/login',
-      `  Owner     ${DEMO_OWNER_EMAIL} / ${DEMO_PASSWORD}`,
-      `  Employee  ${DEMO_EMPLOYEE_EMAIL} / ${DEMO_PASSWORD}`,
+      `  Owner     ${DEMO_OWNER_EMAIL}`,
+      `  Employee  ${DEMO_EMPLOYEE_EMAIL}`,
+      "  Signing in is Clerk's: a Clerk user with one of these addresses, verified, is linked to it",
+      '  at its first sign-in.',
       '',
       images.stored
         ? `${images.written} demo screenshots, each with a placeholder image in local storage.`

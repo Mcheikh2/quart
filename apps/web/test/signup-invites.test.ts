@@ -13,13 +13,12 @@ import { insertCompany, insertMembership, insertUser, viewerFor } from './helper
 
 const T0 = new Date('2026-11-07T10:00:00Z');
 const DAY = 86_400_000;
-const PW = 'correct-horse-battery';
 
 const signUpInput = {
   companyName: 'Acme',
   ownerName: 'Olive Owner',
   email: 'owner@example.com',
-  password: PW,
+  clerkUserId: 'user_olive',
   locale: 'en' as const,
   timezone: 'Africa/Tunis',
   now: T0,
@@ -64,8 +63,8 @@ describe('sign-up and invites', () => {
     };
   }
 
-  const accept = (token: string, now = T0, password = PW) =>
-    acceptInvite(db, { token, name: 'A', password, locale: 'en', now });
+  const accept = (token: string, now = T0, name = 'A') =>
+    acceptInvite(db, { token, name, clerkUserId: 'user_a', locale: 'en', now });
 
   it('normalizeEmail trims and lowercases', () => {
     expect(normalizeEmail('  Foo@Example.COM ')).toBe('foo@example.com');
@@ -87,7 +86,8 @@ describe('sign-up and invites', () => {
     expect(m!.role).toBe('owner');
     expect(m!.companyId).toBe(res.companyId);
     const [u] = await db.select().from(users).where(eq(users.id, res.userId));
-    expect(u!.email).toBe('owner@example.com');
+    // the owner is linked to the Clerk user who signed up
+    expect(u).toMatchObject({ email: 'owner@example.com', clerkUserId: 'user_olive' });
     const sched = await db.select().from(schedules).where(eq(schedules.companyId, res.companyId));
     expect(sched).toHaveLength(1);
     expect(sched[0]).toMatchObject({
@@ -120,7 +120,6 @@ describe('sign-up and invites', () => {
 
   it('sign-up validates input', async () => {
     const bad = [
-      { password: 'short' },
       { companyName: '   ' },
       { ownerName: '' },
       { email: 'not-an-email' },
@@ -146,14 +145,14 @@ describe('sign-up and invites', () => {
     const res = await acceptInvite(db, {
       token: inv.token,
       name: 'Nina New',
-      password: PW,
+      clerkUserId: 'user_nina',
       locale: 'fr',
       now: new Date(T0.getTime() + DAY),
     });
     const [m] = await db.select().from(memberships).where(eq(memberships.id, res.membershipId));
     expect(m).toMatchObject({ role: 'manager', companyId: company.id, userId: res.userId });
     const [u] = await db.select().from(users).where(eq(users.id, res.userId));
-    expect(u).toMatchObject({ email: 'new@example.com', locale: 'fr', name: 'Nina New' });
+    expect(u).toMatchObject({ email: 'new@example.com', locale: 'fr', name: 'Nina New', clerkUserId: 'user_nina' });
     const [row] = await db.select().from(invites).where(eq(invites.id, inv.inviteId));
     expect(row!.acceptedAt).not.toBeNull();
     const actions = (await db.select().from(auditLog)).map((a) => a.action);
@@ -169,11 +168,11 @@ describe('sign-up and invites', () => {
     });
   });
 
-  it('unknown token and weak password are rejected', async () => {
+  it('unknown token and an empty name are rejected', async () => {
     await expect(accept('nope')).rejects.toMatchObject({ code: 'not_found', status: 404 });
     const { viewer } = await ownerViewer();
     const inv = await createInvite(db, viewer, { email: 'a@example.com', role: 'employee', now: T0 });
-    await expect(accept(inv.token, T0, 'short')).rejects.toMatchObject({ code: 'validation' });
+    await expect(accept(inv.token, T0, '  ')).rejects.toMatchObject({ code: 'validation' });
   });
 
   it('accept gives email_taken when the email already has an account; invite stays pending', async () => {

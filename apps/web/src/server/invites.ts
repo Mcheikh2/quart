@@ -2,10 +2,9 @@ import { randomBytes } from 'node:crypto';
 import { and, desc, eq, gt, isNull } from 'drizzle-orm';
 import { t, type Locale } from '@quart/shared';
 import { audit } from '@/server/audit';
-import { hashPassword } from '@/server/auth/password';
 import { hashToken, normalizeEmail } from '@/server/auth/sessions';
 import type { Viewer } from '@/server/auth/viewer';
-import { isValidEmail, MIN_PASSWORD_LENGTH } from '@/server/companies';
+import { isValidEmail } from '@/server/companies';
 import type { Db } from '@/server/db/client';
 import { companies, invites, memberships, users, type Role } from '@/server/db/schema';
 import { AppError, SeatLimitError } from '@/server/errors';
@@ -143,11 +142,11 @@ export async function listPendingInvites(
 
 export async function acceptInvite(
   db: Db,
-  input: { token: string; name: string; password: string; locale: Locale; now: Date },
+  /** `clerkUserId`: the Clerk user accepting (null: linked at their first verified sign-in). */
+  input: { token: string; name: string; clerkUserId?: string | null; locale: Locale; now: Date },
 ): Promise<{ userId: string; membershipId: string }> {
   const name = input.name.trim();
   if (!name) throw new AppError('validation', 422);
-  if (input.password.length < MIN_PASSWORD_LENGTH) throw new AppError('validation', 422);
 
   const [invite] = await db
     .select()
@@ -157,8 +156,6 @@ export async function acceptInvite(
   if (!invite) throw new AppError('not_found', 404);
   if (invite.acceptedAt) throw new AppError('invite_used', 409);
   if (invite.expiresAt.getTime() <= input.now.getTime()) throw new AppError('invite_expired', 409);
-
-  const passwordHash = await hashPassword(input.password);
 
   return db.transaction(async (tx) => {
     const email = normalizeEmail(invite.email);
@@ -179,7 +176,7 @@ export async function acceptInvite(
 
     const [user] = await tx
       .insert(users)
-      .values({ email, passwordHash, name, locale: input.locale })
+      .values({ email, clerkUserId: input.clerkUserId ?? null, name, locale: input.locale })
       .returning({ id: users.id });
     const [membership] = await tx
       .insert(memberships)

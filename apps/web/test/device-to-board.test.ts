@@ -1,16 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { BlockUpload, EntryUpsert } from '@quart/shared';
-import { hashPassword } from '@/server/auth/password';
 import { viewerFromToken } from '@/server/auth/viewer';
 import { getBoard } from '@/server/board';
 import { closeDb, type Db } from '@/server/db/client';
 import { projects } from '@/server/db/schema';
-import { deviceLogin, recordBlocks, upsertEntry } from '@/server/tracking';
+import { issueDeviceKey, recordBlocks, upsertEntry } from '@/server/tracking';
 import { createTestDb } from './helpers/db';
 import { insertCompany, insertMembership, insertUser, viewerFor } from './helpers/factories';
 
-const PASSWORD = 'pw-12345-abc';
 const MIN = 60_000;
 const at = (iso: string) => new Date(iso);
 
@@ -24,30 +22,17 @@ describe('device API to Today board', () => {
     await closeDb(db);
   });
 
-  it('device login, a timer, its blocks: the row, its segments, hours and activity', async () => {
+  it('a device key, a timer, its blocks: the row, its segments, hours and activity', async () => {
     const company = await insertCompany(db, { timezone: 'Africa/Tunis' });
     const owner = await insertMembership(db, company.id, (await insertUser(db, { name: 'Olive Owner' })).id, 'owner');
-    const sara = await insertMembership(
-      db,
-      company.id,
-      (
-        await insertUser(db, {
-          email: 'sara@example.com',
-          name: 'Sara Mansour',
-          passwordHash: await hashPassword(PASSWORD),
-        })
-      ).id,
-      'employee',
-    );
+    const saraUser = await insertUser(db, { email: 'sara@example.com', name: 'Sara Mansour' });
+    const sara = await insertMembership(db, company.id, saraUser.id, 'employee');
     await db.insert(projects).values({ companyId: company.id, name: 'Website' });
 
-    // The desktop app signs in at 09:00 Tunis time and starts the timer on the first project.
+    // The desktop app signs in at 09:00 Tunis time (its Clerk sign-in traded for a device key) and
+    // starts the timer on the first project.
     const t0 = at('2026-11-05T08:00:05Z');
-    const { token, me } = await deviceLogin(
-      db,
-      { email: 'sara@example.com', password: PASSWORD, deviceName: 'Sara laptop', platform: 'windows' },
-      t0,
-    );
+    const { token, me } = await issueDeviceKey(db, saraUser.id, { deviceName: 'Sara laptop', platform: 'windows' }, t0);
     const device = (await viewerFromToken(db, token, t0, { kind: 'device' }))!;
     expect(device.membershipId).toBe(sara.id);
     const id = randomUUID();

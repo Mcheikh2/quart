@@ -5,7 +5,7 @@ import { Icon } from '@/components/Icon';
 import { Sheet } from '@/components/Sheet';
 import { cx } from '@/components/cx';
 import { adminTime } from '@/server/admin/clock';
-import { requireAdmin } from '@/server/admin/session';
+import { ADMIN_SECOND_FACTOR_MAX_MINUTES, requireAdmin } from '@/server/admin/require-admin';
 import { getRequestLocale } from '@/server/locale';
 import auth from '../(auth)/auth.module.css';
 import { signOutAction } from './actions';
@@ -23,6 +23,8 @@ export async function generateMetadata(): Promise<Metadata> {
 export default async function AdminHomePage() {
   const admin = await requireAdmin();
   const locale = await getRequestLocale();
+  // let in until 12 hours after the second factor (it doesn't slide)
+  const until = new Date(admin.secondFactorAt.getTime() + ADMIN_SECOND_FACTOR_MAX_MINUTES * 60_000);
   return (
     <SignInFrame locale={locale}>
       <Sheet as="div" className={cx(auth.sheet, a.narrow)}>
@@ -33,7 +35,7 @@ export default async function AdminHomePage() {
         </p>
         <p className={a.until}>
           <Icon name="hourglass" />
-          {t(locale, 'admin.signedInUntil', { time: adminTime(admin.expiresAt, locale) })}
+          {t(locale, 'admin.signedInUntil', { time: adminTime(until, locale) })}
         </p>
         <form action={signOutAction}>
           <Button type="submit" icon="sign-out">

@@ -2,7 +2,6 @@ import { randomUUID } from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BlockUpload, EntryDto, EntryUpsert, MeResponse } from '@quart/shared';
-import { POST as deviceLoginPOST } from '@/app/api/v1/auth/device-login/route';
 import { POST as blocksPOST } from '@/app/api/v1/blocks/route';
 import { GET as entryGET, PUT as entryPUT } from '@/app/api/v1/entries/[id]/route';
 import { GET as runningGET } from '@/app/api/v1/entries/running/route';
@@ -17,17 +16,16 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { POST as heartbeatPOST } from '@/app/api/v1/heartbeat/route';
 import { GET as meGET } from '@/app/api/v1/me/route';
-import { hashPassword } from '@/server/auth/password';
 import { createSession } from '@/server/auth/sessions';
 import { closeDb, resetDbForTests, setDbForTests, type Db } from '@/server/db/client';
-import { activityBlocks, companies, memberships, presence, projects, sessions, timeEntries } from '@/server/db/schema';
+import { activityBlocks, companies, memberships, presence, projects, sessions, timeEntries, users } from '@/server/db/schema';
 import { MAX_BODY_BYTES, apiRoute, withDevice } from '@/server/http';
+import { issueDeviceKey } from '@/server/tracking';
 import { AppError } from '@/server/errors';
 import { createTestDb } from './helpers/db';
 import { insertCompany, insertMembership, insertUser } from './helpers/factories';
 
 const BASE = 'http://localhost/api/v1';
-const PASSWORD = 'pw-12345';
 const TEN_MIN = 600_000;
 
 function req(
@@ -64,27 +62,21 @@ describe('api routes', () => {
 
   async function account(status: 'active' | 'deactivated' = 'active') {
     const company = await insertCompany(db, { name: 'Atlas' });
-    const user = await insertUser(db, {
-      email: 'sara@example.com',
-      name: 'Sara',
-      passwordHash: await hashPassword(PASSWORD),
-    });
+    const user = await insertUser(db, { email: 'sara@example.com', name: 'Sara', clerkUserId: 'user_sara' });
     const membership = await insertMembership(db, company.id, user.id, 'employee', status);
     const [project] = await db.insert(projects).values({ companyId: company.id, name: 'Website' }).returning();
     return { company, user, membership, project: project! };
   }
 
-  const loginBody = {
-    email: 'sara@example.com',
-    password: PASSWORD,
-    deviceName: 'Sara laptop',
-    platform: 'macos',
-  };
-
+  /**
+   * Sara's device key, as the desktop gets it once its Clerk sign-in is traded for one (Plan 3C
+   * Task 5's device-exchange route; `issueDeviceKey` is what it ends with).
+   */
   async function login(): Promise<{ token: string; me: MeResponse }> {
-    const res = await deviceLoginPOST(req('POST', '/auth/device-login', { body: loginBody }));
-    expect(res.status).toBe(200);
-    return res.json();
+    const [sara] = await db.select({ id: users.id }).from(users).where(eq(users.email, 'sara@example.com'));
+    const res = await issueDeviceKey(db, sara!.id, { deviceName: 'Sara laptop', platform: 'macos' }, new Date());
+    // what crossed the wire as JSON
+    return JSON.parse(JSON.stringify(res)) as { token: string; me: MeResponse };
   }
 
   /** The authenticated endpoints, each called with no body problems. */
@@ -110,7 +102,7 @@ describe('api routes', () => {
     await expectError(basic, 401, 'unauthorized');
   });
 
-  it('device-login returns token and me', async () => {
+  it('a device key and me', async () => {
     const { user, membership, company, project } = await account();
     const { token, me } = await login();
     expect(token).toMatch(/^[A-Za-z0-9_-]{43}$/);
@@ -128,19 +120,6 @@ describe('api routes', () => {
     expect(await res.json()).toEqual(me);
   });
 
-  it('wrong credentials → the same 401 for unknown email and wrong password', async () => {
-    await account();
-    const wrongPassword = await deviceLoginPOST(
-      req('POST', '/auth/device-login', { body: { ...loginBody, password: 'nope-nope' } }),
-    );
-    const unknownEmail = await deviceLoginPOST(
-      req('POST', '/auth/device-login', { body: { ...loginBody, email: 'ghost@example.com' } }),
-    );
-    await expectError(wrongPassword, 401, 'unauthorized');
-    await expectError(unknownEmail, 401, 'unauthorized');
-    expect(await db.select().from(sessions)).toHaveLength(0);
-  });
-
   it("deactivated member's device token → 401", async () => {
     const { membership } = await account();
     const { token } = await login();
@@ -148,25 +127,17 @@ describe('api routes', () => {
     for (const call of authed(token)) await expectError(await call(), 401, 'unauthorized');
   });
 
-  it('a deactivated member cannot device-login and keeps no session', async () => {
-    await account('deactivated');
-    const res = await deviceLoginPOST(req('POST', '/auth/device-login', { body: loginBody }));
-    await expectError(res, 401, 'unauthorized');
-    expect(await db.select().from(sessions)).toHaveLength(0);
-  });
-
-  it("a suspended company's member gets exactly what the desktop maps: 403 {error:company_suspended}", async () => {
+  it("a suspended company's member gets no key: 403 company_suspended, which the desktop maps", async () => {
     const { company } = await account();
     await db.update(companies).set({ status: 'suspended', statusChangedAt: new Date() }).where(eq(companies.id, company.id));
-    const res = await deviceLoginPOST(req('POST', '/auth/device-login', { body: loginBody }));
-    await expectError(res, 403, 'company_suspended');
+    await expect(login()).rejects.toMatchObject({ code: 'company_suspended', status: 403 });
     expect(await db.select().from(sessions)).toHaveLength(0);
   });
 
-  it('a web session token is rejected by the device API', async () => {
+  it('a Clerk session token is no device key', async () => {
     const { user } = await account();
-    const web = await createSession(db, user.id, { kind: 'web', now: new Date() });
-    for (const call of authed(web.token)) await expectError(await call(), 401, 'unauthorized');
+    const clerkToken = 'eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ1c2VyX3NhcmEiLCJzaWQiOiJzZXNzXzEifQ.c2lnbmF0dXJl';
+    for (const call of authed(clerkToken)) await expectError(await call(), 401, 'unauthorized');
     const device = await createSession(db, user.id, { kind: 'device', now: new Date() });
     expect((await meGET(req('GET', '/me', { token: device.token }))).status).toBe(200);
   });
@@ -194,12 +165,7 @@ describe('api routes', () => {
       'validation',
     );
     await expectError(
-      await deviceLoginPOST(req('POST', '/auth/device-login', { body: { email: 'sara@example.com' } })),
-      422,
-      'validation',
-    );
-    await expectError(
-      await deviceLoginPOST(req('POST', '/auth/device-login', { raw: 'not json' })),
+      await heartbeatPOST(req('POST', '/heartbeat', { token, raw: 'not json' })),
       422,
       'validation',
     );
@@ -350,8 +316,8 @@ describe('api routes', () => {
       422,
       'validation',
     );
-    const big = await deviceLoginPOST(
-      req('POST', '/auth/device-login', { raw: JSON.stringify({ ...loginBody, pad: 'x'.repeat(MAX_BODY_BYTES) }) }),
+    const big = await heartbeatPOST(
+      req('POST', '/heartbeat', { token, raw: JSON.stringify({ platform: 'macos', pad: 'x'.repeat(MAX_BODY_BYTES) }) }),
     );
     await expectError(big, 422, 'validation');
     // just under the cap is parsed normally (and the extra key is ignored)

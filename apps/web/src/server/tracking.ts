@@ -1,6 +1,6 @@
 /**
  * Tracking services behind the public `/api/v1` used by the desktop app and the extension:
- * device login, the single timer, 10-minute activity blocks and heartbeats.
+ * device keys, the single timer, 10-minute activity blocks and heartbeats.
  * Every function takes the time as `now`; route handlers pass `new Date()`.
  */
 import { and, eq, gt, inArray, isNull, lt, ne, or } from 'drizzle-orm';
@@ -8,7 +8,6 @@ import {
   BLOCK_SECONDS,
   attributeWorkDay,
   blockBatchSchema,
-  deviceLoginSchema,
   entryUpsertSchema,
   heartbeatSchema,
   idSchema,
@@ -16,15 +15,15 @@ import {
   type BlockRejection,
   type BlockUpload,
   type BlocksUploadResponse,
-  type DeviceLoginRequest,
   type DeviceLoginResponse,
+  type Platform,
   type EntryDto,
   type EntryUpsert,
   type MeResponse,
   type TrackingSettings,
 } from '@quart/shared';
 import type { z } from 'zod';
-import { createSession, loginWithPassword, revokeSession } from '@/server/auth/sessions';
+import { createSession, revokeSession } from '@/server/auth/sessions';
 import { viewerFromToken, type Viewer } from '@/server/auth/viewer';
 import type { Db } from '@/server/db/client';
 import {
@@ -113,25 +112,26 @@ export function bothAllow(viewer: CompanyState, current: CompanyState, endsAt: D
   return frozenAllows(viewer, endsAt) && frozenAllows(current, endsAt);
 }
 
-/* ---------- device login and me ---------- */
+/* ---------- device keys and me ---------- */
 
 /**
- * The same 401 for an unknown email, a wrong password or a deactivated member. A suspended
- * company's member who gave the right password gets 403 `company_suspended` and no token, so the
- * app can say why (spec §5.3a). A read-only company signs in: only its writes are refused.
+ * A device key for a person whose identity is already proven (Plan 3C: by a Clerk session token in
+ * `device-exchange`, or the dev-only key route), with `me`. Unknown, deactivated and seller
+ * accounts get the same 401. A suspended company's member gets 403 `company_suspended` and no key,
+ * so the app can say why (spec §5.3a). A read-only company signs in: only its writes are refused.
  */
-export async function deviceLogin(
+export async function issueDeviceKey(
   db: Db,
-  input: DeviceLoginRequest,
+  userId: string,
+  device: { deviceName: string; platform: Platform },
   now: Date,
 ): Promise<DeviceLoginResponse> {
-  const data = parse(deviceLoginSchema, input);
-  const account = await loginWithPassword(db, data.email, data.password);
-  if (!account) throw new AppError('unauthorized', 401);
-  const { token } = await createSession(db, account.userId, {
+  const [known] = await db.select({ id: users.id }).from(users).where(eq(users.id, userId)).limit(1);
+  if (!known) throw new AppError('unauthorized', 401);
+  const { token } = await createSession(db, userId, {
     kind: 'device',
-    deviceName: data.deviceName,
-    platform: data.platform,
+    deviceName: device.deviceName,
+    platform: device.platform,
     now,
   });
   const viewer = await viewerFromToken(db, token, now, { kind: 'device' });

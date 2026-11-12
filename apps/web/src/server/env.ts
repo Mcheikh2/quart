@@ -6,6 +6,49 @@ export const APP_URL = (process.env.APP_URL ?? 'http://localhost:3000').replace(
 /** The desktop app's default `QUART_SELLER_CONTACT`, so both say the same address in development. */
 const DEV_SELLER_CONTACT = 'contact@quart.app';
 
+/**
+ * Which Clerk Quart talks to: the real one (`live`), or the fake (`fake`, for tests and keyless
+ * local runs, set with `QUART_FAKE_CLERK=1`). Called at first use, by the request proxy and by
+ * instrumentation's `register()`, so a misconfigured server fails at start-up and on every request
+ * rather than half-working.
+ *
+ * - **Production** refuses fake mode, and needs `CLERK_SECRET_KEY`,
+ *   `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` and `CLERK_WEBHOOK_SIGNING_SECRET`. `next build` itself
+ *   runs without them (Next sets `NEXT_PHASE` while building); the server it builds checks them.
+ * - **Development and tests** take fake mode with no keys. Without it, they need the two keys, and
+ *   say so, rather than let Clerk's keyless mode create an application over the network.
+ */
+export type ClerkMode = 'fake' | 'live';
+
+const PRODUCTION_CLERK_KEYS = ['CLERK_SECRET_KEY', 'NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY', 'CLERK_WEBHOOK_SIGNING_SECRET'] as const;
+const DEVELOPMENT_CLERK_KEYS = ['CLERK_SECRET_KEY', 'NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY'] as const;
+
+const missing = (names: readonly string[]) => names.filter((name) => !process.env[name]?.trim());
+
+export function clerkMode(): ClerkMode {
+  const flag = process.env.QUART_FAKE_CLERK?.trim() ?? '';
+  if (flag && flag !== '1') {
+    throw new Error(`QUART_FAKE_CLERK must be unset or exactly QUART_FAKE_CLERK=1 (got "${flag}")`);
+  }
+  const fake = flag === '1';
+  if (process.env.NODE_ENV === 'production') {
+    if (process.env.NEXT_PHASE === 'phase-production-build') return fake ? 'fake' : 'live';
+    if (fake) throw new Error('QUART_FAKE_CLERK=1 is for tests and local runs: production refuses it');
+    const absent = missing(PRODUCTION_CLERK_KEYS);
+    if (absent.length > 0) throw new Error(`${absent.join(', ')} ${absent.length > 1 ? 'are' : 'is'} required in production`);
+    return 'live';
+  }
+  if (fake) return 'fake';
+  const absent = missing(DEVELOPMENT_CLERK_KEYS);
+  if (absent.length > 0) {
+    throw new Error(
+      `No Clerk keys (${absent.join(', ')}): put the development instance's keys in apps/web/.env.local, ` +
+        'or run without Clerk with QUART_FAKE_CLERK=1',
+    );
+  }
+  return 'live';
+}
+
 /** The last unusable value warned about, so development says it once, not on every request. */
 let warnedSellerContact: string | undefined;
 

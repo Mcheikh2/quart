@@ -1,5 +1,3 @@
-export const SESSION_COOKIE = 'quart_session';
-
 export type AppErrorCode =
   | 'unauthorized'
   | 'forbidden'

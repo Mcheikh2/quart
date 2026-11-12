@@ -38,6 +38,7 @@ import {
 } from '../test/fixtures/mockup-day';
 
 export const DEMO_COMPANY_NAME = 'Medina Digital (démo)';
+/** The demo people's password on Clerk (Plan 3C Task 5 creates them there when keys are set). */
 export const DEMO_PASSWORD = 'demo-password-1';
 
 const DOMAIN = 'demo.quart';
@@ -183,13 +184,13 @@ export interface DemoObjects {
 
 /**
  * (Re)creates the demo company with the mockup day for today in `timezone`, as one transaction.
- * The owner and Sara get `passwordHash`; the company schedule covers all seven days so the demo
+ * The company schedule covers all seven days so the demo
  * has late people on a weekend too. The screenshot images are left to `storeDemoImages`
  * (scripts/demo-images.ts), after the commit.
  */
 export async function seedDemo(
   db: Db,
-  opts: { now: Date; timezone: string; passwordHash: string },
+  opts: { now: Date; timezone: string },
 ): Promise<{ day: string; replaced: boolean; ids: MockupIds; objects: DemoObjects }> {
   const day = DateTime.fromJSDate(opts.now, { zone: opts.timezone }).toISODate()!;
   return db.transaction(async (transaction) => {
@@ -205,10 +206,6 @@ export async function seedDemo(
       extra: [LONG_NAME],
     });
     await tx.update(companies).set({ name: DEMO_COMPANY_NAME }).where(eq(companies.id, ids.companyId));
-    await tx
-      .update(users)
-      .set({ passwordHash: opts.passwordHash })
-      .where(inArray(users.email, [DEMO_OWNER_EMAIL, DEMO_EMPLOYEE_EMAIL]));
     await tx
       .update(schedules)
       .set({ weekdays: [1, 2, 3, 4, 5, 6, 7] })
