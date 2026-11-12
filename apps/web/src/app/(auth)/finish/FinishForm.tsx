@@ -6,7 +6,7 @@
  * has it) and with the account's verified address read-only; prefilled from the interrupted
  * sign-up when there is one. The same button as the sign-up: the trial starts here.
  */
-import { useActionState } from 'react';
+import { useActionState, useEffect, useRef } from 'react';
 import { t, type Locale } from '@quart/shared';
 import { Button } from '@/components/Button';
 import { Field } from '@/components/Field';
@@ -45,6 +45,13 @@ export function FinishForm({
   nowIso: string;
 }) {
   const [state, action, pending] = useActionState<FormState, FormData>(completeSignupAction, {});
+  const form = useRef<HTMLFormElement>(null);
+  // after a refused submit, back to the field it was about
+  useEffect(() => {
+    if (!state.error || !state.field) return;
+    const el = form.current?.elements.namedItem(state.field);
+    if (el instanceof HTMLInputElement || el instanceof HTMLSelectElement) el.focus();
+  }, [state]);
   const v = state.values ?? {};
   const err = (name: Parameters<typeof fieldError>[1]) => fieldError(state, name);
   const kept = (name: 'companyName' | 'ownerName') => v[name] ?? draft?.[name] ?? '';
@@ -52,7 +59,7 @@ export function FinishForm({
   const topError = formError(state, ['companyName', 'ownerName', 'timezone']);
 
   return (
-    <form className={s.form} action={action} noValidate>
+    <form ref={form} className={s.form} action={action} noValidate>
       <Field
         id="email"
         label={t(locale, 'auth.finish.email')}

@@ -9,7 +9,7 @@
  * - `InviteAcceptForm`, signed in to Clerk with no Quart user yet: the name only (Clerk has the
  *   password), then the membership, for an account whose VERIFIED address is the invited one.
  */
-import { useActionState, useRef, useState, type FormEvent } from 'react';
+import { useActionState, useEffect, useRef, useState, type FormEvent } from 'react';
 import { t, type Locale } from '@quart/shared';
 import { Button } from '@/components/Button';
 import { Field } from '@/components/Field';
@@ -113,8 +113,15 @@ export function InviteAcceptForm({
 }) {
   const [state, action, pending] = useActionState<FormState, FormData>(boundAction, {});
   const topError = formError(state, ['name']);
+  const form = useRef<HTMLFormElement>(null);
+  // after a refused name, back to it
+  useEffect(() => {
+    if (state.field !== 'name') return;
+    const el = form.current?.elements.namedItem('name');
+    if (el instanceof HTMLInputElement) el.focus();
+  }, [state]);
   return (
-    <form className={s.form} action={action} noValidate>
+    <form ref={form} className={s.form} action={action} noValidate>
       <Field
         id="name"
         name="name"

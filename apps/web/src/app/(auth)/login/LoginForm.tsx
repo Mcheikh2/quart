@@ -101,8 +101,10 @@ export function LoginForm({
     setPending(false);
     if (res.ok) return navigate('/', { reload: true });
     const screen: FlowScreen = step === 'backup' ? 'backupCode' : step === 'email' ? 'emailCode' : 'totp';
-    // the digits stay, so a typo shows; the focus goes back to the field
-    show(clerkErrorMessage(res.error, screen, locale), 'code');
+    // the digits stay, so a typo shows; the focus goes back to the field (not a locked one)
+    const shown = clerkErrorMessage(res.error, screen, locale);
+    if (shown.locked) setError(shown);
+    else show(shown, 'code');
   }
 
   async function restart() {
@@ -165,7 +167,7 @@ export function LoginForm({
       <h1 className={s.title}>
         {t(locale, byEmail ? 'auth.verify.title' : backup ? 'admin.verify.recoveryTitle' : 'admin.verify.title')}
       </h1>
-      <p className={s.lede}>
+      <p className={cx(s.lede, byEmail && s.ledeEmail)}>
         {byEmail
           ? bold(t(locale, 'auth.verify.lede', { email: '{email}' }), { email })
           : backup

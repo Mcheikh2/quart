@@ -98,7 +98,7 @@ export function ResetForm({ locale }: { locale: Locale }) {
   return (
     <>
       <h1 className={s.title}>{t(locale, 'auth.reset.title')}</h1>
-      {email ? <p className={s.lede}>{bold(t(locale, 'auth.reset.lede', { email: '{email}' }), { email })}</p> : null}
+      {email ? <p className={cx(s.lede, s.ledeEmail)}>{bold(t(locale, 'auth.reset.lede', { email: '{email}' }), { email })}</p> : null}
       <form ref={form} className={s.form} onSubmit={onSubmit} noValidate>
         <Field
           id="code"

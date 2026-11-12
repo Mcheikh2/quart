@@ -61,6 +61,14 @@ Without the demo data, sign up at `/signup`. The app does not migrate on startup
 
   Its sessions are an unsigned cookie anyone could forge, so fake mode answers loopback requests only (a `Host` of `localhost`, `127.0.0.1` or `[::1]`; anything else, or no `Host`, gets 403), and production refuses it whatever else is set. The `Host` header is the client's word, though: binding the server to `127.0.0.1` (`-H`) is what actually keeps others out.
 
+  The sign-in screens work end to end in fake mode: a dev-only route, `POST /api/dev/fake-clerk` (a 404 outside `next dev` with `QUART_FAKE_CLERK=1` on a loopback host), plays Clerk's part.
+  - Every Quart user is an account there, with the demo password `demo-password-1` (so `owner@demo.quart` signs in after `seed:demo`); sign-ups made on the screens are accounts too, until the server restarts.
+  - Email codes (sign-up, reset) are written to the dev mail outbox (`MAIL_OUTBOX_DIR`) and printed in the server log.
+  - `QUART_FAKE_CLERK_TOTP=sara@demo.quart` (comma-separated addresses) gives those accounts the authenticator: its code is always `424242`, and the backup codes are `k7mp3xq2`, `4hdwtn8c`, `r9vb2kzt`, `m3qx8wfa` and `p6jt4ncy` (each works once).
+  - Five wrong passwords or codes lock the account for an hour; a password in the fake's breach list (`password1234`, for one) is refused.
+
+  Every page is sent with a strict, nonce-based Content-Security-Policy (`apps/web/src/server/csp.ts`): scripts run only with the response's nonce, and only Clerk's hosts are allowed besides this origin (none in fake mode).
+
 ### Seller area (`/admin`)
 
 Quart's own team works at `/admin`. Since Plan 3C its accounts are Clerk users too: a seller is a Quart super-admin with no membership, whose Clerk account has the authenticator app on, and who passed a second factor in the last 12 hours. Anyone else is sent to `/admin/login`; a customer never opens `/admin`, and a seller never opens the dashboard or the desktop API. The command that makes seller accounts (`superadmin:grant`) and the seller's sign-in screens on Clerk come with Plan 3C Task 4.

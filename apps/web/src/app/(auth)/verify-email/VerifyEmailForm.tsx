@@ -12,6 +12,7 @@ import { startTransition, useEffect, useRef, useState, type FormEvent } from 're
 import { t, type Locale } from '@quart/shared';
 import { Button } from '@/components/Button';
 import { Field } from '@/components/Field';
+import { cx } from '@/components/cx';
 import { acceptInviteAction, completeSignupAction } from '../actions';
 import { clerkErrorMessage, clockTime, type ShownError } from '../clerk-errors';
 import { useFlows, useNavigate } from '../clerk-flows';
@@ -111,7 +112,7 @@ export function VerifyEmailForm({ locale, invite }: { locale: Locale; invite?: V
   return (
     <>
       <h1 className={s.title}>{t(locale, 'auth.verify.title')}</h1>
-      {email ? <p className={s.lede}>{bold(t(locale, 'auth.verify.lede', { email: '{email}' }), { email })}</p> : null}
+      {email ? <p className={cx(s.lede, s.ledeEmail)}>{bold(t(locale, 'auth.verify.lede', { email: '{email}' }), { email })}</p> : null}
       <form ref={form} className={s.form} onSubmit={onSubmit} noValidate>
         <Field
           id="code"

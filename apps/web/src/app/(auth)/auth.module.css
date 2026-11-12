@@ -45,6 +45,13 @@
   color: var(--ink);
   font-weight: 600;
 }
+/* a lede naming an address: the address stays on one line where the sheet has room (never broken
+   at its hyphen) */
+@media (min-width: 481px) {
+  .ledeEmail b {
+    white-space: nowrap;
+  }
+}
 
 /* Fields are 36 px and the submit 44 px here, as on the seller's sign-in. */
 .form {
