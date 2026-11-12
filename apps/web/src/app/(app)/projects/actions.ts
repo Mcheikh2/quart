@@ -10,10 +10,9 @@ function done(res: { error?: string }): ActionState {
 }
 
 export async function createProjectAction(form: FormData): Promise<ActionState> {
-  const name = text(form, 'name');
   const res = await runAction(
     async ({ db, viewer }) => {
-      await createProject(db, viewer, name);
+      await createProject(db, viewer, text(form, 'name'));
       revalidatePath('/projects');
     },
     { validation: 'projects.error.name' },
@@ -23,11 +22,9 @@ export async function createProjectAction(form: FormData): Promise<ActionState> 
 
 /** Adding a task closes the add-task row again (the page is shown without ?addTask). */
 export async function addTaskAction(form: FormData): Promise<ActionState> {
-  const projectId = text(form, 'projectId');
-  const name = text(form, 'name');
   const res = await runAction(
     async ({ db, viewer }) => {
-      await createTask(db, viewer, projectId, name);
+      await createTask(db, viewer, text(form, 'projectId'), text(form, 'name'));
     },
     { validation: 'projects.error.name' },
   );
@@ -37,18 +34,16 @@ export async function addTaskAction(form: FormData): Promise<ActionState> {
 }
 
 export async function archiveProjectAction(form: FormData): Promise<ActionState> {
-  const projectId = text(form, 'projectId');
   const res = await runAction(async ({ db, viewer, now }) => {
-    await archiveProject(db, viewer, projectId, now);
+    await archiveProject(db, viewer, text(form, 'projectId'), now);
     revalidatePath('/projects');
   });
   return done(res);
 }
 
 export async function archiveTaskAction(form: FormData): Promise<ActionState> {
-  const taskId = text(form, 'taskId');
   const res = await runAction(async ({ db, viewer, now }) => {
-    await archiveTask(db, viewer, taskId, now);
+    await archiveTask(db, viewer, text(form, 'taskId'), now);
     revalidatePath('/projects');
   });
   return done(res);

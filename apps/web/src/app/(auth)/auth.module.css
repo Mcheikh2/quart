@@ -98,6 +98,14 @@
   align-self: start;
   margin-top: 5px;
 }
+/* with a line icon (the lock) in place of the triangle: a 16 px column, in vermilion */
+.problem[data-icon='line'] {
+  grid-template-columns: 16px minmax(0, 1fr);
+}
+.problem[data-icon='line'] .problemMark {
+  margin-top: 1px;
+  color: var(--verm);
+}
 
 /* the invitation: who is invited, as what */
 .facts {

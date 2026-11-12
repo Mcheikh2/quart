@@ -261,6 +261,43 @@ describe('the seat limit on invites', () => {
       vi.unstubAllEnvs();
     }
   });
+
+  it('SELLER_CONTACT_EMAIL must be one plain address: production refuses anything else, development warns and uses its default', async () => {
+    const { sellerContactEmail } = await import('@/server/env');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    // a typo, two addresses, a display name, mailto headers, a space inside
+    const bad = [
+      'ventes@quart',
+      'ventes@quart.tn, contact@quart.tn',
+      'Ventes <ventes@quart.tn>',
+      'ventes@quart.tn?subject=Bonjour',
+      'ventes@quart.tn&cc=x@y.z',
+      'ventes;x@quart.tn',
+      'ven tes@quart.tn',
+      '"ventes"@quart.tn',
+    ];
+    try {
+      for (const value of bad) {
+        vi.stubEnv('NODE_ENV', 'production');
+        vi.stubEnv('SELLER_CONTACT_EMAIL', value);
+        expect(() => sellerContactEmail(), value).toThrow(/SELLER_CONTACT_EMAIL/);
+        vi.stubEnv('NODE_ENV', 'development');
+        expect(sellerContactEmail(), value).toBe('contact@quart.app');
+      }
+      // one warning per bad value, however often it is read, naming the variable
+      expect(sellerContactEmail()).toBe('contact@quart.app');
+      expect(warn).toHaveBeenCalledTimes(bad.length);
+      expect(String(warn.mock.calls[0]![0])).toMatch(/SELLER_CONTACT_EMAIL/);
+      // a plain address still passes, in both
+      vi.stubEnv('SELLER_CONTACT_EMAIL', 'ventes@quart.tn');
+      expect(sellerContactEmail()).toBe('ventes@quart.tn');
+      vi.stubEnv('NODE_ENV', 'production');
+      expect(sellerContactEmail()).toBe('ventes@quart.tn');
+    } finally {
+      vi.unstubAllEnvs();
+      warn.mockRestore();
+    }
+  });
 });
 
 const LOCK = /^select .+ from "companies" where "companies"\."id" = \$1 for update$/;

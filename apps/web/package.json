@@ -12,6 +12,7 @@
     "typecheck": "tsc --noEmit",
     "db:generate": "drizzle-kit generate",
     "seed:demo": "tsx scripts/seed-demo.ts",
+    "superadmin:create": "tsx scripts/superadmin-create.ts",
     "db:migrate": "tsx scripts/migrate.ts",
     "simulate:device": "tsx scripts/simulate-device.ts"
   },
@@ -25,7 +26,9 @@
     "drizzle-orm": "^0.45.4",
     "luxon": "^3.7.2",
     "next": "16.4.5",
+    "otpauth": "^9.6.0",
     "postgres": "^4.1.0",
+    "qrcode": "^1.5.4",
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "zod": "^4.6.7"
@@ -33,6 +36,7 @@
   "devDependencies": {
     "@types/luxon": "^3.7.6",
     "@types/node": "^20",
+    "@types/qrcode": "^1.5.6",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "drizzle-kit": "^0.31.11",

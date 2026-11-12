@@ -32,9 +32,10 @@ export interface Viewer {
 }
 
 /**
- * The viewer behind a session token, or null for an unknown, expired or deactivated one.
+ * The customer behind a session token, or null for an unknown, expired or deactivated one.
  * With `opts.kind`, a session of another kind is also null, so a device token cannot open
- * the dashboard and a web cookie cannot drive the device API.
+ * the dashboard and a web cookie cannot drive the device API. A seller's `admin` session is
+ * never a customer, whatever is asked, and neither is a super-admin (who has no company anyway).
  */
 export async function viewerFromToken(
   db: Db,
@@ -70,6 +71,7 @@ export async function viewerFromToken(
     .limit(1);
 
   if (!row) return null;
+  if (row.kind === 'admin' || row.isSuperAdmin) return null;
   if (opts.kind && row.kind !== opts.kind) return null;
   if (row.expiresAt.getTime() <= now.getTime()) return null;
   if (row.membershipStatus !== 'active') return null;

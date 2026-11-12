@@ -46,6 +46,27 @@ Demo logins (password `demo-password-1` for both):
 
 Without the demo data, sign up at `/signup`. The app does not migrate on startup, so on a fresh database run `pnpm --filter @quart/web db:migrate` once first (`seed:demo` does it for you). Invitation emails are not sent yet: the invite link is shown on the Team page and written to the dev mail outbox (`MAIL_OUTBOX_DIR`, default `.mail-outbox`).
 
+### Environment
+
+`apps/web/.env.example` lists every variable with a comment. Two matter before going live:
+
+- `SELLER_CONTACT_EMAIL`: the seller's address, shown to a suspended company and in the seat-limit message. Required in production, and it must be one plain address.
+- `ADMIN_TOTP_KEY`: encrypts the sellers' two-step verification secrets. 32 random bytes, base64 (`openssl rand -base64 32`). Required in production; development uses a fixed key and says so. Keep it safe and keep it the same: a new key means every seller sets up two-step verification again (a backup code still signs them in).
+
+### Seller area (`/admin`)
+
+Quart's own team works at `/admin`, with its own sign-in, separate from the customers'. Seller accounts are made from the command line only (it asks for the password twice, without showing it):
+
+```sh
+pnpm --filter @quart/web superadmin:create -- --email seller@quart.app --name "Yassine Amri"
+```
+
+Then sign in at `/admin/login`. The first sign-in sets up two-step verification: scan the QR code with an authenticator app (Google Authenticator, Microsoft Authenticator, 1Password...), type a code, and keep the ten backup codes it shows once. Every later sign-in asks for the password, then a 6-digit code or a backup code.
+
+- A seller session lasts 12 hours and doesn't extend itself. It lives in its own cookie, sent only to `/admin`; a customer session never opens `/admin`, and a seller's never opens the dashboard or the desktop API. A seller can't sign in at the customer `/login`.
+- After 5 failed passwords or codes for one address in 15 minutes, that address is blocked until the oldest of them is 15 minutes old; the page says until when.
+- Every sign-in and failed sign-in is in the audit log.
+
 Other commands:
 
 ```sh

@@ -28,37 +28,34 @@ function refused(res: { error: string; contact?: MessageLink }): InviteResult {
 }
 
 export async function inviteAction(form: FormData): Promise<InviteResult> {
-  const email = text(form, 'email');
-  const role = invitable(text(form, 'role'));
   const res = await runAction(
     async ({ db, viewer, now }) => {
-      const invite = await createInvite(db, viewer, { email, role, now });
+      const email = text(form, 'email');
+      const invite = await createInvite(db, viewer, { email, role: invitable(text(form, 'role')), now });
       revalidatePath('/team');
-      return invite;
+      return { url: invite.url, email: email.trim().toLowerCase() };
     },
     { validation: 'team.error.email' },
   );
   if (res.error !== undefined) return refused(res);
-  return { ok: true, email: email.trim().toLowerCase(), url: res.value.url, days: INVITE_DAYS, reissued: false };
+  return { ok: true, email: res.value.email, url: res.value.url, days: INVITE_DAYS, reissued: false };
 }
 
 /** A pending invite's link cannot be shown again (only a hash is stored), so this issues a new one. */
 export async function reissueInviteAction(inviteId: string): Promise<InviteResult> {
-  let email = '';
   const res = await runAction(async ({ db, viewer, now }) => {
     const pending = (await listPendingInvites(db, viewer, now)).find((i) => i.id === inviteId);
     if (!pending) throw new AppError('not_found', 404);
-    email = pending.email;
     const invite = await createInvite(db, viewer, {
       email: pending.email,
       role: invitable(pending.role),
       now,
     });
     revalidatePath('/team');
-    return invite;
+    return { url: invite.url, email: pending.email };
   });
   if (res.error !== undefined) return refused(res);
-  return { ok: true, email, url: res.value.url, days: INVITE_DAYS, reissued: true };
+  return { ok: true, email: res.value.email, url: res.value.url, days: INVITE_DAYS, reissued: true };
 }
 
 export async function changeRoleAction(membershipId: string, role: string): Promise<ActionState> {
@@ -71,10 +68,9 @@ export async function changeRoleAction(membershipId: string, role: string): Prom
 }
 
 export async function deactivateAction(form: FormData): Promise<ActionState> {
-  const id = text(form, 'membershipId');
   const res = await runAction(
     async ({ db, viewer, now }) => {
-      await deactivateMember(db, viewer, id, now);
+      await deactivateMember(db, viewer, text(form, 'membershipId'), now);
     },
     { validation: 'team.error.selfDeactivate' },
   );
@@ -84,10 +80,9 @@ export async function deactivateAction(form: FormData): Promise<ActionState> {
 }
 
 export async function createTeamAction(form: FormData): Promise<ActionState> {
-  const name = text(form, 'name');
   const res = await runAction(
     async ({ db, viewer }) => {
-      await createTeam(db, viewer, name);
+      await createTeam(db, viewer, text(form, 'name'));
       revalidatePath('/team');
     },
     { validation: 'team.error.teamName' },
@@ -96,11 +91,12 @@ export async function createTeamAction(form: FormData): Promise<ActionState> {
 }
 
 export async function saveTeamAction(form: FormData): Promise<ActionState> {
-  const teamId = text(form, 'teamId');
-  const managers = form.getAll('managers').filter((v): v is string => typeof v === 'string');
-  const members = form.getAll('members').filter((v): v is string => typeof v === 'string');
   const res = await runAction(async ({ db, viewer }) => {
-    await setTeamComposition(db, viewer, teamId, { managerIds: managers, memberIds: members });
+    const ids = (key: string) => form.getAll(key).filter((v): v is string => typeof v === 'string');
+    await setTeamComposition(db, viewer, text(form, 'teamId'), {
+      managerIds: ids('managers'),
+      memberIds: ids('members'),
+    });
   });
   if (res.error !== undefined) return { error: res.error };
   revalidatePath('/team');

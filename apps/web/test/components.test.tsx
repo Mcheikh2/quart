@@ -153,6 +153,13 @@ describe('Field', () => {
     expect(hidden?.body).toMatch(/position:\s*absolute/);
   });
 
+  it('puts an end control inside the box, after the input (a show-password toggle)', () => {
+    const out = html(
+      <Field label="Mot de passe" type="password" end={<button type="button" aria-label="Afficher le mot de passe" />} />,
+    );
+    expect(out).toMatch(/<input[^>]*type="password"[^>]*\/><button type="button" aria-label="Afficher le mot de passe"><\/button><\/span>/);
+  });
+
   it('keeps a given id and shows the icon', () => {
     const out = html(<Field label="Rechercher" id="q" icon="search" type="search" />);
     expect(attr(tags(out, 'input')[0]!, 'id')).toBe('q');
@@ -478,6 +485,11 @@ describe('Icon', () => {
     'mail',
     'plus',
     'sign-out',
+    'key',
+    'eye',
+    'eye-off',
+    'copy',
+    'phone',
   ];
 
   it('draws every icon of the set, decorative unless labelled', () => {

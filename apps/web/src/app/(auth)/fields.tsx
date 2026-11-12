@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { Icon } from '@/components/Icon';
+import { Icon, type IconName } from '@/components/Icon';
 import type { FieldName } from '@/server/auth-flows';
 import type { FormState } from './form-state';
 import s from './auth.module.css';
@@ -15,13 +15,24 @@ export function formError(state: FormState, rendered: FieldName[]): string | und
 }
 
 /**
- * A problem with the whole form or the link: a vermilion wash with the triangle. `alert` makes it
- * a live region, for an error that appears after a submit.
+ * A problem with the whole form or the link: a vermilion wash with the triangle (or another icon,
+ * such as the lock for a locked sign-in). `alert` makes it a live region, for an error that
+ * appears after a submit; `id` lets a field point at it (`aria-describedby`).
  */
-export function Problem({ children, alert = false }: { children: ReactNode; alert?: boolean }) {
+export function Problem({
+  children,
+  alert = false,
+  icon = 'triangle',
+  id,
+}: {
+  children: ReactNode;
+  alert?: boolean;
+  icon?: IconName;
+  id?: string;
+}) {
   return (
-    <p className={s.problem} role={alert ? 'alert' : undefined}>
-      <Icon name="triangle" className={s.problemMark} />
+    <p id={id} className={s.problem} role={alert ? 'alert' : undefined} data-icon={icon === 'triangle' ? undefined : 'line'}>
+      <Icon name={icon} className={s.problemMark} />
       <span>{children}</span>
     </p>
   );

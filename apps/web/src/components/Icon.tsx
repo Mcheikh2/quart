@@ -90,6 +90,41 @@ const DRAWINGS = {
   plus: line(<path d="M12 5.5v13M5.5 12h13" />),
   /** Log out: a door frame, and an arrow leaving it. */
   'sign-out': line(<path d="M14 4.5H7a1.5 1.5 0 0 0-1.5 1.5v12A1.5 1.5 0 0 0 7 19.5h7M11 12h9M17 9l3 3-3 3" />),
+  /** A password, a backup code. */
+  key: line(
+    <>
+      <circle cx="8" cy="15" r="3.5" />
+      <path d="M10.5 12.5l8-8M15.5 7.5l2.5 2.5M17 6l2 2" />
+    </>,
+  ),
+  /** Show a hidden value. */
+  eye: line(
+    <>
+      <path d="M3 12s3.3-6 9-6 9 6 9 6-3.3 6-9 6-9-6-9-6z" />
+      <circle cx="12" cy="12" r="2.5" />
+    </>,
+  ),
+  /** Hide it again. */
+  'eye-off': line(
+    <>
+      <path d="M4 4l16 16" />
+      <path d="M9.9 6.3A9 9 0 0 1 12 6c5.7 0 9 6 9 6a15 15 0 0 1-2.6 3.3M6.5 7.9A15 15 0 0 0 3 12s3.3 6 9 6a8.6 8.6 0 0 0 3.6-.8" />
+      <path d="M10.2 10.3a2.5 2.5 0 0 0 3.5 3.5" />
+    </>,
+  ),
+  copy: line(
+    <>
+      <rect x="8.5" y="8.5" width="11" height="11" rx="2" />
+      <path d="M15.5 8.5V6a1.5 1.5 0 0 0-1.5-1.5H6A1.5 1.5 0 0 0 4.5 6v8A1.5 1.5 0 0 0 6 15.5h2.5" />
+    </>,
+  ),
+  /** The authenticator app, on a phone. */
+  phone: line(
+    <>
+      <rect x="7" y="3.5" width="10" height="17" rx="2" />
+      <path d="M11 17.5h2" />
+    </>,
+  ),
 } satisfies Record<string, Drawing>;
 
 export type IconName = keyof typeof DRAWINGS;

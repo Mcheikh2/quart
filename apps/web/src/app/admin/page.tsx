@@ -1,0 +1,46 @@
+import type { Metadata } from 'next';
+import { t } from '@quart/shared';
+import { Button } from '@/components/Button';
+import { Icon } from '@/components/Icon';
+import { Sheet } from '@/components/Sheet';
+import { cx } from '@/components/cx';
+import { adminTime } from '@/server/admin/clock';
+import { requireAdmin } from '@/server/admin/session';
+import { getRequestLocale } from '@/server/locale';
+import auth from '../(auth)/auth.module.css';
+import { signOutAction } from './actions';
+import { SignInFrame } from './SignInFrame';
+import a from './admin.module.css';
+
+export async function generateMetadata(): Promise<Metadata> {
+  return { title: t(await getRequestLocale(), 'admin.area') };
+}
+
+/**
+ * Where a seller lands once signed in. Until the companies list exists (Task 11; Task 13 turns
+ * this page into a redirect to it), it says who is signed in, until when, and offers to sign out.
+ */
+export default async function AdminHomePage() {
+  const admin = await requireAdmin();
+  const locale = await getRequestLocale();
+  return (
+    <SignInFrame locale={locale}>
+      <Sheet as="div" className={cx(auth.sheet, a.narrow)}>
+        <h1 className={auth.title}>{t(locale, 'admin.area')}</h1>
+        <p className={a.who}>
+          <b>{admin.name}</b>
+          <span>{admin.email}</span>
+        </p>
+        <p className={a.until}>
+          <Icon name="hourglass" />
+          {t(locale, 'admin.signedInUntil', { time: adminTime(admin.expiresAt, locale) })}
+        </p>
+        <form action={signOutAction}>
+          <Button type="submit" icon="sign-out">
+            {t(locale, 'admin.signOut')}
+          </Button>
+        </form>
+      </Sheet>
+    </SignInFrame>
+  );
+}

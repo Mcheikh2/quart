@@ -1,0 +1,339 @@
+/* The seller's sign-in (docs/design/admin-screens.html, "signin" and "twofa"), on top of the
+   customer sign-in family in (auth)/auth.module.css. Tokens only. */
+
+/* ---------- the brand: wordmark and "Vendeur" ---------- */
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.signInBrand {
+  margin: 0 0 22px;
+}
+.tag {
+  display: inline-block;
+  padding: 0 6px;
+  border-radius: var(--r-tag);
+  box-shadow: inset 0 0 0 1px var(--cobalt);
+  color: var(--cobalt-d);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+/* ---------- the column of sheets ---------- */
+.main {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  max-width: 600px;
+}
+.narrow {
+  width: 400px;
+  max-width: 100%;
+}
+.wide {
+  width: 600px;
+  max-width: 100%;
+}
+
+/* the sign-in password: the show/hide toggle at the end of the box */
+.reveal {
+  display: inline-flex;
+  flex: none;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-tag);
+  background: none;
+  color: var(--steel);
+  cursor: pointer;
+}
+.reveal:hover,
+.reveal[aria-pressed='true'] {
+  color: var(--ink);
+}
+
+/* ---------- two-step: the step bar ---------- */
+.steps {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 12px;
+  color: var(--steel);
+  font-size: 12px;
+  line-height: 16px;
+}
+.steps span {
+  margin-right: 6px;
+}
+.steps i {
+  width: 28px;
+  height: 3px;
+  border-radius: var(--r-bar);
+  background: var(--rule);
+}
+.steps i.on {
+  background: var(--cobalt);
+}
+
+/* ---------- setup: the QR code and the key ---------- */
+.qrRow {
+  display: grid;
+  grid-template-columns: 176px minmax(0, 1fr);
+  gap: 24px;
+  align-items: start;
+  margin-top: 20px;
+  padding: 18px 0;
+  border-top: 1px solid var(--rule);
+  border-bottom: 1px solid var(--rule);
+}
+.qr {
+  display: block;
+  width: 176px;
+  height: 176px;
+  padding: 7px;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-ctl);
+  background: var(--paper);
+}
+.qr img {
+  display: block;
+  width: 160px;
+  height: 160px;
+  image-rendering: pixelated;
+}
+
+/* a numbered sub-step: "1 Scannez…", "2 Entrez…" */
+.stepHead {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  gap: 10px;
+  align-items: start;
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 20px;
+}
+.stepNote {
+  display: block;
+  margin-top: 2px;
+  color: var(--steel);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 17px;
+}
+.stepNo {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: var(--r-tag);
+  box-shadow: inset 0 0 0 1px var(--rule2);
+  font-size: 12px;
+  font-weight: 650;
+  font-stretch: var(--w-num);
+  font-variant-numeric: tabular-nums;
+}
+.indent {
+  padding-left: 30px;
+}
+.keyLabel {
+  margin: 16px 0 0;
+  color: var(--steel);
+  font-size: 12px;
+  line-height: 17px;
+}
+.secret {
+  display: grid;
+  grid-template-columns: repeat(4, auto);
+  justify-content: start;
+  gap: 2px 12px;
+  margin: 6px 0 4px;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 22px;
+  letter-spacing: 0.08em;
+  font-stretch: var(--w-num);
+  font-variant-numeric: tabular-nums;
+}
+.copy {
+  margin-left: -8px;
+}
+
+/* ---------- setup and verify: the big code field ---------- */
+.confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 18px;
+}
+.codeLine {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.codeLine .code {
+  width: 200px;
+}
+.codeLine button {
+  --ctl: 44px;
+  padding: 0 18px;
+  font-size: 14px;
+}
+.code {
+  --ctl: 44px;
+}
+.code input {
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  font-stretch: var(--w-num);
+  font-variant-numeric: tabular-nums;
+}
+.code input::placeholder {
+  font-weight: 500;
+}
+.recovery input {
+  font-size: 18px;
+  letter-spacing: 0.06em;
+}
+
+/* "Utiliser un code de secours": a ghost button under the main one */
+.swap {
+  align-self: flex-start;
+  margin: -4px 0 0 -8px;
+}
+
+/* the small print at the foot of a two-step sheet, with its way out */
+.fine {
+  margin: 18px 0 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--rule);
+  color: var(--steel);
+  font-size: 12px;
+  line-height: 17px;
+}
+.inlineLink {
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-tag);
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.inlineLink:hover {
+  color: var(--cobalt-d);
+}
+
+/* ---------- the recovery codes ---------- */
+.codes {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  margin: 20px 0 0;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-ctl);
+  list-style: none;
+}
+.codes li {
+  padding: 9px 16px;
+  border-top: 1px solid var(--rule);
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 20px;
+  letter-spacing: 0.06em;
+  font-stretch: var(--w-num);
+  font-variant-numeric: tabular-nums;
+}
+.codes li:nth-child(-n + 2) {
+  border-top: 0;
+}
+.codes li:nth-child(odd) {
+  border-right: 1px solid var(--rule);
+}
+.codeActions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-top: 14px;
+}
+/* "Rangez-les hors de cet ordinateur…": a quiet note on frost */
+.note {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  gap: 8px;
+  margin: 14px 0 0;
+  padding: 9px 12px;
+  border-radius: var(--r-ctl);
+  background: var(--frost);
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 19px;
+}
+.note svg {
+  margin-top: 1px;
+  color: var(--steel);
+}
+/* "J'ai noté mes codes": the one way on, a 44 px full-width primary link (a.done outranks the
+   kit's .button, whichever stylesheet loads first) */
+a.done {
+  --ctl: 44px;
+  width: 100%;
+  margin-top: 16px;
+  font-size: 15px;
+}
+
+/* the seller, signed in (until the companies list arrives) */
+.who {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 20px 0 0;
+  padding-top: 16px;
+  border-top: 1px solid var(--rule);
+}
+.who b {
+  font-weight: 600;
+}
+.who span {
+  color: var(--steel);
+  font-size: 13px;
+}
+.until {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0 18px;
+  color: var(--steel);
+  font-size: 13px;
+}
+
+.visuallyHidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (max-width: 560px) {
+  .qrRow {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: start;
+  }
+  .indent {
+    padding-left: 0;
+  }
+  .codeLine .code {
+    flex: 1;
+    width: auto;
+  }
+}

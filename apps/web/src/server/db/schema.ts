@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm';
 import {
+  bigint,
   boolean,
   check,
   date,
@@ -32,7 +33,11 @@ export const BILLING_PERIODS = ['monthly', 'yearly'] as const;
 export const ENTRY_SOURCES = ['desktop', 'extension', 'manual'] as const;
 export const MEMBERSHIP_STATUSES = ['active', 'deactivated'] as const;
 export const SCHEDULE_SCOPES = ['company', 'team', 'member'] as const;
-export const SESSION_KINDS = ['web', 'device'] as const;
+/**
+ * `web` and `device` are customer sessions (the dashboard cookie, the desktop app's token);
+ * `admin` is a seller's, behind its own cookie, and never opens the customer side (Plan 3).
+ */
+export const SESSION_KINDS = ['web', 'device', 'admin'] as const;
 export const USAGE_KINDS = ['app', 'domain'] as const;
 export const LOCALES = ['fr', 'en'] as const;
 /**
@@ -133,6 +138,15 @@ export const users = pgTable(
     locale: localeEnum('locale').notNull().default('fr'),
     timezone: text('timezone'),
     isSuperAdmin: boolean('is_super_admin').notNull().default(false),
+    /**
+     * A super-admin's TOTP secret, AES-256-GCM under ADMIN_TOTP_KEY with the user id as
+     * associated data: `iv.tag.ciphertext`, each base64url (server/admin/totp.ts). Set when setup
+     * starts; it only counts once `totp_enabled_at` is set.
+     */
+    totpSecretEnc: text('totp_secret_enc'),
+    totpEnabledAt: ts('totp_enabled_at'),
+    /** The last 30-second step a code was accepted for; a code must be for a later one (no replay). */
+    totpLastStep: bigint('totp_last_step', { mode: 'number' }),
     createdAt: createdAt(),
   },
   (t) => [check('users_email_lowercase', sql`${t.email} = lower(${t.email})`)],
@@ -337,6 +351,11 @@ export const sessions = pgTable(
     platform: text('platform'),
     lastSeenAt: ts('last_seen_at').notNull().defaultNow(),
     expiresAt: ts('expires_at').notNull(),
+    /**
+     * `admin` sessions only: when the seller's second step (a TOTP or recovery code) passed. Null
+     * is a 10-minute challenge after the password, which opens nothing but the second step.
+     */
+    mfaVerifiedAt: ts('mfa_verified_at'),
     createdAt: createdAt(),
   },
   (t) => [index('sessions_user_id_idx').on(t.userId)],
@@ -499,17 +518,45 @@ export const presence = pgTable(
   ],
 );
 
-export const auditLog = pgTable('audit_log', {
-  id: id(),
-  // null for super-admin actions that are not tied to a company
-  companyId: uuid('company_id').references(() => companies.id, { onDelete: 'restrict' }),
-  actorUserId: uuid('actor_user_id').references(() => users.id, { onDelete: 'restrict' }),
-  action: text('action').notNull(),
-  targetType: text('target_type'),
-  targetId: text('target_id'),
-  meta: jsonb('meta'),
-  createdAt: createdAt(),
-});
+/**
+ * A super-admin's one-time recovery codes: sha256 of each code (they are random, 40 bits, so a
+ * plain hash is enough), never the code itself. `used_at` is set when one is spent.
+ */
+export const adminRecoveryCodes = pgTable(
+  'admin_recovery_codes',
+  {
+    id: id(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    codeHash: text('code_hash').notNull().unique(),
+    usedAt: ts('used_at'),
+    createdAt: createdAt(),
+  },
+  (t) => [index('admin_recovery_codes_user_id_idx').on(t.userId)],
+);
+
+export const auditLog = pgTable(
+  'audit_log',
+  {
+    id: id(),
+    // null for super-admin actions that are not tied to a company
+    companyId: uuid('company_id').references(() => companies.id, { onDelete: 'restrict' }),
+    // null for a failed seller sign-in with an address that is no seller's
+    actorUserId: uuid('actor_user_id').references(() => users.id, { onDelete: 'restrict' }),
+    action: text('action').notNull(),
+    targetType: text('target_type'),
+    targetId: text('target_id'),
+    meta: jsonb('meta'),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    // the seller sign-in lock counts recent failures for one address (server/admin/auth.ts)
+    index('audit_log_admin_signin_failed_idx')
+      .on(sql`(${t.meta} ->> 'email')`, t.createdAt)
+      .where(sql`${t.action} = 'admin.signin_failed'`),
+  ],
+);
 
 /* ---------- row types ---------- */
 
@@ -530,3 +577,4 @@ export type AppUsage = typeof appUsage.$inferSelect;
 export type Screenshot = typeof screenshots.$inferSelect;
 export type Presence = typeof presence.$inferSelect;
 export type AuditLogEntry = typeof auditLog.$inferSelect;
+export type AdminRecoveryCode = typeof adminRecoveryCodes.$inferSelect;

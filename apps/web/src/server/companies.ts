@@ -6,15 +6,14 @@ import { hashPassword } from '@/server/auth/password';
 import { normalizeEmail } from '@/server/auth/sessions';
 import type { Db } from '@/server/db/client';
 import { companies, memberships, schedules, users } from '@/server/db/schema';
+import { isValidEmail } from '@/server/email';
 import { AppError } from '@/server/errors';
+
+export { isValidEmail };
 
 export const TRIAL_DAYS = 14;
 export const MIN_PASSWORD_LENGTH = 10;
 const DAY_MS = 86_400_000;
-
-export function isValidEmail(email: string): boolean {
-  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
-}
 
 export interface SignUpInput {
   companyName: string;

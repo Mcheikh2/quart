@@ -1,4 +1,4 @@
-import { useId, type InputHTMLAttributes } from 'react';
+import { useId, type InputHTMLAttributes, type ReactNode } from 'react';
 import { cx } from './cx';
 import { Icon, type IconName } from './Icon';
 import s from './Field.module.css';
@@ -13,6 +13,8 @@ export interface FieldProps extends InputHTMLAttributes<HTMLInputElement> {
   icon?: IconName;
   /** Keep the label for assistive tech only, where the context names the box (a search box). */
   labelHidden?: boolean;
+  /** A control at the end of the box, after the input (a "show password" toggle, for instance). */
+  end?: ReactNode;
 }
 
 /**
@@ -20,7 +22,7 @@ export interface FieldProps extends InputHTMLAttributes<HTMLInputElement> {
  * (`aria-describedby`), and an error sets `aria-invalid`. `className` styles the wrapper (label,
  * box and messages: set its width there); every other prop goes to the `<input>`.
  */
-export function Field({ label, hint, error, icon, labelHidden, id, className, ...input }: FieldProps) {
+export function Field({ label, hint, error, icon, labelHidden, end, id, className, ...input }: FieldProps) {
   const auto = useId();
   const inputId = id ?? auto;
   const hintId = hint ? `${inputId}-hint` : undefined;
@@ -40,6 +42,7 @@ export function Field({ label, hint, error, icon, labelHidden, id, className, ..
           aria-invalid={error ? true : input['aria-invalid']}
           aria-describedby={describedBy}
         />
+        {end}
       </span>
       {hint && (
         <p id={hintId} className={s.hint}>
