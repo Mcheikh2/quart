@@ -340,8 +340,10 @@ describe('auth forms keep their fields', () => {
   });
 
   it('invite: name and password, and the button names the company', () => {
-    const markup = html(<InviteForm locale="fr" company="Medina Digital" action={async () => ({})} />);
+    const markup = html(<InviteForm locale="fr" company="Medina Digital" token="tok" email="rami.saidi@medinadigital.tn" />);
     expect(controls(markup).map((c) => c.name)).toEqual(['name', 'password']);
     expect(markup).toContain(`>${t('fr', 'auth.invite.submit', { company: 'Medina Digital' })}</button>`);
+    // Clerk's bot check has its slot under the button (the sign-up forms only)
+    expect(markup).toMatch(/<\/button><div id="clerk-captcha"[^>]*><\/div><\/form>/);
   });
 });

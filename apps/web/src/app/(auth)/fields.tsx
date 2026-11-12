@@ -24,14 +24,24 @@ export function Problem({
   alert = false,
   icon = 'triangle',
   id,
+  tone = 'problem',
 }: {
   children: ReactNode;
   alert?: boolean;
   icon?: IconName;
   id?: string;
+  /** `neutral`: a note, not a problem (a code resent; "Terminer"'s note): frost and ink, a status. */
+  tone?: 'problem' | 'neutral';
 }) {
+  const neutral = tone === 'neutral';
   return (
-    <p id={id} className={s.problem} role={alert ? 'alert' : undefined} data-icon={icon === 'triangle' ? undefined : 'line'}>
+    <p
+      id={id}
+      className={s.problem}
+      role={alert ? (neutral ? 'status' : 'alert') : undefined}
+      data-icon={icon === 'triangle' ? undefined : 'line'}
+      data-tone={neutral ? 'neutral' : undefined}
+    >
       <Icon name={icon} className={s.problemMark} />
       <span>{children}</span>
     </p>

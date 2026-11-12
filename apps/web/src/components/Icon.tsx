@@ -125,6 +125,14 @@ const DRAWINGS = {
       <path d="M11 17.5h2" />
     </>,
   ),
+  /** Other people: an invitation, someone else's company. */
+  users: line(
+    <>
+      <circle cx="9" cy="9" r="3.2" />
+      <path d="M3.5 19c.6-3 2.8-4.6 5.5-4.6s4.9 1.6 5.5 4.6" />
+      <path d="M15.5 6.3a3 3 0 0 1 0 5.6M17.5 14.7c1.5.6 2.6 2 3 4.3" />
+    </>,
+  ),
 } satisfies Record<string, Drawing>;
 
 export type IconName = keyof typeof DRAWINGS;

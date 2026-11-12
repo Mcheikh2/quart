@@ -8,16 +8,19 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 
-// The real actions open the database; the form only needs what a failed log-in hands back.
-const actions = vi.hoisted(() => ({
-  loginAction: vi.fn(async (_prev: unknown, form: FormData) => ({
-    error: 'E-mail ou mot de passe incorrect.',
-    field: 'password' as const,
-    values: { email: String(form.get('email') ?? '') },
-  })),
-  logoutAction: vi.fn(async () => {}),
-}));
+// The real actions open the database; the menu only needs its sign-out.
+const actions = vi.hoisted(() => ({ logoutAction: vi.fn(async () => {}) }));
 vi.mock('@/app/(auth)/actions', () => actions);
+
+// Clerk's side of the log-in (clerk-flows.dom.test.tsx covers the rest): a refused password.
+const flows = vi.hoisted(() => ({
+  signIn: {
+    state: vi.fn(async () => null),
+    password: vi.fn(async () => ({ ok: false as const, error: { code: 'form_password_incorrect' } })),
+  },
+  signOut: vi.fn(async () => {}),
+}));
+vi.mock('@/app/(auth)/clerk-flows', () => ({ useFlows: () => flows, useNavigate: () => vi.fn() }));
 
 import { AccountMenu } from '@/app/(app)/AccountMenu';
 import { LoginForm } from '@/app/(auth)/login/LoginForm';
@@ -98,9 +101,10 @@ describe('LoginForm', () => {
     await act(async () => {
       submit.focus();
       submit.click();
+      await new Promise((r) => setTimeout(r, 5));
     });
 
-    expect(actions.loginAction).toHaveBeenCalledOnce();
+    expect(flows.signIn.password).toHaveBeenCalledOnce();
     expect(byId('password-error').textContent).toBe('E-mail ou mot de passe incorrect.');
     expect(document.activeElement).toBe(password);
     expect(password.value).toBe('');

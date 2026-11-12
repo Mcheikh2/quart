@@ -189,12 +189,16 @@ describe('the seller pages', () => {
     const { default: config } = await import('../next.config');
     const rules = await config.headers!();
     const admin = rules.find((r) => r.source === '/admin/:path*');
-    expect(admin?.headers).toEqual(
-      expect.arrayContaining([
-        { key: 'X-Frame-Options', value: 'DENY' },
-        { key: 'Content-Security-Policy', value: "frame-ancestors 'none'" },
-      ]),
-    );
+    expect(admin?.headers).toEqual(expect.arrayContaining([{ key: 'X-Frame-Options', value: 'DENY' }]));
+    // frame-ancestors 'none' is in the one Content-Security-Policy the request proxy sends
+    expect(admin?.headers.some((h) => h.key.toLowerCase() === 'content-security-policy')).toBe(false);
+    vi.stubEnv('QUART_FAKE_CLERK', '1');
+    const { default: proxy } = await import('@/proxy');
+    const { NextRequest } = await import('next/server');
+    for (const path of ['/admin', '/admin/login', '/admin/companies']) {
+      const res = await proxy(new NextRequest(`http://127.0.0.1:3200${path}`, { headers: { host: '127.0.0.1:3200' } }), {} as never);
+      expect(res?.headers.get('content-security-policy')).toMatch(/(^|; )frame-ancestors 'none'(;|$)/);
+    }
   });
 });
 

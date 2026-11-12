@@ -1,4 +1,5 @@
 import { NextResponse, type NextFetchEvent, type NextMiddleware, type NextRequest } from 'next/server';
+import { contentSecurityPolicy, frontendApiFromPublishableKey, newNonce, type CspMode } from '@/server/csp';
 import { clerkMode } from '@/server/env';
 import { isLoopbackHost } from '@/server/loopback';
 
@@ -10,9 +11,31 @@ import { isLoopbackHost } from '@/server/loopback';
  * anyone else); `clerkMode()` throws first in production when fake mode is on or a key is
  * missing, so every request fails rather than run half-configured.
  *
+ * Every response it lets through carries the strict, nonce-based Content-Security-Policy
+ * (`server/csp.ts`), with a new nonce each time. The nonce also goes on to the page in the request's
+ * own headers (`content-security-policy`, where Next finds it for its scripts, and `x-nonce`, where
+ * Clerk's provider does).
+ *
  * Clerk's code is imported on the first request that needs it, so fake mode never loads it.
  */
 let clerk: Promise<NextMiddleware> | undefined;
+
+/** Lets the request through with a fresh nonce and the policy for `mode`. */
+function withContentSecurityPolicy(req: NextRequest, mode: CspMode): NextResponse {
+  const nonce = newNonce();
+  const policy = contentSecurityPolicy({
+    nonce,
+    mode,
+    frontendApi: mode === 'live' ? frontendApiFromPublishableKey(process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY) : null,
+    dev: process.env.NODE_ENV === 'development',
+  });
+  const headers = new Headers(req.headers);
+  headers.set('x-nonce', nonce);
+  headers.set('content-security-policy', policy);
+  const res = NextResponse.next({ request: { headers } });
+  res.headers.set('content-security-policy', policy);
+  return res;
+}
 
 export default async function proxy(req: NextRequest, event: NextFetchEvent) {
   if (clerkMode() === 'fake') {
@@ -23,9 +46,12 @@ export default async function proxy(req: NextRequest, event: NextFetchEvent) {
     if (!isLoopbackHost(req.headers.get('host'))) {
       return new NextResponse('Fake Clerk mode answers loopback requests only.', { status: 403 });
     }
-    return NextResponse.next();
+    return withContentSecurityPolicy(req, 'fake');
   }
-  clerk ??= import('@clerk/nextjs/server').then(({ clerkMiddleware }) => clerkMiddleware());
+  // Clerk adds its own request headers (for `auth()`) to the ones this response hands on.
+  clerk ??= import('@clerk/nextjs/server').then(({ clerkMiddleware }) =>
+    clerkMiddleware(async (_auth, request) => withContentSecurityPolicy(request, 'live')),
+  );
   return (await clerk)(req, event);
 }
 

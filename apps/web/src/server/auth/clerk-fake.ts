@@ -161,6 +161,20 @@ export class FakeClerk implements ClerkSeam {
     return { sessionId: session.sessionId };
   }
 
+  /**
+   * Ends a session, as Clerk's `signOutOfOtherSessions` or a sign-out elsewhere would (fake mode's
+   * dev route: its cookie stops counting at once).
+   */
+  endSession(sessionId: string): void {
+    this.endedSessions.add(sessionId);
+    if (this.current?.sessionId === sessionId) this.current = null;
+  }
+
+  /** Whether a session has been ended (signed out, or ended by a password reset). */
+  isEnded(sessionId: string): boolean {
+    return this.endedSessions.has(sessionId);
+  }
+
   /** A session token as Clerk's frontend would hand it to the desktop (`azp` = its origin). */
   issueSessionToken(opts: { userId: string; sessionId: string; azp: string; ttlMs?: number }): string {
     const token = `fake_jwt_${randomBytes(16).toString('base64url')}`;

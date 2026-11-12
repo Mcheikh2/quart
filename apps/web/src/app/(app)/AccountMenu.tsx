@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef } from 'react';
-import { logoutAction } from '../(auth)/actions';
+import { LogoutButton } from '../(auth)/flow-ui';
 import s from './shell.module.css';
 
 interface Props {
@@ -63,11 +63,8 @@ export function AccountMenu({ initials, name, company, label, logout }: Props) {
             <span>{company}</span>
           </p>
         </div>
-        <form action={logoutAction}>
-          <button type="submit" className={s.item}>
-            {logout}
-          </button>
-        </form>
+        {/* signs out through Clerk in the browser (the form posts the server action without JS) */}
+        <LogoutButton className={s.item}>{logout}</LogoutButton>
       </div>
     </details>
   );

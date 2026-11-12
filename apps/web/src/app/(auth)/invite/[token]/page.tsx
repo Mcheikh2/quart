@@ -1,13 +1,19 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { t, type Locale, type MessageKey } from '@quart/shared';
+import { t, type Locale } from '@quart/shared';
 import { Sheet } from '@/components/Sheet';
+import { currentClerkAccount } from '@/server/auth/clerk-home';
+import { signupOwnerNameFrom } from '@/server/auth/clerk-types';
+import { clerkUser } from '@/server/auth/clerk-users';
+import { normalizeEmail } from '@/server/auth/sessions';
 import { getDb } from '@/server/db/client';
 import { previewInvite } from '@/server/invites';
 import { getRequestLocale } from '@/server/locale';
 import { acceptInviteAction } from '../../actions';
 import { Problem, bold } from '../../fields';
-import { InviteForm } from './InviteForm';
+import { SignOutLine } from '../../flow-ui';
+import { InviteAcceptForm, InviteForm } from './InviteForm';
+import { InviteSheet } from './InviteSheet';
 import { longDate } from './long-date';
 import s from '../../auth.module.css';
 
@@ -32,30 +38,62 @@ function LoginLine({ locale }: { locale: Locale }) {
   );
 }
 
+/**
+ * An invitation link (spec §5.1). Valid and signed out: the sign-up for the invited address
+ * (`InviteForm`, then the email code). Signed in to Clerk with no Quart user: join, if the
+ * account's VERIFIED address is the invited one; another address, or an account that already
+ * belongs to a company, is told so (and can sign out). Expired, used and unknown links as before.
+ */
 export default async function InvitePage({ params }: { params: Promise<{ token: string }> }) {
   const { token } = await params;
   const locale = await getRequestLocale();
-  const invite = await previewInvite(await getDb(), token, new Date());
+  const now = new Date();
+  const invite = await previewInvite(await getDb(), token, now);
 
   if (invite.state === 'valid') {
-    const lede = t(locale, 'auth.invite.lede', { inviter: '{inviter}', company: '{company}' });
+    const sheet = (children: React.ReactNode) => (
+      <InviteSheet locale={locale} inviter={invite.inviterName} company={invite.companyName} email={invite.email} role={invite.role}>
+        {children}
+      </InviteSheet>
+    );
+    const account = await currentClerkAccount(now);
+    if (!account) {
+      return (
+        <>
+          {sheet(<InviteForm locale={locale} company={invite.companyName} token={token} email={invite.email} />)}
+          <LoginLine locale={locale} />
+        </>
+      );
+    }
+
+    const info = account.resolved.kind === 'no_user' ? await clerkUser(account.clerkUserId, now) : null;
+    const matches = Boolean(info?.emailVerified && info.primaryEmail && normalizeEmail(info.primaryEmail) === invite.email);
+    const problem =
+      account.resolved.kind !== 'no_user'
+        ? t(locale, 'auth.error.alreadyMember')
+        : !info?.emailVerified
+          ? t(locale, 'auth.error.emailUnverified')
+          : !matches
+            ? t(locale, 'auth.error.inviteWrongEmail', { email: invite.email })
+            : null;
     return (
-      <Sheet as="div" className={s.sheet}>
-        <h1 className={s.title}>{t(locale, 'auth.invite.title')}</h1>
-        <p className={s.lede}>{bold(lede, { inviter: invite.inviterName, company: invite.companyName })}</p>
-        <dl className={s.facts}>
-          <div>
-            <dt>{t(locale, 'auth.invite.email')}</dt>
-            <dd>{invite.email}</dd>
-          </div>
-          <div>
-            <dt>{t(locale, 'auth.invite.role')}</dt>
-            <dd>{t(locale, `role.${invite.role}` as MessageKey)}</dd>
-          </div>
-        </dl>
-        <InviteForm locale={locale} company={invite.companyName} action={acceptInviteAction.bind(null, token)} />
-        <p className={s.fine}>{t(locale, 'auth.invite.trust')}</p>
-      </Sheet>
+      <>
+        {sheet(
+          problem ? (
+            <div className={s.notice}>
+              <Problem>{problem}</Problem>
+            </div>
+          ) : (
+            <InviteAcceptForm
+              locale={locale}
+              company={invite.companyName}
+              name={signupOwnerNameFrom(info?.unsafeMetadata) ?? info?.name ?? ''}
+              action={acceptInviteAction.bind(null, token)}
+            />
+          ),
+        )}
+        <SignOutLine question={t(locale, 'auth.invite.otherAccount')} label={t(locale, 'auth.finish.logout')} />
+      </>
     );
   }
 

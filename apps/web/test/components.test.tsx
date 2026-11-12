@@ -490,6 +490,7 @@ describe('Icon', () => {
     'eye-off',
     'copy',
     'phone',
+    'users',
   ];
 
   it('draws every icon of the set, decorative unless labelled', () => {

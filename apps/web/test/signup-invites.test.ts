@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { and, eq } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { ClerkUserInfo } from '@/server/auth/clerk';
 import { normalizeEmail } from '@/server/auth/sessions';
 import { signUpCompany } from '@/server/companies';
 import { acceptInvite, createInvite } from '@/server/invites';
@@ -63,8 +64,19 @@ describe('sign-up and invites', () => {
     };
   }
 
-  const accept = (token: string, now = T0, name = 'A') =>
-    acceptInvite(db, { token, name, clerkUserId: 'user_a', locale: 'en', now });
+  /** The Clerk user who accepts: by default, one whose VERIFIED primary address is `email`. */
+  const clerkUser = (email: string | null, over: Partial<ClerkUserInfo> = {}): ClerkUserInfo => ({
+    id: 'user_a',
+    primaryEmail: email,
+    emailVerified: true,
+    name: '',
+    totpEnabled: false,
+    unsafeMetadata: {},
+    ...over,
+  });
+
+  const accept = (token: string, now = T0, name = 'A', email = 'a@example.com') =>
+    acceptInvite(db, { token, name, clerkUser: clerkUser(email), locale: 'en', now });
 
   it('normalizeEmail trims and lowercases', () => {
     expect(normalizeEmail('  Foo@Example.COM ')).toBe('foo@example.com');
@@ -145,7 +157,8 @@ describe('sign-up and invites', () => {
     const res = await acceptInvite(db, {
       token: inv.token,
       name: 'Nina New',
-      clerkUserId: 'user_nina',
+      // Clerk keeps the address as typed; the invite's is normalised
+      clerkUser: clerkUser(' New@Example.COM ', { id: 'user_nina' }),
       locale: 'fr',
       now: new Date(T0.getTime() + DAY),
     });
@@ -157,7 +170,7 @@ describe('sign-up and invites', () => {
     expect(row!.acceptedAt).not.toBeNull();
     const actions = (await db.select().from(auditLog)).map((a) => a.action);
     expect(actions).toEqual(expect.arrayContaining(['invite.created', 'invite.accepted']));
-    await expect(accept(inv.token)).rejects.toMatchObject({ code: 'invite_used' });
+    await expect(accept(inv.token, T0, 'A', 'new@example.com')).rejects.toMatchObject({ code: 'invite_used' });
   });
 
   it('expired invite', async () => {
@@ -183,7 +196,7 @@ describe('sign-up and invites', () => {
       role: 'employee',
       now: T0,
     });
-    await expect(accept(inv.token)).rejects.toMatchObject({ code: 'email_taken' });
+    await expect(accept(inv.token, T0, 'A', 'taken@example.com')).rejects.toMatchObject({ code: 'email_taken' });
     const [row] = await db.select().from(invites).where(eq(invites.id, inv.inviteId));
     expect(row!.acceptedAt).toBeNull();
   });
@@ -241,5 +254,132 @@ describe('sign-up and invites', () => {
     const { viewer } = await ownerViewer({ locale: 'en' });
     await createInvite(db, viewer, { email: 'a@example.com', role: 'employee', now: T0 });
     expect(mails()[0]!.subject).toBe('Olive Owner invited you to join Acme on Quart');
+  });
+
+  /* Plan 3C: only the invited address, verified by Clerk, accepts. */
+  describe('invite: who may accept, by their Clerk account', () => {
+    async function pending(email = 'rami.saidi@medinadigital.tn') {
+      const { viewer, company } = await ownerViewer();
+      return { company, ...(await createInvite(db, viewer, { email, role: 'employee', now: T0 })) };
+    }
+    const nothingWritten = async (inviteId: string) => {
+      const [row] = await db.select().from(invites).where(eq(invites.id, inviteId));
+      expect(row!.acceptedAt).toBeNull();
+      expect(await db.select().from(users).where(eq(users.email, 'rami.saidi@medinadigital.tn'))).toEqual([]);
+    };
+
+    it('invite: unverified email refused', async () => {
+      const inv = await pending();
+      await expect(
+        acceptInvite(db, {
+          token: inv.token,
+          name: 'Rami Saidi',
+          clerkUser: clerkUser('rami.saidi@medinadigital.tn', { id: 'user_rami', emailVerified: false }),
+          locale: 'fr',
+          now: T0,
+        }),
+      ).rejects.toMatchObject({ code: 'email_unverified', status: 403 });
+      // no address at all is no better
+      await expect(
+        acceptInvite(db, { token: inv.token, name: 'Rami', clerkUser: clerkUser(null, { id: 'user_rami' }), locale: 'fr', now: T0 }),
+      ).rejects.toMatchObject({ code: 'email_unverified' });
+      await nothingWritten(inv.inviteId);
+    });
+
+    it('invite: different verified email refused (any signed-in account holding the link is not enough)', async () => {
+      const inv = await pending();
+      for (const other of ['someone@else.tn', 'rami.saidi@medinadigital.tn.evil.example', 'rami.saidi+x@medinadigital.tn']) {
+        await expect(
+          acceptInvite(db, { token: inv.token, name: 'Rami', clerkUser: clerkUser(other, { id: 'user_other' }), locale: 'fr', now: T0 }),
+        ).rejects.toMatchObject({ code: 'invite_wrong_email', status: 403 });
+      }
+      await nothingWritten(inv.inviteId);
+    });
+
+    it('invite: an address changed in Clerk after the invite no longer matches', async () => {
+      const inv = await pending();
+      // the person was invited as rami.saidi@…, then made another address primary in Clerk
+      const now = clerkUser('rami@perso.tn', { id: 'user_rami' });
+      await expect(
+        acceptInvite(db, { token: inv.token, name: 'Rami', clerkUser: now, locale: 'fr', now: T0 }),
+      ).rejects.toMatchObject({ code: 'invite_wrong_email' });
+      await nothingWritten(inv.inviteId);
+    });
+
+    it('invite: member of another company refused', async () => {
+      const inv = await pending();
+      const other = await insertCompany(db, { name: 'Carthage Studio' });
+      const rami = await insertUser(db, { email: 'rami.saidi@medinadigital.tn', clerkUserId: 'user_rami' });
+      await insertMembership(db, other.id, rami.id, 'employee');
+      await expect(
+        acceptInvite(db, {
+          token: inv.token,
+          name: 'Rami',
+          clerkUser: clerkUser('rami.saidi@medinadigital.tn', { id: 'user_rami' }),
+          locale: 'fr',
+          now: T0,
+        }),
+      ).rejects.toMatchObject({ code: 'already_member', status: 409 });
+      const [row] = await db.select().from(invites).where(eq(invites.id, inv.inviteId));
+      expect(row!.acceptedAt).toBeNull();
+      expect(await db.select().from(memberships).where(eq(memberships.userId, rami.id))).toHaveLength(1);
+    });
+
+    it('a Clerk account already linked to another Quart user gets already_member, not a 500', async () => {
+      const inv = await pending();
+      // the Clerk account is linked to a different Quart user (another address, another company)
+      const other = await insertCompany(db, { name: 'Carthage Studio' });
+      const linked = await insertUser(db, { email: 'old@carthage.tn', clerkUserId: 'user_rami' });
+      await insertMembership(db, other.id, linked.id, 'employee');
+      await expect(
+        acceptInvite(db, {
+          token: inv.token,
+          name: 'Rami',
+          clerkUser: clerkUser('rami.saidi@medinadigital.tn', { id: 'user_rami' }),
+          locale: 'fr',
+          now: T0,
+        }),
+      ).rejects.toMatchObject({ code: 'already_member', status: 409 });
+      await nothingWritten(inv.inviteId);
+    });
+
+    it('invite: matching verified email accepted, case and spaces aside, and linked to that Clerk user', async () => {
+      const inv = await pending();
+      const res = await acceptInvite(db, {
+        token: inv.token,
+        name: ' Rami Saidi ',
+        clerkUser: clerkUser('  Rami.Saidi@MedinaDigital.TN ', { id: 'user_rami' }),
+        locale: 'fr',
+        now: T0,
+      });
+      const [u] = await db.select().from(users).where(eq(users.id, res.userId));
+      expect(u).toMatchObject({ email: 'rami.saidi@medinadigital.tn', clerkUserId: 'user_rami', name: 'Rami Saidi' });
+      const [m] = await db.select().from(memberships).where(eq(memberships.id, res.membershipId));
+      expect(m).toMatchObject({ companyId: inv.company.id, role: 'employee', status: 'active' });
+    });
+
+    it('accepts by the invite id too (a signed-in account whose address has a pending invite), with the same checks', async () => {
+      const inv = await pending();
+      await expect(
+        acceptInvite(db, { inviteId: inv.inviteId, name: 'Rami', clerkUser: clerkUser('x@y.tn', { id: 'user_x' }), locale: 'fr', now: T0 }),
+      ).rejects.toMatchObject({ code: 'invite_wrong_email' });
+      await expect(
+        acceptInvite(db, {
+          inviteId: '00000000-0000-4000-8000-000000000000',
+          name: 'Rami',
+          clerkUser: clerkUser('rami.saidi@medinadigital.tn', { id: 'user_rami' }),
+          locale: 'fr',
+          now: T0,
+        }),
+      ).rejects.toMatchObject({ code: 'not_found' });
+      const res = await acceptInvite(db, {
+        inviteId: inv.inviteId,
+        name: 'Rami',
+        clerkUser: clerkUser('rami.saidi@medinadigital.tn', { id: 'user_rami' }),
+        locale: 'fr',
+        now: T0,
+      });
+      expect(res.userId).toBeTruthy();
+    });
   });
 });

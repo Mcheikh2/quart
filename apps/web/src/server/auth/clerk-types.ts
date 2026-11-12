@@ -137,3 +137,16 @@ export function signupDraftFrom(meta: Record<string, unknown> | null | undefined
   const locale = meta?.locale === 'fr' || meta?.locale === 'en' ? meta.locale : null;
   return { companyName: name, timezone, locale };
 }
+
+const MAX_PERSON_NAME = 200;
+
+/**
+ * The name typed in Quart's sign-up or invitation form, which the browser leaves in the Clerk
+ * sign-up's `unsafeMetadata.ownerName` next to the draft (Plan 3C Task 3), so "Terminer la création
+ * de votre entreprise" can bring it back. Clerk's own first and last name stay unset, so the Clerk
+ * instance needs no name fields. A draft like the others: shown again, validated on submit.
+ */
+export function signupOwnerNameFrom(meta: Record<string, unknown> | null | undefined): string | null {
+  const name = typeof meta?.ownerName === 'string' ? meta.ownerName.trim() : '';
+  return name && name.length <= MAX_PERSON_NAME ? name : null;
+}

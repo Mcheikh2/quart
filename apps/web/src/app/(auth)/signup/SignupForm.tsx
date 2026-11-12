@@ -1,19 +1,26 @@
 'use client';
 
-import { useActionState } from 'react';
+/**
+ * The sign-up on Clerk (Plan 3C Task 3): the approved form, now creating a Clerk sign-up with the
+ * email and password, its company fields kept in the sign-up's `unsafeMetadata` (`companyName`,
+ * `ownerName`, `timezone`, `locale`), then the email code (`/verify-email`). Nothing is created in
+ * Quart until the code is right. Clerk's bot check renders under the button (`#clerk-captcha`).
+ * "Modifier l'e-mail" comes back here with `edit`, and everything typed before (but the password)
+ * is put back.
+ */
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { t, type Locale } from '@quart/shared';
 import { Button } from '@/components/Button';
 import { Field } from '@/components/Field';
 import { Segmented } from '@/components/Segmented';
-import type { FieldName } from '@/server/auth-flows';
-import { signUpAction } from '../actions';
-import { Problem, fieldError, formError } from '../fields';
-import type { FormState } from '../form-state';
+import { isValidEmail } from '@/server/email';
+import { clerkErrorMessage } from '../clerk-errors';
+import { useFlows, useNavigate } from '../clerk-flows';
+import { Problem } from '../fields';
+import { ClerkCaptcha, useRefocus } from '../flow-ui';
 import { TimezoneField } from './TimezoneField';
 import { DEFAULT_ZONE } from './timezones';
 import s from '../auth.module.css';
-
-const SIGNUP_FIELDS: FieldName[] = ['companyName', 'ownerName', 'email', 'password', 'timezone'];
 
 /** Each language in its own name, whatever the page's language. */
 const LANGUAGES = [
@@ -21,21 +28,116 @@ const LANGUAGES = [
   { value: 'en', label: 'English' },
 ];
 
-export function SignupForm({ locale, nowIso }: { locale: Locale; nowIso: string }) {
-  const [state, action, pending] = useActionState<FormState, FormData>(signUpAction, {});
-  const v = state.values ?? {};
-  const err = (name: Parameters<typeof fieldError>[1]) => fieldError(state, name);
-  const choice = v.locale === 'fr' || v.locale === 'en' ? v.locale : locale;
-  const topError = formError(state, SIGNUP_FIELDS);
+export const MIN_PASSWORD = 10;
+
+type Field = 'companyName' | 'ownerName' | 'email' | 'password' | 'timezone';
+interface Shown {
+  message: string;
+  field?: Field;
+}
+
+/** Whether the browser knows the zone (the server checks again when the company is made). */
+export function isZone(zone: string): boolean {
+  if (!zone) return false;
+  try {
+    new Intl.DateTimeFormat('en', { timeZone: zone });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const text = (form: HTMLFormElement, name: string) => {
+  const v = new FormData(form).get(name);
+  return typeof v === 'string' ? v : '';
+};
+
+export function SignupForm({ locale, nowIso, edit = false }: { locale: Locale; nowIso: string; edit?: boolean }) {
+  const flows = useFlows();
+  const navigate = useNavigate();
+  const [error, setError] = useState<Shown | null>(null);
+  const [pending, setPending] = useState(false);
+  const [kept, setKept] = useState<Record<string, string>>({});
+  const form = useRef<HTMLFormElement>(null);
+  const err = (name: Field) => (error?.field === name ? error.message : undefined);
+  const choice = kept.locale === 'fr' || kept.locale === 'en' ? kept.locale : locale;
+
+  // "Modifier l'e-mail": the sign-up in progress, back in the form
+  useEffect(() => {
+    if (!edit) return;
+    let live = true;
+    flows.signUp
+      .state()
+      .then((state) => {
+        if (!live || !state) return;
+        const m = state.unsafeMetadata;
+        const str = (v: unknown) => (typeof v === 'string' ? v : '');
+        setKept({
+          companyName: str(m.companyName),
+          ownerName: str(m.ownerName),
+          email: state.emailAddress,
+          timezone: str(m.timezone),
+          locale: str(m.locale),
+        });
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [edit, flows]);
+
+  const refocus = useRefocus(form);
+  const fail = (shown: Shown) => {
+    setError(shown);
+    if (shown.field) refocus(shown.field, shown.field === 'password');
+  };
+
+  async function onSubmit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const f = e.currentTarget;
+    const companyName = text(f, 'companyName').trim();
+    const ownerName = text(f, 'ownerName').trim();
+    const emailAddress = text(f, 'email').trim();
+    const password = text(f, 'password');
+    const timezone = text(f, 'timezone');
+    const chosen = text(f, 'locale');
+    if (!companyName) return fail({ field: 'companyName', message: t(locale, 'auth.error.companyName') });
+    if (!ownerName) return fail({ field: 'ownerName', message: t(locale, 'auth.error.name') });
+    if (!isValidEmail(emailAddress)) return fail({ field: 'email', message: t(locale, 'auth.error.email') });
+    if (password.length < MIN_PASSWORD) return fail({ field: 'password', message: t(locale, 'auth.error.password') });
+    if (!isZone(timezone)) return fail({ field: 'timezone', message: t(locale, 'auth.error.timezone') });
+
+    setPending(true);
+    const res = await flows.signUp.start({
+      emailAddress,
+      password,
+      unsafeMetadata: { companyName, ownerName, timezone, locale: chosen === 'en' ? 'en' : chosen === 'fr' ? 'fr' : locale },
+    });
+    setPending(false);
+    if (!res.ok) {
+      const shown = clerkErrorMessage(res.error, 'signUp', locale);
+      return fail(shown.field === 'code' ? { message: shown.message } : (shown as Shown));
+    }
+    navigate('/verify-email');
+  }
+
+  const topError = error && !error.field ? error.message : undefined;
 
   return (
-    <form className={s.form} action={action} noValidate>
+    <form
+      ref={form}
+      // a new form once the sign-up in progress is back, so the fields show it
+      key={kept.email ?? 'new'}
+      className={s.form}
+      onSubmit={onSubmit}
+      noValidate
+    >
       <Field
         id="companyName"
         name="companyName"
         label={t(locale, 'auth.signup.company')}
         autoComplete="organization"
-        defaultValue={v.companyName}
+        defaultValue={kept.companyName}
         error={err('companyName')}
       />
       <Field
@@ -43,7 +145,7 @@ export function SignupForm({ locale, nowIso }: { locale: Locale; nowIso: string 
         name="ownerName"
         label={t(locale, 'auth.signup.name')}
         autoComplete="name"
-        defaultValue={v.ownerName}
+        defaultValue={kept.ownerName}
         error={err('ownerName')}
       />
       <Field
@@ -52,8 +154,9 @@ export function SignupForm({ locale, nowIso }: { locale: Locale; nowIso: string 
         type="email"
         label={t(locale, 'auth.signup.email')}
         autoComplete="email"
-        defaultValue={v.email}
+        defaultValue={kept.email}
         error={err('email')}
+        autoFocus={edit}
       />
       <Field
         id="password"
@@ -69,7 +172,7 @@ export function SignupForm({ locale, nowIso }: { locale: Locale; nowIso: string 
         label={t(locale, 'auth.signup.timezone')}
         hintTemplate={t(locale, 'auth.signup.timezoneHint', { time: '{time}', city: '{city}' })}
         error={err('timezone')}
-        chosen={v.timezone}
+        chosen={kept.timezone || undefined}
         defaultZone={DEFAULT_ZONE}
         nowIso={nowIso}
       />
@@ -81,6 +184,7 @@ export function SignupForm({ locale, nowIso }: { locale: Locale; nowIso: string 
       <Button className={s.submit} variant="primary" type="submit" disabled={pending}>
         {t(locale, 'auth.signup.submit')}
       </Button>
+      <ClerkCaptcha />
     </form>
   );
 }

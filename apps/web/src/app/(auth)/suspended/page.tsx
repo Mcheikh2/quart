@@ -4,7 +4,7 @@ import { t } from '@quart/shared';
 import { getCompanyName } from '@/app/(app)/data';
 import { rich } from '@/app/(app)/today/rich';
 import { initials } from '@/app/(app)/today/view';
-import { Button } from '@/components/Button';
+import { buttonClass } from '@/components/Button';
 import { Icon } from '@/components/Icon';
 import { Sheet } from '@/components/Sheet';
 import { cx } from '@/components/cx';
@@ -12,7 +12,7 @@ import { customerHome } from '@/server/company-status';
 import { sellerContactEmail } from '@/server/env';
 import { getRequestLocale } from '@/server/locale';
 import { getWebViewer } from '@/server/web-session';
-import { logoutAction } from '../actions';
+import { LogoutButton } from '../flow-ui';
 import auth from '../auth.module.css';
 import s from './suspended.module.css';
 
@@ -54,11 +54,10 @@ export default async function SuspendedPage() {
           <b>{viewer.name}</b>
           <span>{company}</span>
         </p>
-        <form action={logoutAction}>
-          <Button type="submit" variant="ghost" icon="sign-out">
-            {t(locale, 'shell.logout')}
-          </Button>
-        </form>
+        <LogoutButton className={buttonClass('ghost')}>
+          <Icon name="sign-out" />
+          {t(locale, 'shell.logout')}
+        </LogoutButton>
       </div>
     </Sheet>
   );

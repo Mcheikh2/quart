@@ -3,8 +3,11 @@ import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { t } from '@quart/shared';
 import { Sheet } from '@/components/Sheet';
+import { clerkHome, currentClerkAccount } from '@/server/auth/clerk-home';
+import { sellerContactEmail } from '@/server/env';
 import { getRequestLocale } from '@/server/locale';
-import { getWebViewer } from '@/server/web-session';
+import { Problem } from '../fields';
+import { LogoutButton } from '../flow-ui';
 import { LoginForm } from './LoginForm';
 import s from '../auth.module.css';
 
@@ -12,15 +15,34 @@ export async function generateMetadata(): Promise<Metadata> {
   return { title: t(await getRequestLocale(), 'auth.login.title') };
 }
 
-export default async function LoginPage() {
-  if (await getWebViewer()) redirect('/today');
+/**
+ * The log-in (Clerk's custom flow, in `LoginForm`). Someone already signed in to Clerk goes to
+ * their place (`clerkHome`), except a deactivated member, who is told so here and can sign out.
+ */
+export default async function LoginPage({ searchParams }: { searchParams: Promise<{ email?: string | string[] }> }) {
+  const account = await currentClerkAccount();
+  if (account && account.resolved.kind !== 'deactivated') redirect(clerkHome(account.resolved));
   const locale = await getRequestLocale();
+
+  if (account) {
+    return (
+      <Sheet as="div" className={s.sheet}>
+        <h1 className={s.title}>{t(locale, 'auth.login.title')}</h1>
+        <div className={s.notice}>
+          <Problem icon="lock">{t(locale, 'auth.deactivated')}</Problem>
+        </div>
+        <LogoutButton className={s.inlineLink} formClassName={s.fineRule}>
+          {t(locale, 'shell.logout')}
+        </LogoutButton>
+      </Sheet>
+    );
+  }
+
+  const { email } = await searchParams;
   return (
     <>
       <Sheet as="div" className={s.sheet}>
-        <h1 className={s.title}>{t(locale, 'auth.login.title')}</h1>
-        <p className={s.lede}>{t(locale, 'auth.login.lede')}</p>
-        <LoginForm locale={locale} />
+        <LoginForm locale={locale} contact={sellerContactEmail()} initialEmail={typeof email === 'string' ? email : ''} />
       </Sheet>
       <p className={s.alt}>
         {t(locale, 'auth.login.newHere')}{' '}

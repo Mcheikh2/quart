@@ -161,6 +161,139 @@
   text-underline-offset: 3px;
 }
 
+/* ---------- Plan 3C: the screens on Clerk (docs/design/clerk-screens.html) ---------- */
+
+/* a neutral note (a code resent, the "Terminer" note): frost, ink, a steel line icon */
+.problem[data-tone='neutral'] {
+  grid-template-columns: 16px minmax(0, 1fr);
+  background: var(--frost);
+  color: var(--ink);
+}
+.problem[data-tone='neutral'] .problemMark {
+  margin-top: 1px;
+  color: var(--steel);
+}
+
+/* "Mot de passe oublié ?" on the password label's line, right-aligned (after the field in the
+   tab order: email, password, then the link) */
+.labelRow {
+  position: relative;
+}
+.labelLink {
+  position: absolute;
+  top: 0;
+  right: 0;
+  border-radius: var(--r-tag);
+  color: var(--cobalt);
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 16px;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.labelLink:hover {
+  color: var(--cobalt-d);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* the big code field (6 digits, or a backup code), as on the seller's code step */
+.code {
+  --ctl: 44px;
+}
+.code input {
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  font-stretch: var(--w-num);
+  font-variant-numeric: tabular-nums;
+}
+.code input::placeholder {
+  font-weight: 500;
+}
+.recovery input {
+  font-size: 18px;
+  letter-spacing: 0.06em;
+}
+
+/* a read-only field (the verified address; an accepted code): frost, no hover change */
+.readOnly > span,
+.readOnly > span:hover {
+  border-color: var(--rule);
+  background: var(--frost);
+}
+
+/* "Vérifié", at the end of a read-only field */
+.verified {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  color: var(--pill-active-fg);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0;
+  line-height: 16px;
+  white-space: nowrap;
+}
+.verified svg {
+  width: 13px;
+  height: 13px;
+}
+
+/* "Renvoyer le code", "Utiliser un code de secours": a ghost button under the main one */
+.swap {
+  align-self: flex-start;
+  margin: -4px 0 0 -8px;
+}
+
+/* Cloudflare's bot check (Clerk renders it here when it needs one). Empty almost always: then it
+   cancels the form's gap, so it adds nothing; filled, the widget sits under the button. */
+.captcha:empty {
+  margin-top: -16px;
+}
+
+/* the small print at the foot of a sheet, over a rule, with its way out */
+.fineRule {
+  margin: 18px 0 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--rule);
+  color: var(--steel);
+  font-size: 12px;
+  line-height: 17px;
+}
+.fineRule a,
+.inlineLink {
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-tag);
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.fineRule a:hover,
+.inlineLink:hover {
+  color: var(--cobalt-d);
+}
+
+/* a link-styled button in the line under the sheet ("Se déconnecter"), in its own inline form */
+.altButton {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.inlineForm {
+  display: inline;
+}
+
 @media (max-width: 480px) {
   .page {
     padding: 40px 16px 32px;

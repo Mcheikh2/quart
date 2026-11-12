@@ -10,6 +10,10 @@ export type AppErrorCode =
   | 'already_member'
   | 'invite_expired'
   | 'invite_used'
+  /** The Clerk account's primary address isn't verified (Plan 3C: only a verified address counts). */
+  | 'email_unverified'
+  /** The invite is for another address than the Clerk account's verified one. */
+  | 'invite_wrong_email'
   | 'email_taken'
   | 'last_owner'
   | 'role_not_manager'
