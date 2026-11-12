@@ -278,7 +278,7 @@ export const en = {
       title: 'Turn on two-step verification',
       lede: 'Required for the seller area, because this account can suspend any customer company.',
       scan: 'Scan this code with your authenticator app',
-      apps: 'Google Authenticator, Microsoft Authenticator, 1Password or another. The account shows there as "Quart vendeur".',
+      apps: 'Google Authenticator, Microsoft Authenticator, 1Password or another. The account shows there as "Quart" followed by your email address.',
       qr: 'QR code to scan',
       noCamera: 'No camera? Type this key:',
       copyKey: 'Copy key',
@@ -296,6 +296,10 @@ export const en = {
       copied: 'Copied',
       keep: 'Keep them off this computer, for example in your password manager.',
       done: "I've saved my codes",
+      // the authenticator is on, but Clerk couldn't make the codes
+      missing: "Two-step verification is on, but the backup codes couldn't be made. Try again to get them.",
+      retry: 'Try again',
+      later: 'Continue without backup codes',
     },
     verify: {
       title: 'Verification code',

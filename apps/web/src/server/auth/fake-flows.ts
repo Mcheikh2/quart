@@ -11,7 +11,8 @@
  *   authenticator code or a single-use backup code for an account that has the authenticator;
  * - reset: the email, the reset code, the new password (other sessions end), then signed in;
  * - the seller, signed in: the password again when it is 10 minutes old or more (reverification),
- *   an authenticator key, the first code turning it on with ten backup codes, and the 12-hour
+ *   an authenticator key, the first code turning it on with ten backup codes (made again on
+ *   request), and the 12-hour
  *   code (second-factor reverification). `session.age` makes the session's factors older, so a
  *   walk-through can reach the 12-hour check without waiting.
  *
@@ -212,6 +213,15 @@ export class FakeFlows {
     else this.deps.fake.addUser({ id: account.id, email: account.email, emailVerified: true, password: account.password, totpEnabled: true });
   }
 
+  /** Ten new single-use backup codes for the account; the ones it had stop working. */
+  private newBackupCodes(accountId: string): string[] {
+    const codes = new Set<string>();
+    while (codes.size < BACKUP_CODE_COUNT) codes.add(pick(LOWER_ALNUM, 8));
+    this.backupCodes.set(accountId, [...codes]);
+    this.usedBackupCodes.delete(accountId);
+    return [...codes];
+  }
+
   private passwordProblem(password: string): string | null {
     if (password.length < MIN_PASSWORD) return 'form_password_length_too_short';
     if ((FAKE_BREACHED_PASSWORDS as readonly string[]).includes(password)) return 'form_password_pwned';
@@ -407,15 +417,17 @@ export class FakeFlows {
         this.failedPasswords.delete(account.id);
         this.pendingTotp.delete(account.id);
         this.turnOnTotp(account);
-        const codes = new Set<string>();
-        while (codes.size < BACKUP_CODE_COUNT) codes.add(pick(LOWER_ALNUM, 8));
-        this.backupCodes.set(account.id, [...codes]);
-        this.usedBackupCodes.delete(account.id);
         // the same code passed the session's second factor (Clerk's reverification)
         return {
-          body: { ok: true, status: 'enabled', backupCodes: [...codes] },
+          body: { ok: true, status: 'enabled', backupCodes: this.newBackupCodes(account.id) },
           session: { ...current, secondFactorAt: this.deps.now() },
         };
+      }
+      case 'seller.createBackupCodes': {
+        const account = current && (await this.sessionAccount(current));
+        if (!current || !account) return fail('signed_out');
+        if (!account.totp) return fail('totp_missing');
+        return { body: { ok: true, status: 'created', backupCodes: this.newBackupCodes(account.id) } };
       }
       case 'seller.verify': {
         const account = current && (await this.sessionAccount(current));

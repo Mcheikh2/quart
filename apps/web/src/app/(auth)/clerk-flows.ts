@@ -220,8 +220,17 @@ export function liveFlows(get: () => Live): ClerkFlows {
         attempt(async () => {
           const u = user();
           const totp = await u.verifyTOTP({ code });
-          // Clerk hands the codes over with the first verification; otherwise they are made now
-          const backupCodes = totp.backupCodes?.length ? totp.backupCodes : (await u.createBackupCode()).codes;
+          // From here the authenticator is on, so nothing below may turn this into a failure (the
+          // code can't be checked twice). Clerk hands the codes over with the first verification,
+          // otherwise they are made now; if that fails, none: the screen says so and offers a retry.
+          let backupCodes = totp.backupCodes ?? [];
+          if (backupCodes.length === 0) {
+            try {
+              backupCodes = (await u.createBackupCode()).codes;
+            } catch {
+              backupCodes = [];
+            }
+          }
           try {
             // the same code as the session's second factor, so the seller is in at once
             const s = session();
@@ -233,6 +242,8 @@ export function liveFlows(get: () => Live): ClerkFlows {
           }
           return { ok: true as const, status: 'enabled' as const, backupCodes };
         }),
+      createBackupCodes: () =>
+        attempt(async () => ({ ok: true as const, status: 'created' as const, backupCodes: (await user().createBackupCode()).codes })),
       async verify({ strategy, code }) {
         try {
           const s = session();
@@ -342,6 +353,7 @@ export function fakeFlows(): ClerkFlows {
       confirmPassword: (password) => fakeOutcome('seller.confirmPassword', { password }),
       createTotp: () => fakeOutcome('seller.createTotp'),
       enableTotp: (code) => fakeOutcome('seller.enableTotp', { code }),
+      createBackupCodes: () => fakeOutcome('seller.createBackupCodes'),
       verify: (input) => fakeOutcome('seller.verify', input),
     },
     async signOut() {
@@ -405,7 +417,14 @@ const NO_FLOWS: ClerkFlows = {
   signUp: { state: missing, start: missing, resendCode: missing, verifyCode: missing },
   signIn: { state: missing, password: missing, secondFactor: missing, resendEmailCode: missing, restart: missing },
   reset: { start: missing, resendCode: missing, verifyCode: missing, newPassword: missing },
-  seller: { passwordIsStale: missing, confirmPassword: missing, createTotp: missing, enableTotp: missing, verify: missing },
+  seller: {
+    passwordIsStale: missing,
+    confirmPassword: missing,
+    createTotp: missing,
+    enableTotp: missing,
+    createBackupCodes: missing,
+    verify: missing,
+  },
   signOut: missing,
 };
 

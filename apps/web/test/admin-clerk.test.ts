@@ -289,6 +289,19 @@ describe('the authenticator setup', () => {
     expect(await sentTo(requireAdmin)).toBe('returned');
   });
 
+  it('when the setup could not say so, the setup page asks Clerk afresh: the cache never holds a seller there', async () => {
+    await seller('user_sonia', { totp: false, email: 'sonia@quart.app' });
+    clerk.signIn('user_sonia');
+    expect(await sentTo(requireAdmin)).toBe('/admin/setup');
+    clerk.updateUser('user_sonia', { totpEnabled: true });
+    clerk.signIn('user_sonia', { secondFactorAgeMinutes: 0 });
+    // totpEnabledAction never reached the server: /admin still has the minute-old answer…
+    expect(await sentTo(requireAdmin)).toBe('/admin/setup');
+    // …but the setup page asks Clerk again and sends the seller on, and /admin then lets them in
+    expect(await sentTo(() => AdminSetupPage())).toBe('/admin');
+    expect(await sentTo(requireAdmin)).toBe('returned');
+  });
+
   it('the step that says so writes nothing and needs nobody in particular', async () => {
     await expect(totpEnabledAction()).resolves.toBeUndefined();
     await customer();

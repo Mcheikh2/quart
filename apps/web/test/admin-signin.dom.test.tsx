@@ -19,7 +19,14 @@ const h = vi.hoisted(() => {
     signUp: { state: vi.fn(), start: vi.fn(), resendCode: vi.fn(), verifyCode: vi.fn() },
     signIn: { state: vi.fn(), password: vi.fn(), secondFactor: vi.fn(), resendEmailCode: vi.fn(), restart: vi.fn() },
     reset: { start: vi.fn(), resendCode: vi.fn(), verifyCode: vi.fn(), newPassword: vi.fn() },
-    seller: { passwordIsStale: vi.fn(), confirmPassword: vi.fn(), createTotp: vi.fn(), enableTotp: vi.fn(), verify: vi.fn() },
+    seller: {
+      passwordIsStale: vi.fn(),
+      confirmPassword: vi.fn(),
+      createTotp: vi.fn(),
+      enableTotp: vi.fn(),
+      createBackupCodes: vi.fn(),
+      verify: vi.fn(),
+    },
     signOut: vi.fn(),
   };
   return { ok, no, flows, navigate: vi.fn() };
@@ -244,6 +251,12 @@ describe('the setup', () => {
     ]);
     expect(document.querySelector('label[for="setup-code"]')!.textContent).toBe("Entrez le code à 6 chiffres affiché par l'application");
     expect(document.activeElement).toBe(byId('setup-code'));
+    // the app's entry is named as Clerk names it: the application ("Quart", shared with customers)
+    // and the address, never a seller app
+    expect(text()).toMatch(/«\s?Quart\s?» suivi de votre adresse e-mail/);
+    expect(text()).not.toMatch(/Quart\s+vendeur/i);
+    expect(t('en', 'admin.setup.apps')).toMatch(/"Quart" followed by your email address/);
+    expect(t('en', 'admin.setup.apps')).not.toMatch(/seller|vendeur/i);
   });
 
   it('a password typed more than 10 minutes ago: "Confirmez votre mot de passe" first, a check with no step bar', async () => {
@@ -364,6 +377,55 @@ describe('the setup', () => {
     await click('Copier');
     expect(writeText.mock.calls[0]![0].split(/\r?\n/)).toEqual(codes);
     expect(document.querySelector('[role="status"]')!.textContent).toBe('Copié');
+  });
+
+  it("the server's cache hint failing never hides the codes nor leaves the button stuck", async () => {
+    mount(<SetupFlow locale="fr" email="yassine@quart.app" />);
+    await settle();
+    // a wrong code while the server can't be reached: the message, and the button usable again
+    actions.totpEnabledAction.mockRejectedValueOnce(new Error('Failed to fetch'));
+    h.flows.seller.enableTotp.mockReturnValueOnce(h.no('form_code_incorrect'));
+    type(byId('setup-code'), '000 000');
+    await submit();
+    expect(byId<HTMLElement>('setup-problem').textContent).toBe('Code incorrect. Entrez le code affiché en ce moment.');
+    expect(document.querySelector<HTMLButtonElement>('form button[type=submit]')!.disabled).toBe(false);
+
+    // the right one: Clerk has turned the authenticator on and handed over the codes, once
+    actions.totpEnabledAction.mockRejectedValueOnce(new Error('Failed to fetch'));
+    const codes = ['k7mp3xq9', '4hdwtn8c', 'rv2e9kfa', 'mz6qp4ht', '8cxnw3jd', 'f5uar7ke', 't9vb2mhs', 'n3gex8wq', 'd6pk5yct', 'w2rfh9na'];
+    h.flows.seller.enableTotp.mockReturnValueOnce(h.ok('enabled', { backupCodes: codes }));
+    type(byId('setup-code'), '482 913');
+    await submit();
+    expect(heading()).toBe('Gardez vos codes de secours');
+    expect([...document.querySelectorAll('ul[aria-label="Codes de secours"] li')].map((li) => li.textContent)).toEqual(codes);
+    expect(actions.totpEnabledAction).toHaveBeenCalledTimes(2);
+  });
+
+  it('the authenticator on but no backup codes from Clerk: said plainly, with a way to make them', async () => {
+    mount(<SetupFlow locale="fr" email="yassine@quart.app" />);
+    await settle();
+    h.flows.seller.enableTotp.mockReturnValueOnce(h.ok('enabled', { backupCodes: [] }));
+    type(byId('setup-code'), '482 913');
+    await submit();
+    expect(heading()).toBe('Gardez vos codes de secours');
+    expect(document.querySelector('ul[aria-label="Codes de secours"]')).toBeNull();
+    expect(alert()!.textContent).toBe(t('fr', 'admin.codes.missing'));
+    expect(text()).not.toContain("J'ai noté mes codes");
+    const later = [...document.querySelectorAll('a')].find((l) => l.textContent === t('fr', 'admin.codes.later'))!;
+    expect(later.getAttribute('href')).toBe('/admin');
+
+    // "Réessayer": Clerk makes them now (the authenticator itself stays as it is)
+    h.flows.seller.createBackupCodes.mockReturnValueOnce(h.no('unknown'));
+    await click(t('fr', 'admin.codes.retry'));
+    expect(alert()!.textContent).toBe(t('fr', 'admin.codes.missing'));
+    const codes = ['k7mp3xq9', '4hdwtn8c', 'rv2e9kfa', 'mz6qp4ht', '8cxnw3jd', 'f5uar7ke', 't9vb2mhs', 'n3gex8wq', 'd6pk5yct', 'w2rfh9na'];
+    h.flows.seller.createBackupCodes.mockReturnValueOnce(h.ok('created', { backupCodes: codes }));
+    await click(t('fr', 'admin.codes.retry'));
+    expect(h.flows.seller.createBackupCodes).toHaveBeenCalledTimes(2);
+    expect(h.flows.seller.enableTotp).toHaveBeenCalledOnce();
+    expect([...document.querySelectorAll('ul[aria-label="Codes de secours"] li')].map((li) => li.textContent)).toEqual(codes);
+    expect(alert()).toBeNull();
+    expect([...document.querySelectorAll('a')].some((l) => l.textContent === "J'ai noté mes codes")).toBe(true);
   });
 
   it('"Annuler et se déconnecter" signs out of Clerk and goes back to the seller log-in', async () => {

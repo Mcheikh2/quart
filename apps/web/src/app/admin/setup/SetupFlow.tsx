@@ -8,10 +8,11 @@
  *   makes the key only after a fresh password: its reverification). A check, not a step: no bar.
  * - Step 1 of 2: the key from Clerk (`createTOTP`), as a QR code drawn from its `otpauth://` URI and
  *   as text in groups of four, then the first code ("Activer", `verifyTOTP`).
- * - Step 2 of 2: the ten backup codes Clerk made, shown this once.
+ * - Step 2 of 2: the ten backup codes Clerk made, shown this once (or, if Clerk couldn't make them,
+ *   a way to make them again).
  *
- * Once the authenticator is on, the server forgets Clerk's cached answer (`totpEnabledAction`), so
- * "J'ai noté mes codes" opens the seller area at once.
+ * Once the authenticator is on, the server is told to forget Clerk's cached answer
+ * (`totpEnabledAction`, best effort), so "J'ai noté mes codes" opens the seller area at once.
  */
 import Image from 'next/image';
 import Link from 'next/link';
@@ -202,10 +203,11 @@ function KeySheet({
     e.preventDefault();
     setPending(true);
     const res = await flows.seller.enableTotp(typed(e.currentTarget, 'code').replace(/\s/g, ''));
-    // whatever Clerk answered (the authenticator may be on even if what followed failed), the
-    // server asks Clerk again on the next request instead of trusting its minute-old answer
-    await totpEnabledAction();
     setPending(false);
+    // A hint, best effort and never awaited: the server stops trusting its minute-old "no
+    // authenticator" (the setup page asks Clerk afresh anyway). Its failure must never stand
+    // between the seller and the codes, which Clerk hands over only once.
+    totpEnabledAction().catch(() => {});
     if (res.ok) return onEnabled(res.backupCodes);
     if (res.error.code === REVERIFY) return onReverify();
     // the digits stay, so a typo shows; the focus goes back to the field
@@ -295,10 +297,44 @@ function KeySheet({
   );
 }
 
-/** Step 2 of 2: the ten codes in a ruled 2 × 5 grid, to download or copy, shown this once. */
-function CodesSheet({ locale, codes, email }: { locale: Locale; codes: string[]; email: string }) {
+/**
+ * Step 2 of 2: the ten codes in a ruled 2 × 5 grid, to download or copy, shown this once. When
+ * Clerk turned the authenticator on but couldn't make the codes, the sheet says so and offers to
+ * make them again (only the codes: the authenticator stays as it is), or to go on without them.
+ */
+function CodesSheet({ locale, codes: given, email }: { locale: Locale; codes: string[]; email: string }) {
+  const flows = useFlows();
+  const [codes, setCodes] = useState(given);
+  const [pending, setPending] = useState(false);
   // the day they were made, for the file's name and first lines
   const [day] = useState(() => new Date().toISOString().slice(0, 10));
+
+  async function retry() {
+    setPending(true);
+    const res = await flows.seller.createBackupCodes();
+    setPending(false);
+    if (res.ok) setCodes(res.backupCodes);
+  }
+
+  if (codes.length === 0) {
+    return (
+      <Sheet as="div" className={cx(auth.sheet, a.narrow)}>
+        <Steps step={2} text={t(locale, 'admin.step', { n: 2 })} />
+        <h1 className={auth.title}>{t(locale, 'admin.codes.title')}</h1>
+        <div className={auth.notice}>
+          <Problem alert>{t(locale, 'admin.codes.missing')}</Problem>
+        </div>
+        <div className={a.codeActions}>
+          <Button variant="primary" onClick={retry} disabled={pending}>
+            {t(locale, 'admin.codes.retry')}
+          </Button>
+        </div>
+        <Link className={cx(buttonClass('secondary'), a.done)} href="/admin">
+          {t(locale, 'admin.codes.later')}
+        </Link>
+      </Sheet>
+    );
+  }
 
   function download() {
     const body = [`${t(locale, 'admin.codes.list')} · Quart vendeur`, email, day, '', ...codes, ''].join('\r\n');

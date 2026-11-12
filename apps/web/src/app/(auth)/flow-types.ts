@@ -85,9 +85,13 @@ export interface ClerkFlows {
     createTotp(): Promise<Outcome<'created', { secret: string; uri: string }>>;
     /**
      * "Activer": the first code turns the authenticator on, and brings the ten backup codes. The
-     * same code also counts as the session's second factor when Clerk takes it twice.
+     * same code also counts as the session's second factor when Clerk takes it twice. Once the
+     * code is accepted it never fails: when Clerk couldn't make the codes, `backupCodes` is empty
+     * (the authenticator is on all the same; `createBackupCodes` tries again).
      */
     enableTotp(code: string): Promise<Outcome<'enabled', { backupCodes: string[] }>>;
+    /** Ten new backup codes for an account with the authenticator (the old ones stop working). */
+    createBackupCodes(): Promise<Outcome<'created', { backupCodes: string[] }>>;
     /** The 12-hour code: Clerk's second-factor reverification of this session. */
     verify(input: { strategy: 'totp' | 'backup_code'; code: string }): Promise<Outcome<'verified'>>;
   };

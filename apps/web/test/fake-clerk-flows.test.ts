@@ -247,10 +247,28 @@ describe('the fake flows', () => {
       error: { code: 'form_code_incorrect' },
     });
     expect((await run('signIn.secondFactor', { strategy: 'backup_code', code: codes[3] }, 'c2')).body).toEqual({ ok: true, status: 'signed_in' });
+
+    // made again (the setup's retry): ten new ones, and the earlier ones stop working
+    const again = (await run('seller.createBackupCodes', {}, 'c1', session)).body as { backupCodes: string[] };
+    expect(again).toEqual({ ok: true, status: 'created', backupCodes: again.backupCodes });
+    expect(again.backupCodes).toHaveLength(10);
+    await run('signIn.password', { emailAddress: 'yassine@quart.app', password: 'seller-password-1' }, 'c3');
+    expect((await run('signIn.secondFactor', { strategy: 'backup_code', code: codes[4] }, 'c3')).body).toMatchObject({
+      error: { code: 'form_code_incorrect' },
+    });
+    expect((await run('signIn.secondFactor', { strategy: 'backup_code', code: again.backupCodes[0] }, 'c3')).body).toEqual({
+      ok: true,
+      status: 'signed_in',
+    });
+  });
+
+  it('backup codes are made only for an account with the authenticator', async () => {
+    const session = await sellerSession();
+    expect((await run('seller.createBackupCodes', {}, 'c1', session)).body).toEqual({ ok: false, error: { code: 'totp_missing' } });
   });
 
   it('the seller steps need a session', async () => {
-    for (const op of ['seller.confirmPassword', 'seller.createTotp', 'seller.enableTotp', 'seller.verify', 'session.age']) {
+    for (const op of ['seller.confirmPassword', 'seller.createTotp', 'seller.enableTotp', 'seller.createBackupCodes', 'seller.verify', 'session.age']) {
       expect((await run(op, { password: 'x', code: FAKE_TOTP_CODE, strategy: 'totp', minutes: 1 })).body, op).toEqual({
         ok: false,
         error: { code: 'signed_out' },

@@ -265,6 +265,33 @@ describe("liveFlows: the seller's session and authenticator", () => {
     expect(wrong.calls.map(([n]) => n)).toEqual(['user.verifyTOTP']);
   });
 
+  it('turning it on: when the backup codes fail after verifyTOTP, the authenticator is on all the same (ok, no codes)', async () => {
+    const { calls, flows } = sellerClerk({
+      script: {
+        'user.verifyTOTP': () => ({ verified: true }),
+        'user.createBackupCode': () => apiError('unknown'),
+        'session.attemptSecondFactorVerification': () => ({ status: 'complete' }),
+      },
+    });
+    expect(await flows.seller.enableTotp('482913')).toEqual({ ok: true, status: 'enabled', backupCodes: [] });
+    // the session's second factor is still tried with the same code
+    expect(calls.map(([n]) => n)).toEqual([
+      'user.verifyTOTP',
+      'user.createBackupCode',
+      'session.startVerification',
+      'session.attemptSecondFactorVerification',
+      'session.getToken',
+    ]);
+  });
+
+  it('making the backup codes again is createBackupCode() alone', async () => {
+    const ok = sellerClerk({ script: { 'user.createBackupCode': () => ({ codes: CODES }) } });
+    expect(await ok.flows.seller.createBackupCodes()).toEqual({ ok: true, status: 'created', backupCodes: CODES });
+    expect(ok.calls).toEqual([['user.createBackupCode', undefined]]);
+    const failing = sellerClerk({ script: { 'user.createBackupCode': () => apiError('session_reverification_required') } });
+    expect(await failing.flows.seller.createBackupCodes()).toEqual({ ok: false, error: { code: 'session_reverification_required' } });
+  });
+
   it("the 12-hour check: Clerk's second-factor reverification, started once; the token renewed once complete", async () => {
     let tries = 0;
     const { calls, flows } = sellerClerk({

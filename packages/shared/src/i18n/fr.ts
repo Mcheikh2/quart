@@ -280,7 +280,7 @@ export const fr: Messages = {
       title: 'Activez la double authentification',
       lede: "Obligatoire pour l'espace vendeur, car ce compte peut suspendre n'importe quelle entreprise cliente.",
       scan: "Scannez ce code avec votre application d'authentification",
-      apps: 'Google Authenticator, Microsoft Authenticator, 1Password ou une autre. Le compte y apparaît comme «\u00a0Quart vendeur\u00a0».',
+      apps: 'Google Authenticator, Microsoft Authenticator, 1Password ou une autre. Le compte y apparaît comme «\u00a0Quart\u00a0» suivi de votre adresse e-mail.',
       qr: 'Code QR à scanner',
       noCamera: "Pas d'appareil photo\u00a0? Saisissez cette clé\u00a0:",
       copyKey: 'Copier la clé',
@@ -298,6 +298,10 @@ export const fr: Messages = {
       copied: 'Copié',
       keep: 'Rangez-les hors de cet ordinateur, par exemple dans votre gestionnaire de mots de passe.',
       done: "J'ai noté mes codes",
+      // the authenticator is on, but Clerk couldn't make the codes
+      missing: "La double authentification est activée, mais les codes de secours n'ont pas pu être créés. Réessayez pour les obtenir.",
+      retry: 'Réessayer',
+      later: 'Continuer sans codes de secours',
     },
     verify: {
       title: 'Code de vérification',
