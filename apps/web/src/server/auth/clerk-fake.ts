@@ -207,8 +207,9 @@ export class FakeClerk implements ClerkSeam {
     this.calls.push('getUser');
     const user = this.users.get(id);
     if (user) {
-      const { password: _password, ...info } = user;
-      return info;
+      // what Clerk would answer: never the password
+      const { id: userId, primaryEmail, emailVerified, name, totpEnabled, unsafeMetadata } = user;
+      return { id: userId, primaryEmail, emailVerified, name, totpEnabled, unsafeMetadata };
     }
     const email = this.fakeMode ? emailOfFakeId(id) : null;
     return email

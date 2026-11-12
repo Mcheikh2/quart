@@ -39,10 +39,12 @@ pnpm install
    pnpm --filter @quart/web dev
    ```
 
-Demo logins (password `demo-password-1` for both):
+Demo people:
 
 - `owner@demo.quart` - the owner, sees everyone on Today
 - `sara@demo.quart` - an employee, sees only her own day
+
+Accounts and sign-in are Clerk's (Plan 3C): a Clerk user with one of these addresses, verified, is linked to it at its first sign-in. Without Clerk keys, run the app with `QUART_FAKE_CLERK=1` (development only; see Environment).
 
 Without the demo data, sign up at `/signup`. The app does not migrate on startup, so on a fresh database run `pnpm --filter @quart/web db:migrate` once first (`seed:demo` does it for you). Invitation emails are not sent yet: the invite link is shown on the Team page and written to the dev mail outbox (`MAIL_OUTBOX_DIR`, default `.mail-outbox`).
 
@@ -51,21 +53,11 @@ Without the demo data, sign up at `/signup`. The app does not migrate on startup
 `apps/web/.env.example` lists every variable with a comment. Two matter before going live:
 
 - `SELLER_CONTACT_EMAIL`: the seller's address, shown to a suspended company and in the seat-limit message. Required in production, and it must be one plain address.
-- `ADMIN_TOTP_KEY`: encrypts the sellers' two-step verification secrets. 32 random bytes, base64 (`openssl rand -base64 32`). Required in production; development uses a fixed key and says so. Keep it safe and keep it the same: a new key means every seller sets up two-step verification again (a backup code still signs them in).
+- Clerk: `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY` and `CLERK_WEBHOOK_SIGNING_SECRET` (webhooks at `/api/clerk/webhook`). Production refuses to start without them, or with `QUART_FAKE_CLERK=1`. In development, either put the development instance's keys in `apps/web/.env.local`, or set `QUART_FAKE_CLERK=1` to run against Quart's fake Clerk (no network, no real accounts).
 
 ### Seller area (`/admin`)
 
-Quart's own team works at `/admin`, with its own sign-in, separate from the customers'. Seller accounts are made from the command line only (it asks for the password twice, without showing it):
-
-```sh
-pnpm --filter @quart/web superadmin:create -- --email seller@quart.app --name "Yassine Amri"
-```
-
-Then sign in at `/admin/login`. The first sign-in sets up two-step verification: scan the QR code with an authenticator app (Google Authenticator, Microsoft Authenticator, 1Password...), type a code, and keep the ten backup codes it shows once. Every later sign-in asks for the password, then a 6-digit code or a backup code.
-
-- A seller session lasts 12 hours and doesn't extend itself. It lives in its own cookie, sent only to `/admin`; a customer session never opens `/admin`, and a seller's never opens the dashboard or the desktop API. A seller can't sign in at the customer `/login`.
-- After 5 failed passwords or codes for one address in 15 minutes, that address is blocked until the oldest of them is 15 minutes old; the page says until when.
-- Every sign-in and failed sign-in is in the audit log.
+Quart's own team works at `/admin`. Since Plan 3C its accounts are Clerk users too: a seller is a Quart super-admin with no membership, whose Clerk account has the authenticator app on, and who passed a second factor in the last 12 hours. Anyone else is sent to `/admin/login`; a customer never opens `/admin`, and a seller never opens the dashboard or the desktop API. The command that makes seller accounts (`superadmin:grant`) and the seller's sign-in screens on Clerk come with Plan 3C Task 4.
 
 Other commands:
 
