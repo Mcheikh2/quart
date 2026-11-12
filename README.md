@@ -59,7 +59,7 @@ Without the demo data, sign up at `/signup`. The app does not migrate on startup
   QUART_FAKE_CLERK=1 pnpm --filter @quart/web dev -H 127.0.0.1
   ```
 
-  Its sessions are an unsigned cookie anyone could forge, so fake mode answers loopback requests only (`localhost`, `127.0.0.1`, `[::1]`; anything else gets 403), and production refuses it whatever else is set.
+  Its sessions are an unsigned cookie anyone could forge, so fake mode answers loopback requests only (a `Host` of `localhost`, `127.0.0.1` or `[::1]`; anything else, or no `Host`, gets 403), and production refuses it whatever else is set. The `Host` header is the client's word, though: binding the server to `127.0.0.1` (`-H`) is what actually keeps others out.
 
 ### Seller area (`/admin`)
 

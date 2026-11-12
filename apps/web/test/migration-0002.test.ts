@@ -153,7 +153,8 @@ describe('migration 0002: plan, seats and billing period', () => {
     ).toBe('22P02');
   });
 
-  it('runMigrations finishes a database left at 0001 the same way, as it does in production', async () => {
+  // a fresh database migrated twice over: slow under a full parallel run (as migration-0004's)
+  it('runMigrations finishes a database left at 0001 the same way, as it does in production', { timeout: 30_000 }, async () => {
     const db = await legacyDb();
     await runMigrations(db);
     await expectMovedToPlan(db);

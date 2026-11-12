@@ -39,7 +39,6 @@ import {
   fakeModeClerk,
   type FakeClerk,
 } from '@/server/auth/clerk-fake';
-import { liveClerk } from '@/server/auth/clerk-live';
 import { CLERK_USER_CACHE_MAX, CLERK_USER_TTL_MS, clerkUser, forgetClerkUser } from '@/server/auth/clerk-users';
 import { handleClerkEvent } from '@/server/clerk-webhooks';
 import { isLoopbackHost } from '@/server/loopback';
@@ -428,15 +427,12 @@ describe('the fake seam', () => {
     expect(await clerk.verifySessionToken(token, parties)).toBeNull();
   });
 
-  it('no authorized party means no token at all, in the fake and in the live seam alike', async () => {
+  it('no authorized party means no token at all (the live seam: test/clerk-live.test.ts)', async () => {
     const { sessionId } = clerk.signIn('user_sara');
     const token = clerk.issueSessionToken({ userId: 'user_sara', sessionId, azp: 'quart-auth://app' });
     expect(await clerk.verifySessionToken(token, { authorizedParties: [] })).toBeNull();
     expect(await clerk.verifySessionToken(token, { authorizedParties: ['', '  '] })).toBeNull();
-    // the live seam answers before it loads Clerk (which the suite never does)
-    const live = liveClerk();
-    expect(await live.verifySessionToken('eyJhbGciOiJSUzI1NiJ9.e30.c2ln', { authorizedParties: [] })).toBeNull();
-    expect(await live.verifySessionToken('eyJhbGciOiJSUzI1NiJ9.e30.c2ln', { authorizedParties: [' '] })).toBeNull();
+    expect(await clerk.verifySessionToken(token, { authorizedParties: [' quart-auth://app '] })).toEqual({ userId: 'user_sara' });
   });
 
   it("the second factor's age and the accounts Quart creates", async () => {
@@ -579,8 +575,19 @@ describe('the start-up checks', () => {
     const { default: proxy, config } = await import('@/proxy');
     expect(config.matcher.length).toBeGreaterThan(0);
     vi.stubEnv('QUART_FAKE_CLERK', '1');
-    const res = await proxy(new NextRequest('http://localhost:3000/today'), {} as NextFetchEvent);
+    const res = await proxy(new NextRequest('http://localhost:3000/today', { headers: { host: 'localhost:3000' } }), {} as NextFetchEvent);
     expect(res?.headers.get('x-middleware-next')).toBe('1');
+    // no Host is never loopback, whatever URL Next built for the request (from its own hostname)
+    const hostless = await proxy(new NextRequest('http://localhost:3000/today'), {} as NextFetchEvent);
+    expect(hostless?.status).toBe(403);
+    const hostlessHook = await proxy(new NextRequest('http://localhost:3000/api/clerk/webhook', { method: 'POST', body: '{}' }), {} as NextFetchEvent);
+    expect(hostlessHook?.status).toBe(403);
+    // nor does X-Forwarded-Host count
+    const forwarded = await proxy(
+      new NextRequest('http://localhost:3000/today', { headers: { 'x-forwarded-host': 'localhost:3000' } }),
+      {} as NextFetchEvent,
+    );
+    expect(forwarded?.status).toBe(403);
     // fake mode answers loopback only: anyone else on the network gets nothing
     const remote = await proxy(
       new NextRequest('http://192.168.56.1:3200/today', { headers: { host: '192.168.56.1:3200' } }),
@@ -591,6 +598,8 @@ describe('the start-up checks', () => {
     expect(local?.headers.get('x-middleware-next')).toBe('1');
     vi.stubEnv('NODE_ENV', 'production');
     keys();
-    await expect(proxy(new NextRequest('http://localhost:3000/today'), {} as NextFetchEvent)).rejects.toThrow(/QUART_FAKE_CLERK/);
+    await expect(
+      proxy(new NextRequest('http://localhost:3000/today', { headers: { host: 'localhost:3000' } }), {} as NextFetchEvent),
+    ).rejects.toThrow(/QUART_FAKE_CLERK/);
   });
 });

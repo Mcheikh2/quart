@@ -70,7 +70,8 @@ describe('migration 0003: frozen_since', () => {
     expect(new Date(row!.status_changed_at).toISOString()).toBe('2026-11-03T08:00:00.000Z');
   });
 
-  it('runMigrations finishes a database left at 0002 the same way, as it does in production', async () => {
+  // a fresh database migrated twice over: slow under a full parallel run (as migration-0004's)
+  it('runMigrations finishes a database left at 0002 the same way, as it does in production', { timeout: 30_000 }, async () => {
     const db = await before0003();
     await runMigrations(db);
     expect(await frozenSince(db)).toEqual(BACKFILLED);

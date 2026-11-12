@@ -16,8 +16,11 @@ let clerk: Promise<NextMiddleware> | undefined;
 
 export default async function proxy(req: NextRequest, event: NextFetchEvent) {
   if (clerkMode() === 'fake') {
-    // fake sessions are forgeable: fake mode answers this machine only
-    if (!isLoopbackHost(req.headers.get('host') ?? req.nextUrl.host)) {
+    // Fake sessions are forgeable: fake mode answers this machine only. The Host header alone, never
+    // nextUrl (Next builds it from its own hostname, so a request with no Host would look local) and
+    // never X-Forwarded-Host. A client can still claim Host: localhost, which is why fake mode runs
+    // bound to loopback (next dev -H 127.0.0.1): that is the real guard.
+    if (!isLoopbackHost(req.headers.get('host'))) {
       return new NextResponse('Fake Clerk mode answers loopback requests only.', { status: 403 });
     }
     return NextResponse.next();
