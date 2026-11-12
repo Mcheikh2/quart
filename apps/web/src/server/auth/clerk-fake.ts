@@ -41,22 +41,32 @@ export interface FakeSession {
   sessionId: string;
   /** When this session last passed a second factor; null if it never did. */
   secondFactorAt: Date | null;
+  /**
+   * When the password was last typed for this session (sign-in, or a reverification); null or
+   * absent if never. Clerk wants it under 10 minutes old before it makes an authenticator key.
+   */
+  firstFactorAt?: Date | null;
 }
 
 /** Fake mode's cookie value for a session (base64url JSON). */
 export function encodeFakeSession(session: FakeSession): string {
   return Buffer.from(
-    JSON.stringify({ u: session.userId, s: session.sessionId, f: session.secondFactorAt?.getTime() ?? null }),
+    JSON.stringify({
+      u: session.userId,
+      s: session.sessionId,
+      f: session.secondFactorAt?.getTime() ?? null,
+      p: session.firstFactorAt?.getTime() ?? null,
+    }),
   ).toString('base64url');
 }
 
 export function decodeFakeSession(value: string | undefined): FakeSession | null {
   if (!value) return null;
+  const time = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? new Date(v) : null);
   try {
-    const raw = JSON.parse(Buffer.from(value, 'base64url').toString('utf8')) as { u?: unknown; s?: unknown; f?: unknown };
+    const raw = JSON.parse(Buffer.from(value, 'base64url').toString('utf8')) as { u?: unknown; s?: unknown; f?: unknown; p?: unknown };
     if (typeof raw.u !== 'string' || !raw.u || typeof raw.s !== 'string' || !raw.s) return null;
-    const f = typeof raw.f === 'number' && Number.isFinite(raw.f) ? new Date(raw.f) : null;
-    return { userId: raw.u, sessionId: raw.s, secondFactorAt: f };
+    return { userId: raw.u, sessionId: raw.s, secondFactorAt: time(raw.f), firstFactorAt: time(raw.p) };
   } catch {
     return null;
   }
@@ -237,6 +247,16 @@ export class FakeClerk implements ClerkSeam {
     return email
       ? { id, primaryEmail: email, emailVerified: true, name: '', totpEnabled: false, unsafeMetadata: {} }
       : null;
+  }
+
+  async findUserByEmail(email: string): Promise<ClerkUserInfo | null> {
+    this.calls.push('findUserByEmail');
+    const wanted = normalize(email);
+    for (const user of this.users.values()) {
+      if (user.primaryEmail && normalize(user.primaryEmail) === wanted) return this.getUser(user.id);
+    }
+    // fake mode knows every address as its `fakeClerkIdFor` account (with the demo password)
+    return this.fakeMode ? this.getUser(fakeClerkIdFor(wanted)) : null;
   }
 
   async secondFactorAgeMinutes(): Promise<number | null> {

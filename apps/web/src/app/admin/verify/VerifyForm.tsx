@@ -1,85 +1,34 @@
 'use client';
 
-import { useActionState, useEffect, useRef, useState } from 'react';
-import { t, type Locale } from '@quart/shared';
-import { Button } from '@/components/Button';
-import { Field } from '@/components/Field';
-import { cx } from '@/components/cx';
-import { Problem } from '../../(auth)/fields';
-import auth from '../../(auth)/auth.module.css';
-import a from '../admin.module.css';
-import type { VerifyMode, VerifyState } from '../form-state';
-import { cancelChallengeAction } from '../login/actions';
-import { verifyAction } from './actions';
-
 /**
- * The 6-digit code, or, through "Utiliser un code de secours", a recovery code in the same place.
- * A wrong code keeps the digits (so a typo shows) and puts the focus back in the field.
+ * The 12-hour code (admin-screens.html "twofa", the code step; Plan 3C Task 4): a signed-in seller
+ * whose session last passed its second factor more than 12 hours ago, or never, gives a code from
+ * the authenticator or a backup code. Clerk checks it (second-factor reverification of the same
+ * session), and the seller area opens. "Recommencer" signs out, back to the seller's log-in.
  */
-export function VerifyForm({ locale, email, expires }: { locale: Locale; email: string; expires: string }) {
-  const [state, action, pending] = useActionState<VerifyState, FormData>(verifyAction, {});
-  const [mode, setMode] = useState<VerifyMode>('totp');
-  const form = useRef<HTMLFormElement>(null);
-  // an error belongs to the field it was about
-  const shown: VerifyState = state.mode === mode ? state : {};
-  const recovery = mode === 'recovery';
+import { t, type Locale } from '@quart/shared';
+import { CodeStep } from '../../(auth)/CodeStep';
+import { useFlows, useNavigate } from '../../(auth)/clerk-flows';
+import { LogoutButton } from '../../(auth)/flow-ui';
+import auth from '../../(auth)/auth.module.css';
+import { cancelChallengeAction } from '../login/actions';
 
-  useEffect(() => {
-    if (!state.error) return;
-    const field = form.current?.elements.namedItem('code');
-    if (field instanceof HTMLInputElement) field.focus();
-  }, [state]);
-
+export function VerifyForm({ locale, email }: { locale: Locale; email: string }) {
+  const flows = useFlows();
+  const navigate = useNavigate();
   return (
-    <>
-      <h1 className={auth.title}>{t(locale, recovery ? 'admin.verify.recoveryTitle' : 'admin.verify.title')}</h1>
-      <p className={auth.lede}>
-        {recovery ? t(locale, 'admin.verify.recoveryLede') : t(locale, 'admin.verify.lede', { email })}
-      </p>
-      <form ref={form} className={auth.form} action={action} noValidate>
-        <input type="hidden" name="method" value={mode} />
-        <Field
-          // a new field for each mode: focused, empty, with its own keyboard and autofill hints
-          key={mode}
-          id="code"
-          name="code"
-          label={t(locale, recovery ? 'admin.verify.recoveryCode' : 'admin.verify.code')}
-          className={cx(a.code, recovery && a.recovery)}
-          inputMode={recovery ? 'text' : 'numeric'}
-          autoComplete={recovery ? 'off' : 'one-time-code'}
-          autoCapitalize="none"
-          spellCheck={false}
-          maxLength={recovery ? 11 : 7}
-          placeholder={recovery ? 'xxxx-xxxx' : '000 000'}
-          defaultValue={shown.values?.code}
-          aria-invalid={shown.error ? true : undefined}
-          aria-describedby={shown.error ? 'verify-problem' : undefined}
-          disabled={shown.locked}
-          autoFocus
-        />
-        {shown.error && (
-          <Problem alert id="verify-problem" icon={shown.locked ? 'lock' : 'triangle'}>
-            {shown.error}
-          </Problem>
-        )}
-        <Button className={auth.submit} variant="primary" type="submit" disabled={pending || shown.locked}>
-          {t(locale, 'admin.verify.submit')}
-        </Button>
-      </form>
-      <Button
-        variant="ghost"
-        icon={recovery ? 'phone' : 'key'}
-        className={a.swap}
-        onClick={() => setMode(recovery ? 'totp' : 'recovery')}
-      >
-        {t(locale, recovery ? 'admin.verify.useApp' : 'admin.verify.useRecovery')}
-      </Button>
-      <form className={a.fine} action={cancelChallengeAction}>
-        {t(locale, 'admin.verify.expires', { time: expires })}{' '}
-        <button type="submit" className={a.inlineLink}>
-          {t(locale, 'admin.verify.restart')}
-        </button>
-      </form>
-    </>
+    <CodeStep
+      locale={locale}
+      email={email}
+      start="totp"
+      seller
+      submit={({ strategy, code }) => flows.seller.verify({ strategy: strategy === 'backup_code' ? 'backup_code' : 'totp', code })}
+      onDone={() => navigate('/admin', { reload: true })}
+      restart={
+        <LogoutButton to="/admin/login" action={cancelChallengeAction} className={auth.inlineLink} formClassName={auth.inlineForm}>
+          {t(locale, 'auth.code.restart')}
+        </LogoutButton>
+      }
+    />
   );
 }

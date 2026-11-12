@@ -9,13 +9,15 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 type VerifyToken = (token: string, opts: { authorizedParties?: string[]; secretKey?: string }) => Promise<Record<string, unknown>>;
 type GetSession = (id: string) => Promise<{ status: string; userId: string }>;
+type GetUserList = (params: { emailAddress?: string[]; limit?: number }) => Promise<{ data: unknown[]; totalCount: number }>;
 const clerkServer = vi.hoisted(() => ({
   verifyToken: vi.fn<VerifyToken>(async () => ({ sub: 'user_sara', sid: 'sess_1', sts: 'active', azp: 'https://anywhere.example' })),
   getSession: vi.fn<GetSession>(async () => ({ status: 'active', userId: 'user_sara' })),
+  getUserList: vi.fn<GetUserList>(async () => ({ data: [], totalCount: 0 })),
 }));
 vi.mock('@clerk/nextjs/server', () => ({
   verifyToken: clerkServer.verifyToken,
-  clerkClient: async () => ({ sessions: { getSession: clerkServer.getSession } }),
+  clerkClient: async () => ({ sessions: { getSession: clerkServer.getSession }, users: { getUserList: clerkServer.getUserList } }),
 }));
 
 import { liveClerk } from '@/server/auth/clerk-live';
@@ -64,5 +66,33 @@ describe('the live seam: verifySessionToken', () => {
     expect(await liveClerk().verifySessionToken(TOKEN, parties)).toBeNull();
     clerkServer.getSession.mockRejectedValueOnce(Object.assign(new Error('not found'), { status: 404 }));
     expect(await liveClerk().verifySessionToken(TOKEN, parties)).toBeNull();
+  });
+});
+
+describe('the live seam: findUserByEmail (superadmin:grant)', () => {
+  it('asks the Backend API for the address, and maps the first user', async () => {
+    expect(await liveClerk().findUserByEmail('nadia@quart.app')).toBeNull();
+    expect(clerkServer.getUserList).toHaveBeenCalledWith({ emailAddress: ['nadia@quart.app'], limit: 1 });
+    clerkServer.getUserList.mockResolvedValueOnce({
+      data: [
+        {
+          id: 'user_nadia',
+          firstName: 'Nadia',
+          lastName: 'Ben Salah',
+          primaryEmailAddress: { emailAddress: 'nadia@quart.app', verification: { status: 'verified' } },
+          totpEnabled: false,
+          unsafeMetadata: {},
+        },
+      ],
+      totalCount: 1,
+    });
+    expect(await liveClerk().findUserByEmail('nadia@quart.app')).toEqual({
+      id: 'user_nadia',
+      primaryEmail: 'nadia@quart.app',
+      emailVerified: true,
+      name: 'Nadia Ben Salah',
+      totpEnabled: false,
+      unsafeMetadata: {},
+    });
   });
 });

@@ -13,8 +13,8 @@ export interface FlowError {
   lockedUntil?: number;
 }
 
-/** A step's result: where the flow stands now, or what went wrong. */
-export type Outcome<S extends string> = { ok: true; status: S } | { ok: false; error: FlowError };
+/** A step's result: where the flow stands now (with what the step brought back), or what went wrong. */
+export type Outcome<S extends string, D extends object = object> = ({ ok: true; status: S } & D) | { ok: false; error: FlowError };
 
 /** `signed_in`: the session is active (Clerk's `finalize()` ran): Quart's server takes over. */
 export type SignedIn = 'signed_in';
@@ -69,6 +69,28 @@ export interface ClerkFlows {
     /** Saves the new password and ends the account's OTHER web sessions; then signed in, or the code step. */
     newPassword(password: string): Promise<Outcome<SignedIn | 'needs_second_factor'>>;
   };
-  /** Ends this browser's Clerk session. */
+  /**
+   * The seller, signed in (Plan 3C Task 4): the authenticator's setup on the Clerk user, and the
+   * 12-hour code through Clerk's session reverification.
+   */
+  seller: {
+    /**
+     * Whether Clerk wants the password again before it makes an authenticator key: it was typed
+     * 10 minutes ago or more (or never, in this session).
+     */
+    passwordIsStale(): Promise<boolean>;
+    /** "Confirmez votre mot de passe": Clerk's reverification with the password (first factor). */
+    confirmPassword(password: string): Promise<Outcome<'confirmed'>>;
+    /** A new authenticator key: the secret to type, and the `otpauth://` URI the QR code draws. */
+    createTotp(): Promise<Outcome<'created', { secret: string; uri: string }>>;
+    /**
+     * "Activer": the first code turns the authenticator on, and brings the ten backup codes. The
+     * same code also counts as the session's second factor when Clerk takes it twice.
+     */
+    enableTotp(code: string): Promise<Outcome<'enabled', { backupCodes: string[] }>>;
+    /** The 12-hour code: Clerk's second-factor reverification of this session. */
+    verify(input: { strategy: 'totp' | 'backup_code'; code: string }): Promise<Outcome<'verified'>>;
+  };
+  /** Ends this browser's Clerk session. It throws when Clerk can't be reached. */
   signOut(): Promise<void>;
 }

@@ -16,7 +16,17 @@ export type FlowScreen =
   | 'emailCode'
   | 'forgot'
   | 'resetCode'
-  | 'resetPassword';
+  | 'resetPassword'
+  /* the seller's (Plan 3C Task 4) */
+  | 'sellerSignIn'
+  | 'confirmPassword'
+  | 'setupCode';
+
+/** Each screen's lockout sentence, with the time (the approved seller ones say it their way). */
+const LOCKED: Partial<Record<FlowScreen, MessageKey>> = {
+  sellerSignIn: 'admin.login.locked',
+  confirmPassword: 'admin.confirm.locked',
+};
 
 export interface ShownError {
   message: string;
@@ -48,7 +58,7 @@ export function clerkErrorMessage(err: FlowError, screen: FlowScreen, locale: Lo
 
   if (code === 'user_locked') {
     const message = err.lockedUntil
-      ? t(locale, 'auth.code.locked', { time: clockTime(err.lockedUntil) })
+      ? t(locale, LOCKED[screen] ?? 'auth.code.locked', { time: clockTime(err.lockedUntil) })
       : t(locale, 'auth.code.lockedLater');
     return { message, locked: true };
   }
@@ -58,6 +68,7 @@ export function clerkErrorMessage(err: FlowError, screen: FlowScreen, locale: Lo
 
   switch (screen) {
     case 'signIn':
+    case 'sellerSignIn':
       if (code === 'form_password_incorrect' || code === 'form_identifier_not_found' || code === 'strategy_for_user_invalid') {
         return say('auth.invalid', 'password');
       }
@@ -85,7 +96,11 @@ export function clerkErrorMessage(err: FlowError, screen: FlowScreen, locale: Lo
       if (code === 'verification_failed' || code === 'too_many_requests') return say('auth.verify.tooMany', 'code');
       break;
     case 'totp':
+    case 'setupCode':
       if (code === 'form_code_incorrect' || code === 'verification_failed') return say('admin.verify.wrong', 'code');
+      break;
+    case 'confirmPassword':
+      if (code === 'form_password_incorrect') return say('admin.confirm.wrong', 'password');
       break;
     case 'backupCode':
       // one sentence for wrong and used: telling them apart would help a guesser

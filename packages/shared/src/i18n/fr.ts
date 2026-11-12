@@ -267,6 +267,15 @@ export const fr: Messages = {
       customerLink: 'Connexion au tableau de bord',
     },
     step: 'Étape {n} sur 2',
+    // before the authenticator's key, when the password was typed more than 10 minutes ago (Clerk's reverification)
+    confirm: {
+      title: 'Confirmez votre mot de passe',
+      lede: "Votre mot de passe a été saisi il y a plus de 10 minutes. Confirmez-le pour afficher votre clé d'authentification.",
+      submit: 'Confirmer et afficher la clé',
+      wrong: 'Mot de passe incorrect.',
+      locked: "Trop d'essais. Ce compte est bloqué jusqu'à {time}.",
+      notYours: "Ce n'est pas votre compte\u00a0?",
+    },
     setup: {
       title: 'Activez la double authentification',
       lede: "Obligatoire pour l'espace vendeur, car ce compte peut suspendre n'importe quelle entreprise cliente.",

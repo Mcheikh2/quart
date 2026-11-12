@@ -43,6 +43,8 @@ export interface ClerkSeam {
   verifySessionToken(token: string, opts: { authorizedParties: string[] }): Promise<{ userId: string } | null>;
   /** The Clerk user, or null when Clerk doesn't know the id. */
   getUser(id: string): Promise<ClerkUserInfo | null>;
+  /** The Clerk user with this address, or null (`superadmin:grant` only). */
+  findUserByEmail(email: string): Promise<ClerkUserInfo | null>;
   /**
    * Minutes since this web session last passed a second factor (the token's `fva[1]`, read
    * directly), or null when it never did or nobody is signed in.

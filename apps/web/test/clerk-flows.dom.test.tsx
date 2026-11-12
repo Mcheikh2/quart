@@ -38,7 +38,7 @@ import { AccountMenu } from '@/app/(app)/AccountMenu';
 import { clerkErrorMessage } from '@/app/(auth)/clerk-errors';
 import { FinishForm } from '@/app/(auth)/finish/FinishForm';
 import { ForgotForm } from '@/app/(auth)/forgot/ForgotForm';
-import { InviteForm } from '@/app/(auth)/invite/[token]/InviteForm';
+import { InviteAcceptForm, InviteForm } from '@/app/(auth)/invite/[token]/InviteForm';
 import { LoginForm } from '@/app/(auth)/login/LoginForm';
 import { ResetForm } from '@/app/(auth)/reset/ResetForm';
 import { SignupForm } from '@/app/(auth)/signup/SignupForm';
@@ -497,6 +497,30 @@ describe('Terminer la création de votre entreprise', () => {
     expect(document.querySelector('input[type=password]')).toBeNull();
     expect(document.querySelector('button[type=submit]')!.textContent).toBe("Commencer l'essai gratuit");
   });
+
+  it('a refused submit puts the focus back in the field it was about', async () => {
+    actions.completeSignupAction.mockResolvedValueOnce({
+      error: t('fr', 'auth.error.companyName'),
+      field: 'companyName',
+      values: { companyName: '', ownerName: 'Youssef Hamdi' },
+    } as never);
+    mount(<FinishForm locale="fr" email="youssef@kelibia-nautique.tn" draft={null} nowIso="2026-11-12T13:32:00.000Z" />);
+    await settle();
+    await submit();
+    expect(byId('companyName-error').textContent).toBe(t('fr', 'auth.error.companyName'));
+    expect(document.activeElement).toBe(byId('companyName'));
+  });
+});
+
+describe('accepting a pending invitation, signed in', () => {
+  it('a refused name puts the focus back in it', async () => {
+    const accept = vi.fn(async () => ({ error: t('fr', 'auth.error.name'), field: 'name' as const, values: { name: '' } }));
+    mount(<InviteAcceptForm locale="fr" company="Medina Digital" name="" action={accept} />);
+    await submit();
+    expect(accept).toHaveBeenCalledOnce();
+    expect(byId('name-error').textContent).toBe(t('fr', 'auth.error.name'));
+    expect(document.activeElement).toBe(byId('name'));
+  });
 });
 
 /* ---------- sign-out ---------- */
@@ -512,6 +536,17 @@ describe('sign-out', () => {
     expect(h.navigate).toHaveBeenCalledWith('/login', { reload: true });
     // the no-JS fallback (the server action) isn't used when JS runs
     expect(actions.logoutAction).not.toHaveBeenCalled();
+  });
+
+  it("a failed Clerk sign-out (offline) falls back to the server action, never a silent bounce", async () => {
+    h.flows.signOut.mockRejectedValue(new Error('Failed to fetch'));
+    mount(<AccountMenu initials="SF" name="Sami Ferchichi" company="Medina Digital" label="Votre compte" logout="Se déconnecter" />);
+    document.querySelector('details')!.open = true;
+    await click('Se déconnecter');
+    // the server ends the session on Clerk's side and redirects to the log-in itself
+    expect(actions.logoutAction).toHaveBeenCalledOnce();
+    // no reload of /login, which would send the still-signed-in person back to Today
+    expect(h.navigate).not.toHaveBeenCalled();
   });
 });
 
@@ -534,6 +569,11 @@ describe('error copy', () => {
       ['verification_failed', 'emailCode', 'auth.verify.tooMany', 'code'],
       ['form_code_incorrect', 'totp', 'admin.verify.wrong', 'code'],
       ['form_code_incorrect', 'backupCode', 'admin.verify.wrongRecovery', 'code'],
+      // the seller's screens
+      ['form_password_incorrect', 'sellerSignIn', 'auth.invalid', 'password'],
+      ['form_identifier_not_found', 'sellerSignIn', 'auth.invalid', 'password'],
+      ['form_password_incorrect', 'confirmPassword', 'admin.confirm.wrong', 'password'],
+      ['form_code_incorrect', 'setupCode', 'admin.verify.wrong', 'code'],
       ['captcha_invalid', 'signUp', 'auth.captcha.failed', undefined],
       ['captcha_unavailable', 'signUp', 'auth.captcha.blocked', undefined],
       ['user_deactivated', 'signIn', 'auth.deactivated', undefined],
@@ -548,6 +588,16 @@ describe('error copy', () => {
     }
     expect(clerkErrorMessage({ code: 'user_locked' }, 'signIn', 'en')).toEqual({
       message: t('en', 'auth.code.lockedLater'),
+      locked: true,
+    });
+    // Clerk's lockout in each seller sheet's own approved sentence
+    const until = new Date(2026, 10, 12, 15, 32).getTime();
+    expect(clerkErrorMessage({ code: 'user_locked', lockedUntil: until }, 'sellerSignIn', 'fr')).toEqual({
+      message: t('fr', 'admin.login.locked', { time: '15:32' }),
+      locked: true,
+    });
+    expect(clerkErrorMessage({ code: 'user_locked', lockedUntil: until }, 'confirmPassword', 'en')).toEqual({
+      message: t('en', 'admin.confirm.locked', { time: '15:32' }),
       locked: true,
     });
   });

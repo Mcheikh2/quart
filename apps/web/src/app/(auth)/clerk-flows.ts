@@ -69,8 +69,23 @@ async function step<S extends string>(
   }
 }
 
+/** Runs calls on Clerk's session or user resources (these throw); a thrown error is a failed outcome. */
+async function attempt<O>(run: () => Promise<O>): Promise<O | { ok: false; error: FlowError }> {
+  try {
+    return await run();
+  } catch (err) {
+    return failed(err);
+  }
+}
+
 // Quart routes after a sign-in itself, so finalize() only makes the session active.
 const stay = async () => {};
+
+/**
+ * How old the password may be before Clerk asks for it again to make an authenticator key: its
+ * "strict" reverification for sensitive actions (spec §5.3).
+ */
+const PASSWORD_FRESH_MINUTES = 10;
 
 export function liveFlows(get: () => Live): ClerkFlows {
   const finalizeIn = async (): Promise<Outcome<SignedIn>> => step(() => get().signIn.finalize({ navigate: stay }), () => ({ ok: true, status: 'signed_in' }));
@@ -86,6 +101,21 @@ export function liveFlows(get: () => Live): ClerkFlows {
     }
     return unexpected(signIn.status);
   };
+
+  /** The signed-in session and its user (the seller's steps need both); `signed_out` without. */
+  const signedOut = () => Object.assign(new Error('signed out'), { code: 'signed_out' });
+  const session = () => {
+    const s = get().clerk.session;
+    if (!s) throw signedOut();
+    return s;
+  };
+  const user = () => {
+    const u = get().clerk.user;
+    if (!u) throw signedOut();
+    return u;
+  };
+  /** The session whose second-factor reverification has started. */
+  let reverifying: string | null = null;
 
   return {
     mode: 'live',
@@ -164,13 +194,70 @@ export function liveFlows(get: () => Live): ClerkFlows {
           },
         ),
     },
+    seller: {
+      async passwordIsStale() {
+        await loaded(get().clerk);
+        const age = get().clerk.session?.factorVerificationAge?.[0];
+        return typeof age !== 'number' || age < 0 || age >= PASSWORD_FRESH_MINUTES;
+      },
+      confirmPassword: (password) =>
+        attempt(async () => {
+          const s = session();
+          await s.startVerification({ level: 'first_factor' });
+          const v = await s.attemptFirstFactorVerification({ strategy: 'password', password });
+          return v.status === 'complete' ? { ok: true as const, status: 'confirmed' as const } : unexpected(v.status);
+        }),
+      createTotp: () =>
+        attempt(async () => {
+          const totp = await user().createTOTP();
+          return totp.secret && totp.uri
+            ? { ok: true as const, status: 'created' as const, secret: totp.secret, uri: totp.uri }
+            : unexpected('totp_without_secret');
+        }),
+      enableTotp: (code) =>
+        attempt(async () => {
+          const u = user();
+          const totp = await u.verifyTOTP({ code });
+          // Clerk hands the codes over with the first verification; otherwise they are made now
+          const backupCodes = totp.backupCodes?.length ? totp.backupCodes : (await u.createBackupCode()).codes;
+          try {
+            // the same code as the session's second factor, so the seller is in at once
+            const s = session();
+            await s.startVerification({ level: 'second_factor' });
+            const v = await s.attemptSecondFactorVerification({ strategy: 'totp', code });
+            if (v.status === 'complete') await s.getToken({ skipCache: true });
+          } catch {
+            // Clerk takes a code once: the 12-hour code step then asks for the next one
+          }
+          return { ok: true as const, status: 'enabled' as const, backupCodes };
+        }),
+      async verify({ strategy, code }) {
+        try {
+          const s = session();
+          // one reverification per session, then each code tried against it
+          if (reverifying !== s.id) {
+            await s.startVerification({ level: 'second_factor' });
+            reverifying = s.id;
+          }
+          const v = await s.attemptSecondFactorVerification({ strategy, code });
+          if (v.status !== 'complete') return unexpected(v.status);
+          // the session's token carries the new factor age from now on (Quart's server reads it)
+          await s.getToken({ skipCache: true });
+          return { ok: true, status: 'verified' };
+        } catch (err) {
+          const out = failed(err);
+          // anything but a wrong code (an expired check, say) starts a new one next time
+          if (out.error.code !== 'form_code_incorrect') reverifying = null;
+          return out;
+        }
+      },
+    },
     async signOut() {
       await get().clerk.signOut();
     },
   };
 }
 
-/** Reads the box at each step (after mount: a screen calls Clerk from an effect or a handler). */
 /** The latest futures, set after each render and read at each step (from a handler or an effect). */
 class Latest {
   private value: Live | null = null;
@@ -214,9 +301,9 @@ async function fakeCall<T>(op: string, body: object = {}): Promise<T> {
   return (await res.json()) as T;
 }
 
-async function fakeOutcome<S extends string>(op: string, body: object = {}): Promise<Outcome<S>> {
+async function fakeOutcome<S extends string, D extends object = object>(op: string, body: object = {}): Promise<Outcome<S, D>> {
   try {
-    return await fakeCall<Outcome<S>>(op, body);
+    return await fakeCall<Outcome<S, D>>(op, body);
   } catch (err) {
     return failed(err);
   }
@@ -247,8 +334,17 @@ export function fakeFlows(): ClerkFlows {
       verifyCode: (code) => fakeOutcome('reset.verify', { code }),
       newPassword: (password) => fakeOutcome('reset.password', { password, signOutOfOtherSessions: true }),
     },
+    seller: {
+      passwordIsStale: async () =>
+        (await fakeCall<{ passwordIsStale?: boolean }>('seller.state').catch(() => ({ passwordIsStale: true }))).passwordIsStale !== false,
+      confirmPassword: (password) => fakeOutcome('seller.confirmPassword', { password }),
+      createTotp: () => fakeOutcome('seller.createTotp'),
+      enableTotp: (code) => fakeOutcome('seller.enableTotp', { code }),
+      verify: (input) => fakeOutcome('seller.verify', input),
+    },
     async signOut() {
-      await fakeOutcome('signOut');
+      const res = await fakeOutcome('signOut');
+      if (!res.ok) throw new Error(res.error.code);
     },
   };
 }
@@ -307,6 +403,7 @@ const NO_FLOWS: ClerkFlows = {
   signUp: { state: missing, start: missing, resendCode: missing, verifyCode: missing },
   signIn: { state: missing, password: missing, secondFactor: missing, resendEmailCode: missing, restart: missing },
   reset: { start: missing, resendCode: missing, verifyCode: missing, newPassword: missing },
+  seller: { passwordIsStale: missing, confirmPassword: missing, createTotp: missing, enableTotp: missing, verify: missing },
   signOut: missing,
 };
 

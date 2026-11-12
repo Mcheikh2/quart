@@ -75,6 +75,12 @@ export function liveClerk(): ClerkSeam {
       }
     },
 
+    async findUserByEmail(email) {
+      const { clerkClient } = await server();
+      const { data } = await (await clerkClient()).users.getUserList({ emailAddress: [email], limit: 1 });
+      return data[0] ? userInfoFromUser(data[0]) : null;
+    },
+
     async secondFactorAgeMinutes() {
       const { auth } = await server();
       return secondFactorAge((await auth()).factorVerificationAge);

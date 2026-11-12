@@ -1,11 +1,12 @@
 /**
  * Server actions under /admin can be posted to directly, without opening their page, so the
- * pages' checks don't cover them. Every admin action asks `requireAdmin()` first; the three
- * sign-in steps (login, setup, verify) are Clerk's flows (Plan 3C Task 4) and, until then, write
- * nothing. This file scans for every server action by its 'use server' directive, then calls each
- * admin action as a stranger, a customer, a seller short of a fresh second factor, and a flagged
- * member, and expects a redirect to /admin/login with nothing written. It grows by itself as Tasks
- * 11–13 add actions.
+ * pages' checks don't cover them. Every admin action awaits `requireAdmin()` first. The sign-in
+ * steps are Clerk's flows in the browser (Plan 3C Task 4); their two small actions (cancel, and
+ * "the authenticator is on") write nothing. This file scans for every server action by its
+ * 'use server' directive, then calls each admin action as a stranger, a customer, a seller short
+ * of the authenticator or of a fresh second factor, and a flagged member, and expects each to be
+ * sent on (to the seller's log-in, the authenticator's setup or the code step) with nothing
+ * written. It grows by itself as Tasks 11–13 add actions.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -32,9 +33,8 @@ vi.mock('next/navigation', async (original) => ({
   },
 }));
 
-import { cancelChallengeAction, adminLoginAction } from '@/app/admin/login/actions';
-import { confirmSetupAction } from '@/app/admin/setup/actions';
-import { verifyAction } from '@/app/admin/verify/actions';
+import { cancelChallengeAction } from '@/app/admin/login/actions';
+import { totpEnabledAction } from '@/app/admin/setup/actions';
 import { requireAdmin } from '@/server/admin/require-admin';
 import { setClerkForTests } from '@/server/auth/clerk';
 import { createFakeClerk, type FakeClerk } from '@/server/auth/clerk-fake';
@@ -73,8 +73,12 @@ async function seller(clerkUserId: string, email: string, opts: { totp?: boolean
   return user;
 }
 
-/** The Clerk sessions an outsider can come with: each is signed in when `enter()` runs. */
-async function strangers(): Promise<Array<[string, () => unknown]>> {
+/**
+ * The Clerk sessions an outsider can come with, each signed in when `enter()` runs, and where
+ * `requireAdmin()` sends it: a seller short of the authenticator to its setup, one short of a fresh
+ * second factor to the code step, anyone else to the seller's log-in.
+ */
+async function strangers(): Promise<Array<[string, () => unknown, string]>> {
   const company = await insertCompany(db, { name: 'Medina Digital' });
   const owner = await insertUser(db, { clerkUserId: 'user_sami', email: 'sami@medinadigital.tn' });
   await insertMembership(db, company.id, owner.id, 'owner');
@@ -87,13 +91,13 @@ async function strangers(): Promise<Array<[string, () => unknown]>> {
   clerk.addUser({ id: 'user_unknown', email: 'unknown@example.com', totpEnabled: true });
   rec.log.length = 0;
   return [
-    ['no session', () => clerk.signOut()],
-    ['a customer with an authenticator and a fresh code', () => clerk.signIn('user_sami', { secondFactorAgeMinutes: 1 })],
-    ['a seller without an authenticator', () => clerk.signIn('user_sonia', { secondFactorAgeMinutes: 1 })],
-    ['a seller signed in with the password only', () => clerk.signIn('user_yassine')],
-    ['a seller whose second factor is 13 hours old', () => clerk.signIn('user_yassine', { secondFactorAgeMinutes: 13 * 60 })],
-    ['a super-admin flag on a member', () => clerk.signIn('user_flagged', { secondFactorAgeMinutes: 1 })],
-    ['a Clerk account Quart does not know', () => clerk.signIn('user_unknown', { secondFactorAgeMinutes: 1 })],
+    ['no session', () => clerk.signOut(), '/admin/login'],
+    ['a customer with an authenticator and a fresh code', () => clerk.signIn('user_sami', { secondFactorAgeMinutes: 1 }), '/admin/login'],
+    ['a seller without an authenticator', () => clerk.signIn('user_sonia', { secondFactorAgeMinutes: 1 }), '/admin/setup'],
+    ['a seller signed in with the password only', () => clerk.signIn('user_yassine'), '/admin/verify'],
+    ['a seller whose second factor is 13 hours old', () => clerk.signIn('user_yassine', { secondFactorAgeMinutes: 13 * 60 }), '/admin/verify'],
+    ['a super-admin flag on a member', () => clerk.signIn('user_flagged', { secondFactorAgeMinutes: 1 }), '/admin/login'],
+    ['a Clerk account Quart does not know', () => clerk.signIn('user_unknown', { secondFactorAgeMinutes: 1 }), '/admin/login'],
   ];
 }
 
@@ -107,13 +111,12 @@ describe('server actions, found by their directive', () => {
     expect(rels.filter((rel) => SIGN_IN_STEPS.some((p) => rel.startsWith(p))).sort()).toEqual([
       'app/admin/login/actions.ts',
       'app/admin/setup/actions.ts',
-      'app/admin/verify/actions.ts',
     ]);
     // an inline 'use server' function would be an action no scan sees
     expect(inlineServerActions()).toEqual([]);
   });
 
-  it('every admin action calls requireAdmin() as its first statement', () => {
+  it('every exported admin action calls await requireAdmin() first', () => {
     const modules = serverActionModules().filter(
       (m) => m.rel.startsWith('app/admin/') && !SIGN_IN_STEPS.some((p) => m.rel.startsWith(p)),
     );
@@ -123,7 +126,8 @@ describe('server actions, found by their directive', () => {
       const { actions, problems } = exportedActions(mod);
       expect(problems).toEqual([]);
       for (const fn of actions) {
-        expect(guardIsFirst(fn, ['requireAdmin']), `${mod.rel}: ${fn.name?.text}`).toBe(true);
+        // awaited: an un-awaited redirect would let the action run on
+        expect(guardIsFirst(fn, ['requireAdmin'], { awaited: true }), `${mod.rel}: ${fn.name?.text}`).toBe(true);
         count++;
       }
     }
@@ -144,7 +148,7 @@ describe('admin actions called directly', () => {
       const exports = (await import(`@/${mod.rel.replace(/\.tsx?$/, '')}`)) as Record<string, (...args: unknown[]) => Promise<unknown>>;
       for (const fn of exportedActions(mod).actions) {
         const name = fn.name!.text;
-        for (const [who, enter] of cases) {
+        for (const [who, enter, to] of cases) {
           await enter();
           jar.sets.length = 0;
           rec.log.length = 0;
@@ -152,7 +156,7 @@ describe('admin actions called directly', () => {
           const form = new FormData();
           form.set('companyId', '00000000-0000-4000-8000-000000000000');
           await expect(exports[name]!({}, form), `${mod.rel} ${name} as ${who}`).rejects.toMatchObject({
-            redirectedTo: '/admin/login',
+            redirectedTo: to,
           });
           expect(rec.log.filter(isWrite), `${mod.rel} ${name} as ${who}`).toEqual([]);
           expect(jar.sets, `${mod.rel} ${name} as ${who}`).toEqual([]);
@@ -172,7 +176,7 @@ describe('admin actions called directly', () => {
     // let in until 12 hours after the factor, and no longer
     expect(Date.now() - admin.secondFactorAt.getTime()).toBeGreaterThanOrEqual(12 * 3_600_000 - 60_000);
     clerk.signIn('user_yassine', { secondFactorAgeMinutes: 12 * 60 + 1 });
-    await expect(requireAdmin()).rejects.toMatchObject({ redirectedTo: '/admin/login' });
+    await expect(requireAdmin()).rejects.toMatchObject({ redirectedTo: '/admin/verify' });
   });
 
   it('signing out ends the Clerk session', async () => {
@@ -202,39 +206,20 @@ describe('the seller pages', () => {
   });
 });
 
-/* ---------- the sign-in steps, until Clerk's flows replace them (Plan 3C Task 4) ---------- */
+/* ---------- the sign-in steps' own actions ---------- */
 
 describe('the sign-in steps', () => {
-  const form = (entries: Record<string, string>) => {
-    const f = new FormData();
-    for (const [k, v] of Object.entries(entries)) f.set(k, v);
-    return f;
-  };
-
-  it('the password step checks nothing and writes nothing (Quart has no passwords)', async () => {
-    await seller('user_yassine', 'yassine@quart.app');
-    rec.log.length = 0;
-    expect(await adminLoginAction({}, form({ email: 'yassine@quart.app', password: 'seller-password-1' }))).toEqual({
-      error: "Une erreur s'est produite. Réessayez.",
-      values: { email: 'yassine@quart.app' },
-    });
-    expect(rec.log.filter(isWrite)).toEqual([]);
-    expect(jar.sets).toEqual([]);
-  });
-
-  it('setup and verify write nothing and go back to the login, whoever asks', async () => {
+  it('"the authenticator is on" writes nothing and sets no cookie, whoever asks', async () => {
     const cases = await strangers();
     for (const [who, enter] of cases) {
       await enter();
-      for (const [name, run] of [
-        ['setup', () => confirmSetupAction()],
-        ['verify', () => verifyAction()],
-      ] as const) {
-        rec.log.length = 0;
-        jar.sets.length = 0;
-        await expect(run(), `${name} as ${who}`).rejects.toMatchObject({ redirectedTo: '/admin/login' });
-        expect(rec.log.filter(isWrite), `${name} as ${who}`).toEqual([]);
-      }
+      rec.log.length = 0;
+      jar.sets.length = 0;
+      clerk.calls.length = 0;
+      await expect(totpEnabledAction(), who).resolves.toBeUndefined();
+      expect(rec.log.filter(isWrite), who).toEqual([]);
+      expect(jar.sets, who).toEqual([]);
+      expect(clerk.calls, who).not.toContain('signOut');
     }
   });
 
@@ -248,7 +233,9 @@ describe('the sign-in steps', () => {
 
     await seller('user_yassine', 'yassine@quart.app', { totp: false });
     clerk.signIn('user_yassine');
+    rec.log.length = 0;
     await expect(cancelChallengeAction()).rejects.toMatchObject({ redirectedTo: '/admin/login' });
     expect(await clerk.currentUserId()).toBeNull();
+    expect(rec.log.filter(isWrite)).toEqual([]);
   });
 });

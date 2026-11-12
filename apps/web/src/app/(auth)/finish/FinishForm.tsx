@@ -6,7 +6,7 @@
  * has it) and with the account's verified address read-only; prefilled from the interrupted
  * sign-up when there is one. The same button as the sign-up: the trial starts here.
  */
-import { useActionState, useEffect, useRef } from 'react';
+import { useActionState, useRef } from 'react';
 import { t, type Locale } from '@quart/shared';
 import { Button } from '@/components/Button';
 import { Field } from '@/components/Field';
@@ -14,7 +14,7 @@ import { Segmented } from '@/components/Segmented';
 import { completeSignupAction } from '../actions';
 import { Problem, fieldError, formError } from '../fields';
 import type { FormState } from '../form-state';
-import { Verified } from '../flow-ui';
+import { Verified, useRefocus } from '../flow-ui';
 import { TimezoneField } from '../signup/TimezoneField';
 import { DEFAULT_ZONE } from '../signup/timezones';
 import s from '../auth.module.css';
@@ -44,14 +44,14 @@ export function FinishForm({
   draft: FinishDraft | null;
   nowIso: string;
 }) {
-  const [state, action, pending] = useActionState<FormState, FormData>(completeSignupAction, {});
   const form = useRef<HTMLFormElement>(null);
-  // after a refused submit, back to the field it was about
-  useEffect(() => {
-    if (!state.error || !state.field) return;
-    const el = form.current?.elements.namedItem(state.field);
-    if (el instanceof HTMLInputElement || el instanceof HTMLSelectElement) el.focus();
-  }, [state]);
+  const refocus = useRefocus(form);
+  const [state, action, pending] = useActionState<FormState, FormData>(async (prev, data) => {
+    const next = await completeSignupAction(prev, data);
+    // a refused submit: back to the field it was about
+    if (next.error && next.field) refocus(next.field);
+    return next;
+  }, {});
   const v = state.values ?? {};
   const err = (name: Parameters<typeof fieldError>[1]) => fieldError(state, name);
   const kept = (name: 'companyName' | 'ownerName') => v[name] ?? draft?.[name] ?? '';

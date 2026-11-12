@@ -265,6 +265,15 @@ export const en = {
       customerLink: 'Log in to the dashboard',
     },
     step: 'Step {n} of 2',
+    // before the authenticator's key, when the password was typed more than 10 minutes ago (Clerk's reverification)
+    confirm: {
+      title: 'Confirm your password',
+      lede: 'You typed your password more than 10 minutes ago. Confirm it to show your authenticator key.',
+      submit: 'Confirm and show the key',
+      wrong: 'Wrong password.',
+      locked: 'Too many attempts. This account is locked until {time}.',
+      notYours: 'Not your account?',
+    },
     setup: {
       title: 'Turn on two-step verification',
       lede: 'Required for the seller area, because this account can suspend any customer company.',

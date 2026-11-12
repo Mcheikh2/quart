@@ -1,10 +1,11 @@
 'use client';
 
 /**
- * Small pieces the Clerk-backed screens share (Plan 3C Task 3): the resend button with its
- * countdown, the bot-check slot, sign-out through Clerk, and the "Vérifié" tag.
+ * Small pieces the Clerk-backed screens share (Plan 3C Tasks 3 and 4): the resend button with its
+ * countdown, the bot-check slot, sign-out through Clerk, the "Vérifié" tag, and the focus put back
+ * after an error.
  */
-import { useEffect, useState, type FormEvent, type ReactNode, type RefObject } from 'react';
+import { startTransition, useEffect, useState, type FormEvent, type ReactNode, type RefObject } from 'react';
 import { t, type Locale } from '@quart/shared';
 import { Button } from '@/components/Button';
 import { Icon } from '@/components/Icon';
@@ -134,17 +135,25 @@ export function SignOutLine({ question, label }: { question: string; label: stri
 
 /**
  * Signs out of Clerk, in the browser (Clerk's `signOut()`, which ends the session and its cookie at
- * once), then to the log-in. Without JS the form posts `logoutAction`, which ends the session on
- * Clerk's side.
+ * once), then a fresh `to` (the log-in). Without JS the form posts `action`, which ends the session
+ * on Clerk's side and redirects. When Clerk's sign-out fails in the browser (offline, Clerk
+ * unreachable), the same server action runs instead: reloading the log-in with the session still
+ * there would only send the person back where they were. If the server can't be reached either,
+ * the error page says so.
  */
 export function LogoutButton({
   children,
   className,
   formClassName,
+  to = '/login',
+  action = logoutAction,
 }: {
   children: ReactNode;
   className?: string;
   formClassName?: string;
+  to?: string;
+  /** The server's way to end the session (no JS, or Clerk's sign-out failed): the customer's, or a seller's. */
+  action?: () => Promise<void>;
 }) {
   const flows = useFlows();
   const navigate = useNavigate();
@@ -154,12 +163,14 @@ export function LogoutButton({
     setPending(true);
     try {
       await flows.signOut();
-    } finally {
-      navigate('/login', { reload: true });
+    } catch {
+      startTransition(action);
+      return;
     }
+    navigate(to, { reload: true });
   };
   return (
-    <form action={logoutAction} onSubmit={onSubmit} className={formClassName}>
+    <form action={action} onSubmit={onSubmit} className={formClassName}>
       <button type="submit" className={cx(className)} disabled={pending}>
         {children}
       </button>

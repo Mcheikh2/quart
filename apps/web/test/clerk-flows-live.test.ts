@@ -172,6 +172,117 @@ describe('liveFlows (Clerk Core 3 futures)', () => {
   });
 });
 
+/**
+ * The seller's steps on the signed-in session (Plan 3C Task 4): Clerk's session reverification
+ * (`startVerification` and its attempts) and the user's TOTP (`createTOTP`, `verifyTOTP`,
+ * `createBackupCode`). Stand-ins with `@clerk/shared`'s `SessionResource` / `UserResource` shapes:
+ * they record each call and answer from a script (a returned Error is thrown, as Clerk throws).
+ */
+function sellerClerk(opts: { fva?: [number, number] | null; script?: Record<string, (arg: unknown) => unknown> } = {}) {
+  const calls: Calls = [];
+  const call = (name: string) => async (arg?: unknown) => {
+    calls.push([name, arg]);
+    const out = opts.script?.[name]?.(arg);
+    if (out instanceof Error) throw out;
+    return out;
+  };
+  const session = {
+    id: 'sess_1',
+    factorVerificationAge: opts.fva === undefined ? [2, -1] : opts.fva,
+    startVerification: call('session.startVerification'),
+    attemptFirstFactorVerification: call('session.attemptFirstFactorVerification'),
+    attemptSecondFactorVerification: call('session.attemptSecondFactorVerification'),
+    getToken: call('session.getToken'),
+  };
+  const user = { createTOTP: call('user.createTOTP'), verifyTOTP: call('user.verifyTOTP'), createBackupCode: call('user.createBackupCode') };
+  const clerk = { loaded: true, session, user, signOut: vi.fn() };
+  return { calls, flows: liveFlows(() => ({ signIn: {}, signUp: {}, clerk }) as never) };
+}
+
+describe("liveFlows: the seller's session and authenticator", () => {
+  const CODES = ['k7mp3xq9', '4hdwtn8c', 'rv2e9kfa', 'mz6qp4ht', '8cxnw3jd', 'f5uar7ke', 't9vb2mhs', 'n3gex8wq', 'd6pk5yct', 'w2rfh9na'];
+
+  it('the password is stale when it was typed 10 minutes ago or more, or never', async () => {
+    expect(await sellerClerk({ fva: [2, -1] }).flows.seller.passwordIsStale()).toBe(false);
+    expect(await sellerClerk({ fva: [9, 0] }).flows.seller.passwordIsStale()).toBe(false);
+    expect(await sellerClerk({ fva: [10, -1] }).flows.seller.passwordIsStale()).toBe(true);
+    expect(await sellerClerk({ fva: [-1, -1] }).flows.seller.passwordIsStale()).toBe(true);
+    expect(await sellerClerk({ fva: null }).flows.seller.passwordIsStale()).toBe(true);
+  });
+
+  it("confirming the password is Clerk's first-factor reverification with the password", async () => {
+    const ok = sellerClerk({ script: { 'session.attemptFirstFactorVerification': () => ({ status: 'complete' }) } });
+    expect(await ok.flows.seller.confirmPassword('seller-password-1')).toEqual({ ok: true, status: 'confirmed' });
+    expect(ok.calls).toEqual([
+      ['session.startVerification', { level: 'first_factor' }],
+      ['session.attemptFirstFactorVerification', { strategy: 'password', password: 'seller-password-1' }],
+    ]);
+    const wrong = sellerClerk({ script: { 'session.attemptFirstFactorVerification': () => apiError('form_password_incorrect') } });
+    expect(await wrong.flows.seller.confirmPassword('nope')).toEqual({ ok: false, error: { code: 'form_password_incorrect' } });
+  });
+
+  it("the key is the user's createTOTP(): its secret and URI; a reverification Clerk wants is its own code", async () => {
+    const uri = 'otpauth://totp/Quart:yassine%40quart.app?secret=MZXW6YTBK4HN3LPQWE7VNSA5TGD2RCJF&issuer=Quart';
+    const ok = sellerClerk({ script: { 'user.createTOTP': () => ({ secret: 'MZXW6YTBK4HN3LPQWE7VNSA5TGD2RCJF', uri, verified: false }) } });
+    expect(await ok.flows.seller.createTotp()).toEqual({ ok: true, status: 'created', secret: 'MZXW6YTBK4HN3LPQWE7VNSA5TGD2RCJF', uri });
+    const stale = sellerClerk({ script: { 'user.createTOTP': () => apiError('session_reverification_required') } });
+    expect(await stale.flows.seller.createTotp()).toEqual({ ok: false, error: { code: 'session_reverification_required' } });
+  });
+
+  it("turning it on: verifyTOTP, its backup codes, then the same code for the session's second factor", async () => {
+    const { calls, flows } = sellerClerk({
+      script: {
+        'user.verifyTOTP': () => ({ verified: true, backupCodes: CODES }),
+        'session.attemptSecondFactorVerification': () => ({ status: 'complete' }),
+      },
+    });
+    expect(await flows.seller.enableTotp('482913')).toEqual({ ok: true, status: 'enabled', backupCodes: CODES });
+    expect(calls).toEqual([
+      ['user.verifyTOTP', { code: '482913' }],
+      ['session.startVerification', { level: 'second_factor' }],
+      ['session.attemptSecondFactorVerification', { strategy: 'totp', code: '482913' }],
+      ['session.getToken', { skipCache: true }],
+    ]);
+  });
+
+  it('turning it on: backup codes made when verifyTOTP brings none; a second use of the code refused is no failure', async () => {
+    const { calls, flows } = sellerClerk({
+      script: {
+        'user.verifyTOTP': () => ({ verified: true }),
+        'user.createBackupCode': () => ({ codes: CODES }),
+        'session.attemptSecondFactorVerification': () => apiError('form_code_incorrect'),
+      },
+    });
+    expect(await flows.seller.enableTotp('482913')).toEqual({ ok: true, status: 'enabled', backupCodes: CODES });
+    expect(calls.map(([n]) => n)).toEqual([
+      'user.verifyTOTP',
+      'user.createBackupCode',
+      'session.startVerification',
+      'session.attemptSecondFactorVerification',
+    ]);
+    const wrong = sellerClerk({ script: { 'user.verifyTOTP': () => apiError('form_code_incorrect') } });
+    expect(await wrong.flows.seller.enableTotp('000000')).toEqual({ ok: false, error: { code: 'form_code_incorrect' } });
+    expect(wrong.calls.map(([n]) => n)).toEqual(['user.verifyTOTP']);
+  });
+
+  it("the 12-hour check: Clerk's second-factor reverification, started once; the token renewed once complete", async () => {
+    let tries = 0;
+    const { calls, flows } = sellerClerk({
+      script: {
+        'session.attemptSecondFactorVerification': () => (++tries === 1 ? apiError('form_code_incorrect') : { status: 'complete' }),
+      },
+    });
+    expect(await flows.seller.verify({ strategy: 'totp', code: '000000' })).toEqual({ ok: false, error: { code: 'form_code_incorrect' } });
+    expect(await flows.seller.verify({ strategy: 'backup_code', code: 'k7mp3xq9' })).toEqual({ ok: true, status: 'verified' });
+    expect(calls).toEqual([
+      ['session.startVerification', { level: 'second_factor' }],
+      ['session.attemptSecondFactorVerification', { strategy: 'totp', code: '000000' }],
+      ['session.attemptSecondFactorVerification', { strategy: 'backup_code', code: 'k7mp3xq9' }],
+      ['session.getToken', { skipCache: true }],
+    ]);
+  });
+});
+
 describe('flowError', () => {
   it("reads Clerk's error code from an API response error, a Clerk error or anything else", () => {
     expect(flowError(apiError('form_password_incorrect'))).toEqual({ code: 'form_password_incorrect' });

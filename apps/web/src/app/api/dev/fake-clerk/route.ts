@@ -58,8 +58,10 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
 
   const input = await req.json().catch(() => null);
   const clientId = req.cookies.get(CLIENT_COOKIE)?.value || randomBytes(18).toString('base64url');
-  const current = decodeFakeSession(req.cookies.get(FAKE_SESSION_COOKIE)?.value);
-  const reply = await flows().handle(clientId, input, current?.sessionId ?? null);
+  // the session of this browser, unless it has ended (signed out, or by a reset elsewhere)
+  const cookie = decodeFakeSession(req.cookies.get(FAKE_SESSION_COOKIE)?.value);
+  const current = cookie && !fakeModeClerk().isEnded(cookie.sessionId) ? cookie : null;
+  const reply = await flows().handle(clientId, input, current);
 
   const res = NextResponse.json(reply.body);
   res.cookies.set(CLIENT_COOKIE, clientId, COOKIE);

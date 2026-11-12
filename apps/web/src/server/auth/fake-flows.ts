@@ -9,19 +9,24 @@
  *   code valid 10 minutes (a new one cancels the old; 5 wrong tries end it), then the session;
  * - sign-in: email + password (5 wrong tries lock the account for an hour), then the
  *   authenticator code or a single-use backup code for an account that has the authenticator;
- * - reset: the email, the reset code, the new password (other sessions end), then signed in.
+ * - reset: the email, the reset code, the new password (other sessions end), then signed in;
+ * - the seller, signed in: the password again when it is 10 minutes old or more (reverification),
+ *   an authenticator key, the first code turning it on with ten backup codes, and the 12-hour
+ *   code (second-factor reverification). `session.age` makes the session's factors older, so a
+ *   walk-through can reach the 12-hour check without waiting.
  *
  * Accounts are the fake's own (signed up in this process) or, as the seeds without keys assume,
  * every Quart user: one known by its address, with the demo password (`FAKE_DEFAULT_PASSWORD`,
  * the seeds' `DEMO_PASSWORD`). Accounts listed in `QUART_FAKE_CLERK_TOTP` (comma-separated
  * addresses) have the authenticator: its code is always `FAKE_TOTP_CODE`, and the backup codes
- * are `FAKE_BACKUP_CODES`. Every code is mailed to the dev outbox and printed in the server log.
+ * are `FAKE_BACKUP_CODES` (or the ten the setup made). Every emailed code goes to the dev outbox
+ * and the server log.
  */
 import { randomBytes, randomInt } from 'node:crypto';
 import type { FlowError, SignInState, SignUpState } from '@/app/(auth)/flow-types';
 import { clerkMode } from '@/server/env';
 import { isLoopbackHost } from '@/server/loopback';
-import { fakeClerkIdFor, type FakeClerk, type FakeUser } from './clerk-fake';
+import { fakeClerkIdFor, type FakeClerk, type FakeSession, type FakeUser } from './clerk-fake';
 
 export const FAKE_DEFAULT_PASSWORD = 'demo-password-1';
 export const FAKE_TOTP_CODE = '424242';
@@ -34,6 +39,12 @@ const CODE_TRIES = 5;
 const PASSWORD_TRIES = 5;
 const LOCKOUT_MS = 60 * 60_000;
 const MIN_PASSWORD = 10;
+/** Clerk makes an authenticator key only for a password typed in the last 10 minutes. */
+const PASSWORD_FRESH_MS = 10 * 60_000;
+const BACKUP_CODE_COUNT = 10;
+const BASE32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+const LOWER_ALNUM = 'abcdefghijklmnopqrstuvwxyz0123456789';
+const pick = (alphabet: string, n: number) => Array.from({ length: n }, () => alphabet[randomInt(alphabet.length)]).join('');
 
 const normalize = (email: string) => email.trim().toLowerCase();
 const isEmail = (email: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
@@ -86,8 +97,8 @@ export interface FakeFlowDeps {
 /** What the dev route answers, plus what it must do with the cookies. */
 export interface FakeFlowReply {
   body: unknown;
-  /** Start this session (set `quart_fake_clerk`). */
-  session?: { userId: string; sessionId: string; secondFactorAt: Date | null };
+  /** Start this session, or update it (set `quart_fake_clerk`). */
+  session?: FakeSession;
   /** End the current session (clear `quart_fake_clerk`). */
   signOut?: boolean;
 }
@@ -100,6 +111,10 @@ export class FakeFlows {
   private readonly failedPasswords = new Map<string, number>();
   private readonly lockedUntil = new Map<string, number>();
   private readonly usedBackupCodes = new Map<string, Set<string>>();
+  /** The backup codes the seller's setup made, per account (others use FAKE_BACKUP_CODES). */
+  private readonly backupCodes = new Map<string, string[]>();
+  /** An authenticator key made and not yet turned on, per account. */
+  private readonly pendingTotp = new Map<string, string>();
   private readonly sessionsByUser = new Map<string, Set<string>>();
 
   constructor(private readonly deps: FakeFlowDeps) {}
@@ -155,6 +170,48 @@ export class FakeFlows {
     return { id: quart.clerkUserId ?? fakeClerkIdFor(email), email, password: FAKE_DEFAULT_PASSWORD, totp: this.hasTotp(email) };
   }
 
+  /** The account a signed-in session belongs to. */
+  private async sessionAccount(session: FakeSession): Promise<Account | null> {
+    const email = (await this.deps.fake.getUser(session.userId))?.primaryEmail;
+    return email ? this.account(normalize(email)) : null;
+  }
+
+  /** The lockout, if on: Clerk refuses every factor until it ends. */
+  private locked(accountId: string): FakeFlowReply | null {
+    const until = this.lockedUntil.get(accountId) ?? 0;
+    return until > this.now() ? fail('user_locked', { lockedUntil: until }) : null;
+  }
+
+  /** One more failed factor; the fifth in a row locks the account for an hour. */
+  private failure(accountId: string, code: string): FakeFlowReply {
+    const tries = (this.failedPasswords.get(accountId) ?? 0) + 1;
+    this.failedPasswords.set(accountId, tries);
+    if (tries < PASSWORD_TRIES) return fail(code);
+    const until = this.now() + LOCKOUT_MS;
+    this.lockedUntil.set(accountId, until);
+    this.failedPasswords.delete(accountId);
+    return fail('user_locked', { lockedUntil: until });
+  }
+
+  /** An authenticator code, or a backup code (single use; the setup's own, else the fixed ones). */
+  private secondFactorIsRight(accountId: string, strategy: string, typed: string): boolean {
+    const code = typed.replace(/[\s-]/g, '').toLowerCase();
+    if (strategy === 'totp') return code === FAKE_TOTP_CODE;
+    if (strategy !== 'backup_code') return false;
+    const used = this.usedBackupCodes.get(accountId) ?? new Set<string>();
+    const codes: readonly string[] = this.backupCodes.get(accountId) ?? FAKE_BACKUP_CODES;
+    if (!codes.includes(code) || used.has(code)) return false;
+    used.add(code);
+    this.usedBackupCodes.set(accountId, used);
+    return true;
+  }
+
+  /** Gives the account the authenticator, as Clerk's user then has it (`totpEnabled`). */
+  private turnOnTotp(account: Account): void {
+    if (this.deps.fake.users.has(account.id)) this.deps.fake.updateUser(account.id, { totpEnabled: true });
+    else this.deps.fake.addUser({ id: account.id, email: account.email, emailVerified: true, password: account.password, totpEnabled: true });
+  }
+
   private passwordProblem(password: string): string | null {
     if (password.length < MIN_PASSWORD) return 'form_password_length_too_short';
     if ((FAKE_BREACHED_PASSWORDS as readonly string[]).includes(password)) return 'form_password_pwned';
@@ -169,15 +226,18 @@ export class FakeFlows {
     const c = this.client(clientId);
     delete c.signIn;
     delete c.signUp;
+    // every way in here typed the password just now
+    const now = this.deps.now();
     return {
       body: { ok: true, status: 'signed_in' },
-      session: { userId, sessionId, secondFactorAt: secondFactor ? this.deps.now() : null },
+      session: { userId, sessionId, secondFactorAt: secondFactor ? now : null, firstFactorAt: now },
     };
   }
 
   /* ---------- the operations ---------- */
 
-  async handle(clientId: string, input: unknown, currentSessionId: string | null): Promise<FakeFlowReply> {
+  /** One operation for the browser `clientId`, signed in as `current` (its session cookie) or not. */
+  async handle(clientId: string, input: unknown, current: FakeSession | null): Promise<FakeFlowReply> {
     const body = (typeof input === 'object' && input !== null ? input : {}) as Record<string, unknown>;
     const str = (key: string) => (typeof body[key] === 'string' ? (body[key] as string) : '');
     const c = this.client(clientId);
@@ -226,19 +286,9 @@ export class FakeFlows {
         const email = normalize(str('emailAddress'));
         const account = isEmail(email) ? await this.account(email) : null;
         if (!account) return fail('form_identifier_not_found');
-        const locked = this.lockedUntil.get(account.id) ?? 0;
-        if (locked > this.now()) return fail('user_locked', { lockedUntil: locked });
-        if (str('password') !== account.password) {
-          const tries = (this.failedPasswords.get(account.id) ?? 0) + 1;
-          this.failedPasswords.set(account.id, tries);
-          if (tries >= PASSWORD_TRIES) {
-            const until = this.now() + LOCKOUT_MS;
-            this.lockedUntil.set(account.id, until);
-            this.failedPasswords.delete(account.id);
-            return fail('user_locked', { lockedUntil: until });
-          }
-          return fail('form_password_incorrect');
-        }
+        const locked = this.locked(account.id);
+        if (locked) return locked;
+        if (str('password') !== account.password) return this.failure(account.id, 'form_password_incorrect');
         this.failedPasswords.delete(account.id);
         if (account.totp) {
           c.signIn = { identifier: email, accountId: account.id, status: 'needs_second_factor', firstFactor: 'password' };
@@ -249,30 +299,10 @@ export class FakeFlows {
       case 'signIn.secondFactor': {
         const attempt = c.signIn;
         if (!attempt || attempt.status !== 'needs_second_factor') return fail('sign_in_missing');
-        const locked = this.lockedUntil.get(attempt.accountId) ?? 0;
-        if (locked > this.now()) return fail('user_locked', { lockedUntil: locked });
-        const code = str('code').replace(/[\s-]/g, '').toLowerCase();
-        const strategy = str('strategy');
-        let right = false;
-        if (strategy === 'totp') right = code === FAKE_TOTP_CODE;
-        if (strategy === 'backup_code') {
-          const used = this.usedBackupCodes.get(attempt.accountId) ?? new Set<string>();
-          right = (FAKE_BACKUP_CODES as readonly string[]).includes(code) && !used.has(code);
-          if (right) {
-            used.add(code);
-            this.usedBackupCodes.set(attempt.accountId, used);
-          }
-        }
-        if (!right) {
-          const tries = (this.failedPasswords.get(attempt.accountId) ?? 0) + 1;
-          this.failedPasswords.set(attempt.accountId, tries);
-          if (tries >= PASSWORD_TRIES) {
-            const until = this.now() + LOCKOUT_MS;
-            this.lockedUntil.set(attempt.accountId, until);
-            this.failedPasswords.delete(attempt.accountId);
-            return fail('user_locked', { lockedUntil: until });
-          }
-          return fail('form_code_incorrect');
+        const locked = this.locked(attempt.accountId);
+        if (locked) return locked;
+        if (!this.secondFactorIsRight(attempt.accountId, str('strategy'), str('code'))) {
+          return this.failure(attempt.accountId, 'form_code_incorrect');
         }
         this.failedPasswords.delete(attempt.accountId);
         return this.signedIn(clientId, attempt.accountId, true);
@@ -327,7 +357,7 @@ export class FakeFlows {
         // signOutOfOtherSessions: every web session of the account ends (desktop device keys are Quart's)
         if (body.signOutOfOtherSessions === true) {
           for (const sid of this.sessionsByUser.get(attempt.accountId) ?? []) {
-            if (sid !== currentSessionId) this.deps.fake.endSession(sid);
+            if (sid !== current?.sessionId) this.deps.fake.endSession(sid);
           }
         }
         this.lockedUntil.delete(attempt.accountId);
@@ -341,12 +371,81 @@ export class FakeFlows {
       }
 
       case 'signOut':
-        if (currentSessionId) this.deps.fake.endSession(currentSessionId);
+        if (current) this.deps.fake.endSession(current.sessionId);
         return { body: { ok: true, status: 'signed_out' }, signOut: true };
+
+      /* the seller, signed in */
+      case 'seller.state':
+        return { body: { passwordIsStale: this.passwordIsStale(current) } };
+      case 'seller.confirmPassword': {
+        const account = current && (await this.sessionAccount(current));
+        if (!current || !account) return fail('signed_out');
+        const locked = this.locked(account.id);
+        if (locked) return locked;
+        if (str('password') !== account.password) return this.failure(account.id, 'form_password_incorrect');
+        this.failedPasswords.delete(account.id);
+        return { body: { ok: true, status: 'confirmed' }, session: { ...current, firstFactorAt: this.deps.now() } };
+      }
+      case 'seller.createTotp': {
+        const account = current && (await this.sessionAccount(current));
+        if (!current || !account) return fail('signed_out');
+        if (this.passwordIsStale(current)) return fail('session_reverification_required');
+        const secret = pick(BASE32, 32);
+        this.pendingTotp.set(account.id, secret);
+        const label = `Quart:${encodeURIComponent(account.email)}`;
+        return {
+          body: { ok: true, status: 'created', secret, uri: `otpauth://totp/${label}?secret=${secret}&issuer=Quart&algorithm=SHA1&digits=6&period=30` },
+        };
+      }
+      case 'seller.enableTotp': {
+        const account = current && (await this.sessionAccount(current));
+        if (!current || !account) return fail('signed_out');
+        if (!this.pendingTotp.has(account.id)) return fail('totp_missing');
+        const locked = this.locked(account.id);
+        if (locked) return locked;
+        if (str('code').replace(/\s/g, '') !== FAKE_TOTP_CODE) return this.failure(account.id, 'form_code_incorrect');
+        this.failedPasswords.delete(account.id);
+        this.pendingTotp.delete(account.id);
+        this.turnOnTotp(account);
+        const codes = new Set<string>();
+        while (codes.size < BACKUP_CODE_COUNT) codes.add(pick(LOWER_ALNUM, 8));
+        this.backupCodes.set(account.id, [...codes]);
+        this.usedBackupCodes.delete(account.id);
+        // the same code passed the session's second factor (Clerk's reverification)
+        return {
+          body: { ok: true, status: 'enabled', backupCodes: [...codes] },
+          session: { ...current, secondFactorAt: this.deps.now() },
+        };
+      }
+      case 'seller.verify': {
+        const account = current && (await this.sessionAccount(current));
+        if (!current || !account?.totp) return fail('signed_out');
+        const locked = this.locked(account.id);
+        if (locked) return locked;
+        if (!this.secondFactorIsRight(account.id, str('strategy'), str('code'))) return this.failure(account.id, 'form_code_incorrect');
+        this.failedPasswords.delete(account.id);
+        return { body: { ok: true, status: 'verified' }, session: { ...current, secondFactorAt: this.deps.now() } };
+      }
+      case 'session.age': {
+        // a walk-through's clock: the session's password and code as if typed `minutes` earlier
+        if (!current) return fail('signed_out');
+        const ms = (typeof body.minutes === 'number' && Number.isFinite(body.minutes) ? body.minutes : 0) * 60_000;
+        const older = (at: Date | null | undefined) => (at ? new Date(at.getTime() - ms) : null);
+        return {
+          body: { ok: true, status: 'aged' },
+          session: { ...current, firstFactorAt: older(current.firstFactorAt), secondFactorAt: older(current.secondFactorAt) },
+        };
+      }
 
       default:
         return { body: { ok: false, error: { code: 'unknown_operation' } } };
     }
+  }
+
+  /** Whether Clerk would want the password again before making an authenticator key. */
+  private passwordIsStale(session: FakeSession | null): boolean {
+    const typed = session?.firstFactorAt?.getTime();
+    return typed === undefined || this.now() - typed >= PASSWORD_FRESH_MS;
   }
 
   private signUpState(c: Client): SignUpState | null {

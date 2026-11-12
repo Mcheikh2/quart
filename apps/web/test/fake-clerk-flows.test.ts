@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { NextRequest } from 'next/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { POST } from '@/app/api/dev/fake-clerk/route';
-import { createFakeClerk, decodeFakeSession, fakeClerkIdFor, type FakeClerk } from '@/server/auth/clerk-fake';
+import { createFakeClerk, decodeFakeSession, fakeClerkIdFor, type FakeClerk, type FakeSession } from '@/server/auth/clerk-fake';
 import {
   createFakeFlows,
   FAKE_BACKUP_CODES,
@@ -48,7 +48,7 @@ describe('the fake flows', () => {
     flows = createFakeFlows(deps);
   });
 
-  const run = (op: string, body: object = {}, client = 'c1', session: string | null = null) =>
+  const run = (op: string, body: object = {}, client = 'c1', session: FakeSession | null = null) =>
     flows.handle(client, { op, ...body }, session);
   const lastCode = () => sent.at(-1)!.code;
 
@@ -186,9 +186,108 @@ describe('the fake flows', () => {
   });
 
   it('signing out ends the session', async () => {
-    const reply = await run('signOut', {}, 'c1', 'sess_x');
+    const reply = await run('signOut', {}, 'c1', { userId: 'user_x', sessionId: 'sess_x', secondFactorAt: null });
     expect(reply).toMatchObject({ signOut: true });
     expect(fake.isEnded('sess_x')).toBe(true);
+  });
+
+  /* the seller: the authenticator's setup and the 12-hour check, on a signed-in session */
+
+  async function sellerSession(opts: { totp?: boolean } = {}): Promise<FakeSession> {
+    fake.addUser({ id: 'user_yassine', email: 'yassine@quart.app', password: 'seller-password-1', totpEnabled: opts.totp ?? false });
+    const reply = await run('signIn.password', { emailAddress: 'yassine@quart.app', password: 'seller-password-1' });
+    if (opts.totp) {
+      expect(reply.body).toEqual({ ok: true, status: 'needs_second_factor' });
+      return (await run('signIn.secondFactor', { strategy: 'totp', code: FAKE_TOTP_CODE })).session!;
+    }
+    expect(reply.session).toMatchObject({ userId: 'user_yassine', secondFactorAt: null, firstFactorAt: T0 });
+    return reply.session!;
+  }
+
+  it("the seller's setup: the password again after 10 minutes, then the key, then the first code turns it on", async () => {
+    let session = await sellerSession();
+    expect((await run('seller.state', {}, 'c1', session)).body).toEqual({ passwordIsStale: false });
+
+    // 11 minutes later Clerk wants the password again before it makes the key
+    now = new Date(T0.getTime() + 11 * 60_000);
+    expect((await run('seller.state', {}, 'c1', session)).body).toEqual({ passwordIsStale: true });
+    expect((await run('seller.createTotp', {}, 'c1', session)).body).toEqual({ ok: false, error: { code: 'session_reverification_required' } });
+    expect((await run('seller.confirmPassword', { password: 'wrong-password' }, 'c1', session)).body).toEqual({
+      ok: false,
+      error: { code: 'form_password_incorrect' },
+    });
+    const confirmed = await run('seller.confirmPassword', { password: 'seller-password-1' }, 'c1', session);
+    expect(confirmed.body).toEqual({ ok: true, status: 'confirmed' });
+    expect(confirmed.session).toEqual({ ...session, firstFactorAt: now });
+    session = confirmed.session!;
+
+    const created = (await run('seller.createTotp', {}, 'c1', session)).body as { ok: true; secret: string; uri: string };
+    expect(created).toMatchObject({ ok: true, status: 'created' });
+    expect(created.secret).toMatch(/^[A-Z2-7]{32}$/);
+    expect(created.uri).toBe(`otpauth://totp/Quart:yassine%40quart.app?secret=${created.secret}&issuer=Quart&algorithm=SHA1&digits=6&period=30`);
+
+    expect((await run('seller.enableTotp', { code: '000000' }, 'c1', session)).body).toEqual({ ok: false, error: { code: 'form_code_incorrect' } });
+    const enabled = await run('seller.enableTotp', { code: FAKE_TOTP_CODE }, 'c1', session);
+    const codes = (enabled.body as { backupCodes: string[] }).backupCodes;
+    expect(enabled.body).toEqual({ ok: true, status: 'enabled', backupCodes: codes });
+    expect(codes).toHaveLength(10);
+    expect(new Set(codes).size).toBe(10);
+    for (const code of codes) expect(code).toMatch(/^[a-z0-9]{8}$/);
+    // the same code passed the session's second factor (Clerk's reverification), now
+    expect(enabled.session).toEqual({ ...session, secondFactorAt: now });
+    // Clerk's user has the authenticator: the server's guard reads that
+    expect((await fake.getUser('user_yassine'))?.totpEnabled).toBe(true);
+
+    // the next sign-in asks for a code; each of the new backup codes works once
+    expect((await run('signIn.password', { emailAddress: 'yassine@quart.app', password: 'seller-password-1' }, 'c2')).body).toEqual({
+      ok: true,
+      status: 'needs_second_factor',
+    });
+    expect((await run('signIn.secondFactor', { strategy: 'backup_code', code: FAKE_BACKUP_CODES[0] }, 'c2')).body).toMatchObject({
+      error: { code: 'form_code_incorrect' },
+    });
+    expect((await run('signIn.secondFactor', { strategy: 'backup_code', code: codes[3] }, 'c2')).body).toEqual({ ok: true, status: 'signed_in' });
+  });
+
+  it('the seller steps need a session', async () => {
+    for (const op of ['seller.confirmPassword', 'seller.createTotp', 'seller.enableTotp', 'seller.verify', 'session.age']) {
+      expect((await run(op, { password: 'x', code: FAKE_TOTP_CODE, strategy: 'totp', minutes: 1 })).body, op).toEqual({
+        ok: false,
+        error: { code: 'signed_out' },
+      });
+    }
+    expect((await run('seller.state')).body).toEqual({ passwordIsStale: true });
+  });
+
+  it('the 12-hour check: the authenticator or a backup code renews the second factor; five wrong codes lock', async () => {
+    let session = await sellerSession({ totp: true });
+    // the walk's 12 hours: the session's factors made older
+    const aged = await run('session.age', { minutes: 721 }, 'c1', session);
+    expect(aged.body).toEqual({ ok: true, status: 'aged' });
+    expect(aged.session).toEqual({
+      ...session,
+      firstFactorAt: new Date(T0.getTime() - 721 * 60_000),
+      secondFactorAt: new Date(T0.getTime() - 721 * 60_000),
+    });
+    session = aged.session!;
+
+    expect((await run('seller.verify', { strategy: 'totp', code: '000000' }, 'c1', session)).body).toMatchObject({
+      error: { code: 'form_code_incorrect' },
+    });
+    const verified = await run('seller.verify', { strategy: 'totp', code: FAKE_TOTP_CODE }, 'c1', session);
+    expect(verified.body).toEqual({ ok: true, status: 'verified' });
+    expect(verified.session).toEqual({ ...session, secondFactorAt: T0 });
+    const backup = await run('seller.verify', { strategy: 'backup_code', code: FAKE_BACKUP_CODES[1] }, 'c1', session);
+    expect(backup.body).toEqual({ ok: true, status: 'verified' });
+    expect((await run('seller.verify', { strategy: 'backup_code', code: FAKE_BACKUP_CODES[1] }, 'c1', session)).body).toMatchObject({
+      error: { code: 'form_code_incorrect' },
+    });
+    let last: unknown;
+    for (let i = 0; i < 4; i++) last = (await run('seller.verify', { strategy: 'totp', code: '000000' }, 'c1', session)).body;
+    expect(last).toEqual({ ok: false, error: { code: 'user_locked', lockedUntil: T0.getTime() + 3_600_000 } });
+    expect((await run('seller.verify', { strategy: 'totp', code: FAKE_TOTP_CODE }, 'c1', session)).body).toMatchObject({
+      error: { code: 'user_locked' },
+    });
   });
 });
 
@@ -277,5 +376,33 @@ describe('POST /api/dev/fake-clerk', () => {
     const res = await post({ op: 'signIn.password', emailAddress: 'owner@demo.quart', password: DEMO_PASSWORD });
     expect(await res.json()).toEqual({ ok: true, status: 'signed_in' });
     expect(decodeFakeSession(res.cookies.get('quart_fake_clerk')?.value)?.userId).toBe(fakeClerkIdFor('owner@demo.quart'));
+  });
+
+  it("takes a granted seller through the setup: the cookie carries the factors, Clerk's user gets the authenticator", async () => {
+    vi.stubEnv('NODE_ENV', 'development');
+    vi.stubEnv('QUART_FAKE_CLERK', '1');
+    const id = fakeClerkIdFor('yassine@quart.app');
+    await insertUser(db, { email: 'yassine@quart.app', clerkUserId: id, isSuperAdmin: true });
+    const signedIn = await post({ op: 'signIn.password', emailAddress: 'yassine@quart.app', password: DEMO_PASSWORD });
+    expect(await signedIn.json()).toEqual({ ok: true, status: 'signed_in' });
+    let cookie = `quart_fake_client=${signedIn.cookies.get('quart_fake_client')!.value}; quart_fake_clerk=${signedIn.cookies.get('quart_fake_clerk')!.value}`;
+    expect(decodeFakeSession(signedIn.cookies.get('quart_fake_clerk')?.value)).toMatchObject({ userId: id, secondFactorAt: null });
+
+    expect(await (await post({ op: 'seller.createTotp' }, '127.0.0.1:3200', cookie)).json()).toMatchObject({ ok: true, status: 'created' });
+    const enabled = await post({ op: 'seller.enableTotp', code: FAKE_TOTP_CODE }, '127.0.0.1:3200', cookie);
+    expect(await enabled.json()).toMatchObject({ ok: true, status: 'enabled' });
+    const session = decodeFakeSession(enabled.cookies.get('quart_fake_clerk')?.value);
+    expect(session?.secondFactorAt).toBeInstanceOf(Date);
+    expect((await globalThis.__quartFakeClerk!.getUser(id))?.totpEnabled).toBe(true);
+
+    // 12 hours and a minute later, by the dev route's clock
+    cookie = `quart_fake_client=${signedIn.cookies.get('quart_fake_client')!.value}; quart_fake_clerk=${enabled.cookies.get('quart_fake_clerk')!.value}`;
+    const aged = await post({ op: 'session.age', minutes: 721 }, '127.0.0.1:3200', cookie);
+    expect(decodeFakeSession(aged.cookies.get('quart_fake_clerk')?.value)?.secondFactorAt?.getTime()).toBe(
+      session!.secondFactorAt!.getTime() - 721 * 60_000,
+    );
+    // a session that has ended counts as none
+    await post({ op: 'signOut' }, '127.0.0.1:3200', cookie);
+    expect(await (await post({ op: 'session.age', minutes: 1 }, '127.0.0.1:3200', cookie)).json()).toEqual({ ok: false, error: { code: 'signed_out' } });
   });
 });

@@ -127,17 +127,19 @@ function inertArgument(a: ts.Expression): boolean {
 /**
  * Whether the function's FIRST statement is a call to one of `guards` (awaited, assigned or
  * returned), with arguments that run nothing first. Nothing may come before it: not a form read,
- * not a lookup, not a write.
+ * not a lookup, not a write. With `awaited`, the call must be awaited right there (a guard that
+ * redirects by throwing stops nothing unless its promise is awaited).
  */
-export function guardIsFirst(fn: ts.FunctionDeclaration, guards: readonly string[]): boolean {
+export function guardIsFirst(fn: ts.FunctionDeclaration, guards: readonly string[], opts: { awaited?: boolean } = {}): boolean {
   const first = fn.body?.statements[0];
   if (!first) return false;
-  let call: ts.CallExpression | null = null;
-  if (ts.isExpressionStatement(first)) call = callOf(first.expression);
-  else if (ts.isReturnStatement(first)) call = callOf(first.expression);
+  let expr: ts.Expression | undefined;
+  if (ts.isExpressionStatement(first) || ts.isReturnStatement(first)) expr = first.expression;
   else if (ts.isVariableStatement(first) && first.declarationList.declarations.length === 1) {
-    call = callOf(first.declarationList.declarations[0]!.initializer);
+    expr = first.declarationList.declarations[0]!.initializer;
   }
+  if (opts.awaited && !(expr && ts.isAwaitExpression(expr))) return false;
+  const call = callOf(expr);
   if (!call || !ts.isIdentifier(call.expression) || !guards.includes(call.expression.text)) return false;
   return call.arguments.every(inertArgument);
 }

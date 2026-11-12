@@ -13,7 +13,8 @@
     "db:generate": "drizzle-kit generate",
     "seed:demo": "tsx scripts/seed-demo.ts",
     "db:migrate": "tsx scripts/migrate.ts",
-    "simulate:device": "tsx scripts/simulate-device.ts"
+    "simulate:device": "tsx scripts/simulate-device.ts",
+    "superadmin:grant": "tsx scripts/superadmin-grant.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1164.0",
