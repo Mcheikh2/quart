@@ -185,8 +185,9 @@ function clerkUnavailable(what: string, err: unknown): AppError {
  *    member by their verified address once): no Quart user (an unfinished sign-up or a pending
  *    invite) is 401 `account_incomplete`, a deactivated member 401 `account_deactivated`, a seller
  *    401 `seller_account`, a suspended company 403 `company_suspended`. For an unlinked account
- *    that asks Clerk for the user: Clerk's own refusal (a 429, say) is 503 too, while a failure of
- *    Quart's (the database) stays a logged 500;
+ *    that asks Clerk for the user: Clerk refusing (a 429, say) or not answering (the SDK wraps a
+ *    network failure in the same `ClerkAPIResponseError`) is 503 too, while a failure of Quart's
+ *    (the database) stays a logged 500;
  * 4. `issueDeviceKey`, which checks the membership and the company again as it makes the key.
  *
  * The token is used for nothing else: never stored, never logged, and not passed further.
