@@ -66,7 +66,7 @@ export const DEFAULT_DESKTOP_ORIGIN = 'quart-auth://app';
  * - 401 `seller_account`: a seller (super-admin) account, which never tracks time.
  * - 403 `company_suspended`: the seller suspended the company: no key; the app shows the suspended
  *   message (`company.suspended`) with the seller's contact address. A read-only company signs in.
- * - 503 `clerk_unavailable`: Quart could not reach Clerk to check the token. Nothing was issued;
+ * - 503 `clerk_unavailable`: Clerk did not answer Quart (the token or account check). Nothing was issued;
  *   try again shortly (with a fresh token: this one may have expired by then).
  *
  * The caller has just proven it owns the account, so naming the account's state leaks nothing.

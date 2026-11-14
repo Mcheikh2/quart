@@ -276,6 +276,26 @@ describe('POST /api/v1/auth/device-exchange', () => {
     expect(await keyCount()).toBe(0);
   });
 
+  it("Clerk refusing the account lookup (an unlinked member, Clerk rate-limited) is 503 too; Quart's own failures stay 500", async () => {
+    await sara({ linked: false });
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    // what @clerk/backend throws for a Backend API refusal (ClerkAPIResponseError: clerkError, status, errors)
+    const rateLimited = Object.assign(new Error('Too Many Requests'), {
+      clerkError: true,
+      status: 429,
+      errors: [{ code: 'too_many_requests' }],
+    });
+    vi.spyOn(clerk, 'getUser').mockRejectedValueOnce(rateLimited);
+    await expectError(await exchange({ clerkToken: tokenFor('user_sara').token, ...DEVICE }), 503, 'clerk_unavailable');
+    expect(String(errors.mock.calls.at(-1)?.[0])).toContain('status 429, too_many_requests');
+
+    vi.spyOn(clerk, 'getUser').mockRejectedValueOnce(new TypeError('x is undefined'));
+    await expectError(await exchange({ clerkToken: tokenFor('user_sara').token, ...DEVICE }), 500, 'internal');
+    expect(await keyCount()).toBe(0);
+    // and once Clerk answers, the member signs in
+    expect((await exchange({ clerkToken: tokenFor('user_sara').token, ...DEVICE })).status).toBe(200);
+  });
+
   it('the Clerk token is never logged, whatever happens', async () => {
     const logged: unknown[][] = [];
     for (const level of ['log', 'info', 'warn', 'error', 'debug'] as const) {

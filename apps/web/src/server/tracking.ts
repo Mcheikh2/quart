@@ -28,7 +28,7 @@ import {
 import type { z } from 'zod';
 import { getClerk } from '@/server/auth/clerk';
 import { createSession, revokeSession } from '@/server/auth/sessions';
-import { resolveClerkUser, viewerFromToken, type Viewer } from '@/server/auth/viewer';
+import { resolveClerkUser, viewerFromToken, type ResolvedClerkUser, type Viewer } from '@/server/auth/viewer';
 import type { Db } from '@/server/db/client';
 import {
   activityBlocks,
@@ -163,6 +163,15 @@ function clerkFailure(err: unknown): string {
   return parts.join(', ');
 }
 
+/** An error from Clerk's SDK (`ClerkAPIResponseError` and its kin carry `clerkError: true`). */
+const isClerkError = (err: unknown) => (err as { clerkError?: unknown } | null)?.clerkError === true;
+
+/** Clerk not answering, said once in the log (never the token) and to the desktop as 503. */
+function clerkUnavailable(what: string, err: unknown): AppError {
+  console.error(`[api] device-exchange: Clerk could not ${what} (${clerkFailure(err)})`);
+  return new AppError('clerk_unavailable', 503);
+}
+
 /**
  * The desktop's sign-in (spec §4.2): trades the Clerk session token its sign-in window got for a
  * Quart device key and `me`, the same answer the password sign-in gave. In order:
@@ -175,7 +184,9 @@ function clerkFailure(err: unknown): string {
  * 3. the account, as the web routes it after sign-in (`resolveClerkUser`, which links an unlinked
  *    member by their verified address once): no Quart user (an unfinished sign-up or a pending
  *    invite) is 401 `account_incomplete`, a deactivated member 401 `account_deactivated`, a seller
- *    401 `seller_account`, a suspended company 403 `company_suspended`;
+ *    401 `seller_account`, a suspended company 403 `company_suspended`. For an unlinked account
+ *    that asks Clerk for the user: Clerk's own refusal (a 429, say) is 503 too, while a failure of
+ *    Quart's (the database) stays a logged 500;
  * 4. `issueDeviceKey`, which checks the membership and the company again as it makes the key.
  *
  * The token is used for nothing else: never stored, never logged, and not passed further.
@@ -188,12 +199,17 @@ export async function deviceExchange(db: Db, input: DeviceExchangeRequest, now: 
   try {
     verified = await clerk.verifySessionToken(clerkToken, { authorizedParties: [desktopOrigin()] });
   } catch (err) {
-    console.error(`[api] device-exchange: Clerk could not check the session (${clerkFailure(err)})`);
-    throw new AppError('clerk_unavailable', 503);
+    throw clerkUnavailable('check the session', err);
   }
   if (!verified) throw new AppError('unauthorized', 401);
 
-  const account = await resolveClerkUser(db, verified.userId, now);
+  let account: ResolvedClerkUser;
+  try {
+    account = await resolveClerkUser(db, verified.userId, now);
+  } catch (err) {
+    if (isClerkError(err)) throw clerkUnavailable('read the account', err);
+    throw err;
+  }
   switch (account.kind) {
     case 'no_user':
       throw new AppError('account_incomplete', 401);
