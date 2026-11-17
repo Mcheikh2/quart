@@ -6,7 +6,6 @@ import {
   MAX_THUMB_BYTES,
   t,
   type BlockUpload,
-  type DeviceLoginResponse,
   type EntryDto,
   type Locale,
   type MeResponse,
@@ -18,7 +17,9 @@ import {
   type TrackingSettings,
 } from '@quart/shared'
 import type { QuartClient } from './api/client'
-import { QuartApiError, QuartNetworkError, QuartValidationError } from './api/errors'
+import { QuartApiError, QuartNetworkError } from './api/errors'
+import { describe, signInWithClerk, type ClerkSignInFailure } from './auth/clerk-sign-in'
+import type { ClerkTokenSource } from './auth/clerk-token-source'
 import type { ScreenCapturer } from './capture/capture'
 import { macSettingsUrl, missingMacPermissions, type MacPermissionKind, type MacPermissions } from './os/mac-permissions'
 import { layoutComposite, type CompositeLayout } from './capture/composite'
@@ -47,7 +48,7 @@ import { parseServerUrl } from '../shared/server-url'
 
 /** Every client call the tracker and the services it drives make; a `QuartClient` fits. */
 export type TrackerClient = SyncClient &
-  Pick<QuartClient, 'deviceLogin' | 'me' | 'ownSummary' | 'listScreenshots' | 'deleteScreenshot' | 'heartbeat'>
+  Pick<QuartClient, 'deviceExchange' | 'me' | 'ownSummary' | 'listScreenshots' | 'deleteScreenshot' | 'heartbeat'>
 
 export type PowerEvent = 'suspend' | 'resume' | 'lock-screen' | 'unlock-screen'
 
@@ -93,6 +94,8 @@ export interface TrackerDeps {
   powerMonitor: PowerMonitorLike
   client: TrackerClient
   tokens: TokenHolder
+  /** The Clerk sign-in that gives a token for `device-exchange` (6b's sign-in window; a fake in development). */
+  tokenSource: ClerkTokenSource
   inputHook: InputHook
   sampler: ActiveWindowSampler
   capturer: ScreenCapturer
@@ -107,6 +110,12 @@ export interface TrackerDeps {
   openExternal?: (url: string) => Promise<unknown> | unknown
   /** The server address the API client reads; the tracker loads and saves a custom one. */
   server?: ServerSetting
+  /**
+   * Whether the server address may be changed ("Avancé"): development builds only (spec §4.2). A
+   * packaged build has one fixed server, since each server needs its own Clerk instance, and
+   * ignores an address saved by a development build. Default false.
+   */
+  customServer?: boolean
   /** The seller's contact address (build-time `QUART_SELLER_CONTACT`). */
   sellerContact?: string
   /** Downloads a screenshot thumbnail from its signed link (main process only, never the renderer). */
@@ -131,6 +140,8 @@ const MAX_OPS_PER_PUMP = 50
 const CLOCK_JUMP_MS = 60_000
 const MAX_SHOT_WIDTH = 1920
 const SIGN_OUT_DRAIN_MS = 5000
+/** How long a sign-out waits at most for Clerk's session to end (it never holds the device key's). */
+const CLERK_SIGN_OUT_MS = 3000
 const SHUTDOWN_DRAIN_MS = 3000
 
 const OUTBOX_FILE = 'outbox.json'
@@ -451,25 +462,29 @@ export class Tracker {
     return () => void this.viewListeners.delete(cb)
   }
 
-  /** Runs once even when called twice at the same time; waits for a sign-out in flight. */
-  signIn(email: string, password: string): Promise<BridgeResult> {
-    return this.account('signIn', () => this.doSignIn(email, password))
+  /**
+   * Signs in through Clerk (`tokenSource`), then trades the token for a device key. Runs once
+   * even when called twice at the same time; waits for a sign-out in flight.
+   */
+  signIn(): Promise<BridgeResult> {
+    return this.account('signIn', () => this.doSignIn())
   }
 
-  private async doSignIn(email: string, password: string): Promise<BridgeResult> {
+  private async doSignIn(): Promise<BridgeResult> {
     const session = this.session
     if (!session) return this.failure('auth.generic', 'generic')
     if (this.signedIn) return this.failure('desktop.error.alreadySignedIn', 'generic')
-    let login: DeviceLoginResponse
-    try {
-      login = await this.net.deviceLogin({ email, password, deviceName: this.deps.deviceName, platform: this.deps.platform })
-    } catch (e) {
-      const code = signInError(e)
-      if (code === 'suspended') return { ok: false, code, error: this.text('company.suspended', { email: this.sellerContact() }) }
-      if (code === 'offline') return this.failure('desktop.error.signInOffline', code)
-      if (code === 'invalid_credentials') return this.failure('auth.invalid', code)
-      return this.failure('auth.generic', code)
-    }
+    this.removeNotice('account_incomplete')
+    // The Clerk token goes from the source to the exchange and nowhere else (never stored, never logged).
+    const got = await signInWithClerk({
+      source: this.deps.tokenSource,
+      exchange: (req) => this.net.deviceExchange(req),
+      device: { deviceName: this.deps.deviceName, platform: this.deps.platform },
+      endClerkSession: () => this.endClerkSession(),
+      log: (message) => this.log(message),
+    })
+    if (!got.ok) return this.signInRefused(got.failure)
+    const login = got.login
     // A new session: answers to anything asked before this point are ignored from now on.
     this.epoch++
     try {
@@ -516,11 +531,51 @@ export class Tracker {
     }
   }
 
-  /** Stops the timer first, tries to send the queue for a moment, keeps what is left, forgets the token. */
+  /**
+   * Signs out of Clerk, then stops the timer, tries to send the queue for a moment, keeps what
+   * is left and forgets the device key. Clerk's sign-out is best effort: it starts first, but
+   * neither its failure nor its silence holds the device's sign-out.
+   */
   async signOut(): Promise<void> {
     await this.account('signOut', async () => {
+      const clerk = this.endClerkSession()
       if (this.signedIn) await this.endSession(true)
+      await clerk
     })
+  }
+
+  /** What the window says when a sign-in ends without a device key (`auth/clerk-sign-in.ts`). */
+  private signInRefused(failure: ClerkSignInFailure): BridgeResult {
+    switch (failure) {
+      case 'cancelled':
+        return { ok: false, code: 'cancelled', error: '' }
+      case 'offline':
+        return this.failure('desktop.error.signInOffline', 'offline')
+      case 'unauthorized':
+        return this.failure('desktop.error.signInUnconfirmed', 'unauthorized')
+      case 'account_incomplete':
+        // Said by a notice, whose button opens the web app's /finish.
+        this.addNotice('account_incomplete')
+        return this.failure('desktop.notice.accountIncomplete.body', 'account_incomplete')
+      case 'account_deactivated':
+        return this.failure('auth.deactivated', 'account_deactivated')
+      case 'seller_account':
+        return this.failure('desktop.error.sellerAccount', 'seller_account')
+      case 'company_suspended':
+        return { ok: false, code: 'suspended', error: this.text('company.suspended', { email: this.sellerContact() }) }
+      case 'clerk_unavailable':
+        return this.failure('desktop.error.clerkUnavailable', 'clerk_unavailable')
+      case 'generic':
+        return this.failure('auth.generic', 'generic')
+    }
+  }
+
+  /** Ends Clerk's session, best effort: a failure is logged (its class and message only), a silence cut short. */
+  private endClerkSession(): Promise<void> {
+    const ended = Promise.resolve()
+      .then(() => this.deps.tokenSource.signOut())
+      .catch((e: unknown) => this.log(`Could not sign out of Clerk (${describe(e)})`))
+    return this.race(ended, CLERK_SIGN_OUT_MS)
   }
 
   /** Starts the timer (switches while running). Refused while read-only; throws while signed out. */
@@ -619,6 +674,8 @@ export class Tracker {
    * the queue and the token all belong to one server. Saved in config.json next to the outbox.
    */
   async setServerUrl(url: string | null): Promise<BridgeResult> {
+    // A packaged build talks to its one server (its Clerk instance is that server's).
+    if (!this.deps.customServer) return this.failure('auth.generic', 'generic')
     if (this.signedIn || this.accountOp) return this.failure('desktop.error.serverWhileSignedIn', 'signed_in')
     const next = url === null ? null : parseServerUrl(url)
     if (url !== null && next === null) return this.failure('desktop.error.serverUrl', 'invalid_url')
@@ -639,9 +696,14 @@ export class Tracker {
 
   /** Opens the web dashboard of the current server in the default browser. */
   async openWebDashboard(): Promise<void> {
+    await this.openWeb('')
+  }
+
+  /** Opens a page of the current server's web app (under its path) in the default browser. */
+  private async openWeb(page: '' | '/finish'): Promise<void> {
     let url: URL
     try {
-      url = new URL(this.server.url)
+      url = new URL(page === '' ? this.server.url : this.server.url.replace(/\/+$/, '') + page)
     } catch {
       return
     }
@@ -649,7 +711,7 @@ export class Tracker {
     try {
       await this.deps.openExternal?.(url.href)
     } catch (e) {
-      this.log('Could not open the web dashboard', e)
+      this.log('Could not open the web app', e)
     }
   }
 
@@ -694,6 +756,8 @@ export class Tracker {
   /** Runs the button of a notice: the permission notice opens the System Settings pane still missing. */
   async runNoticeAction(id: string): Promise<void> {
     const n = this.notices.find((x) => x.id === id)
+    // A Clerk account with no company yet: finish creating it (or accept the invitation) on the web.
+    if (n?.kind === 'account_incomplete') return this.openWeb('/finish')
     if (!n || n.kind !== 'mac_permissions') return
     const kind = this.macMissing[0] ?? 'screen'
     try {
@@ -2177,6 +2241,13 @@ export class Tracker {
         }
       case 'signed_out':
         return { ...base, ...plain('signedOut') }
+      case 'account_incomplete':
+        return {
+          ...base,
+          title: text('auth.finish.title'),
+          text: text('desktop.notice.accountIncomplete.body'),
+          action: text('desktop.notice.accountIncomplete.action'),
+        }
       case 'dropped': {
         const form = n.count === 1 ? 'one' : 'many'
         return {
@@ -2313,8 +2384,12 @@ export class Tracker {
     }
   }
 
-  /** Reads the saved server address; a missing, unreadable or no longer valid one means the default. */
+  /**
+   * Reads the saved server address; a missing, unreadable or no longer valid one means the
+   * default, and so does any in a build without "Avancé".
+   */
   private async loadConfig(): Promise<void> {
+    if (!this.deps.customServer) return
     let saved: unknown
     try {
       saved = JSON.parse(await this.fs.readFile(join(this.deps.dataDir, CONFIG_FILE), 'utf8'))
@@ -2351,7 +2426,7 @@ export function trackerBridge(
 ): BridgeHandlers {
   return {
     getView: () => tracker.getView(),
-    signIn: (email, password) => tracker.signIn(email, password),
+    signIn: () => tracker.signIn(),
     signOut: () => tracker.signOut(),
     start: (projectId, taskId) => tracker.startTimer(projectId, taskId),
     stop: () => tracker.stop(),
@@ -2369,7 +2444,7 @@ export function trackerBridge(
 }
 
 const CLIENT_METHODS = [
-  'deviceLogin',
+  'deviceExchange',
   'me',
   'ownSummary',
   'listScreenshots',
@@ -2405,15 +2480,6 @@ function watchReachability(client: TrackerClient, onReach: (reached: boolean) =>
     }
   }
   return out as unknown as TrackerClient
-}
-
-function signInError(e: unknown): Extract<BridgeErrorCode, 'offline' | 'invalid_credentials' | 'suspended' | 'generic'> {
-  if (e instanceof QuartNetworkError) return 'offline'
-  if (e instanceof QuartValidationError) return 'invalid_credentials'
-  if (e instanceof QuartApiError && (e.status === 401 || e.status === 422)) return 'invalid_credentials'
-  // The seller suspended the company: no token (sent by the server from Plan 3 on).
-  if (e instanceof QuartApiError && e.status === 403 && e.code === 'company_suspended') return 'suspended'
-  return 'generic'
 }
 
 /** `outbox.prev-<user id>-`: the start of the name of a queue set aside for that person. */

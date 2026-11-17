@@ -132,6 +132,7 @@ describe('view helpers', () => {
       notice('stop_rejected'),
       notice('outbox_corrupt'),
       notice('mac_permissions'),
+      notice('account_incomplete'),
       notice('company_read_only'),
       notice('company_suspended'),
     ]
@@ -140,6 +141,7 @@ describe('view helpers', () => {
     expect(rest.map((n) => n.kind)).toEqual([
       'company_read_only',
       'mac_permissions',
+      'account_incomplete',
       'outbox_corrupt',
       'stop_rejected',
       'dropped',
@@ -157,13 +159,13 @@ describe('view helpers', () => {
 
   it('states are not dismissible; each kind has its tone', () => {
     for (const k of ['company_read_only', 'company_suspended', 'mac_permissions'] as const) expect(isDismissible(k)).toBe(false)
-    for (const k of ['dropped', 'stop_rejected', 'outbox_corrupt', 'capture_failed', 'other_device', 'signed_out', 'account_busy'] as const) {
+    for (const k of ['dropped', 'stop_rejected', 'outbox_corrupt', 'capture_failed', 'other_device', 'signed_out', 'account_busy', 'account_incomplete'] as const) {
       expect(isDismissible(k)).toBe(true)
     }
     expect(noticeTone('other_device')).toBe('work')
     expect(noticeTone('company_read_only')).toBe('ro')
     expect(noticeTone('company_suspended')).toBe('susp')
-    for (const k of ['stop_rejected', 'dropped', 'outbox_corrupt', 'mac_permissions'] as const) expect(noticeTone(k)).toBe('attn')
+    for (const k of ['stop_rejected', 'dropped', 'outbox_corrupt', 'mac_permissions', 'account_incomplete'] as const) expect(noticeTone(k)).toBe('attn')
     for (const k of ['capture_failed', 'signed_out', 'account_busy'] as const) expect(noticeTone(k)).toBe('neutral')
   })
 

@@ -39,34 +39,14 @@
   display: flex;
   flex-direction: column;
 }
+/* the server address ("Avancé", development builds only) */
 .si .field {
   height: 36px;
   font-size: 13.5px;
 }
-.field + label {
-  margin-top: 12px;
-}
-.eye {
-  margin-left: auto;
-  border: 0;
-  background: none;
-  padding: 0;
-  width: 24px;
-  height: 24px;
-  margin-right: -4px;
-  display: grid;
-  place-items: center;
-  color: var(--steel);
-  border-radius: 4px;
-}
-.eye:hover {
-  color: var(--ink);
-}
-.password {
-  letter-spacing: 1.5px;
-}
-.password[type='text'] {
-  letter-spacing: normal;
+/* Plan 3C: the fields are in Clerk's sign-in window; the alert, or the button, opens the form */
+.form > :first-child {
+  margin-top: 0;
 }
 .submit {
   margin-top: 16px;

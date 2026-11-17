@@ -570,6 +570,11 @@ export const fr: Messages = {
       companySuspended: {
         title: 'Compte suspendu',
       },
+      /** After a sign-in: a Clerk account with no company yet (its title is `auth.finish.title`); the button opens /finish. */
+      accountIncomplete: {
+        body: "Ce compte n'est encore rattaché à aucune entreprise. Terminez l'inscription sur le web, ou acceptez-y votre invitation, puis reconnectez-vous ici.",
+        action: 'Terminer sur le web',
+      },
       signedOut: {
         title: 'Session terminée',
         body: 'Le serveur a fermé la session de cet appareil. Reconnectez-vous pour reprendre le suivi.',
@@ -621,6 +626,11 @@ export const fr: Messages = {
       deleteNotFound: "Cette capture n'existe plus.",
       signInOffline: 'Impossible de joindre le serveur Quart. Vérifiez votre connexion et réessayez.',
       alreadySignedIn: 'Une session est déjà ouverte.',
+      /** The sign-in's token was refused twice (expired on the way, or its session ended). */
+      signInUnconfirmed: "La connexion n'a pas pu être confirmée. Réessayez.",
+      sellerAccount: "Ce compte vendeur ne suit pas de temps. Connectez-vous avec un compte d'entreprise.",
+      /** Quart couldn't reach Clerk to check the sign-in. */
+      clerkUnavailable: 'Le service de connexion ne répond pas. Réessayez dans un instant.',
       serverUrl: 'Entrez une adresse https, par exemple https://quart.exemple.fr.',
       serverWhileSignedIn: "Déconnectez-vous avant de changer l'adresse du serveur.",
       serverChangesWaiting:

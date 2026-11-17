@@ -7,6 +7,7 @@ import type { QuartBridge } from '../../shared/bridge'
 
 let bridge: QuartBridge | null = null
 let fixedNow: Date | null = null
+let devControls = true
 
 export function quart(): QuartBridge {
   return bridge ?? window.quart
@@ -16,8 +17,18 @@ export function currentTime(): Date {
   return fixedNow ? new Date(fixedNow) : new Date()
 }
 
+/**
+ * Whether a development build shows its own controls ("Avancé"). Callers also test
+ * `import.meta.env.DEV` themselves, so a production build drops those controls entirely; the
+ * harness turns them off to show the window as a packaged build draws it.
+ */
+export function showsDevControls(): boolean {
+  return devControls
+}
+
 /** Dev harness only. */
-export function setRuntime(opts: { bridge?: QuartBridge; now?: Date }): void {
+export function setRuntime(opts: { bridge?: QuartBridge; now?: Date; devControls?: boolean }): void {
   if (opts.bridge) bridge = opts.bridge
   if (opts.now) fixedNow = opts.now
+  if (opts.devControls !== undefined) devControls = opts.devControls
 }

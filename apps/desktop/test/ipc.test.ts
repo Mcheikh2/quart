@@ -7,7 +7,7 @@ const ID = '44444444-4444-4444-8444-444444444444'
 describe('bridge argument validators', () => {
   it('accept the exact arguments of every command', () => {
     expect(parseBridgeArgs('getView', [])).toEqual([])
-    expect(parseBridgeArgs('signIn', [' sara@demo.quart ', 'pw'])).toEqual(['sara@demo.quart', 'pw'])
+    expect(parseBridgeArgs('signIn', [])).toEqual([])
     expect(parseBridgeArgs('signOut', [])).toEqual([])
     expect(parseBridgeArgs('start', [ID, null])).toEqual([ID, null])
     expect(parseBridgeArgs('start', [ID, ID])).toEqual([ID, ID])
@@ -34,6 +34,7 @@ describe('bridge argument validators', () => {
       ['signOut', [{}]],
       ['stop', [undefined]],
       ['signIn', ['sara@demo.quart']],
+      ['signIn', [null]],
       ['signIn', ['sara@demo.quart', 'pw', 'extra']],
       ['signIn', ['sara@demo.quart', '']],
       ['signIn', [{ email: 'sara@demo.quart' }, 'pw']],
@@ -110,8 +111,10 @@ describe('registerIpc', () => {
 
     await ipc.map.get(commandChannel('start'))!(trusted, ID, null)
     expect(h.start).toHaveBeenCalledWith(ID, null)
-    await ipc.map.get(commandChannel('signIn'))!(trusted, ' sara@demo.quart ', 'pw')
-    expect(h.signIn).toHaveBeenCalledWith('sara@demo.quart', 'pw')
+    await ipc.map.get(commandChannel('signIn'))!(trusted)
+    expect(h.signIn).toHaveBeenCalledWith()
+    await expect(ipc.map.get(commandChannel('signIn'))!(trusted, 'sara@demo.quart', 'pw')).rejects.toThrow(BridgeArgError)
+    expect(h.signIn).toHaveBeenCalledTimes(1)
 
     off()
     expect(ipc.map.size).toBe(0)

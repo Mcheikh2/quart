@@ -1,6 +1,6 @@
 import {
   blocksUploadSchema,
-  deviceLoginSchema,
+  deviceExchangeSchema,
   entryUpsertSchema,
   heartbeatSchema,
   idSchema,
@@ -8,7 +8,7 @@ import {
   screenshotUploadSchema,
   type BlockUpload,
   type BlocksUploadResponse,
-  type DeviceLoginRequest,
+  type DeviceExchangeRequest,
   type DeviceLoginResponse,
   type EntryDto,
   type EntryUpsert,
@@ -61,9 +61,15 @@ export class QuartClient {
     this.uploadTimeoutMs = opts.uploadTimeoutMs ?? 120_000
   }
 
-  async deviceLogin(req: DeviceLoginRequest): Promise<DeviceLoginResponse> {
-    const body = check(deviceLoginSchema, req, 'login request')
-    return this.json('POST', '/api/v1/auth/device-login', body, false)
+  /**
+   * The desktop's sign-in (Plan 3C): trades a Clerk session token for a Quart device key and
+   * `me`. Sent without the device key; the token is checked here first (1 to 8192 characters)
+   * and goes nowhere else. Its refusals are `QuartApiError`s with the codes of
+   * `DEVICE_EXCHANGE_ERRORS` (`auth/clerk-sign-in.ts` branches on them).
+   */
+  async deviceExchange(req: DeviceExchangeRequest): Promise<DeviceLoginResponse> {
+    const body = check(deviceExchangeSchema, req, 'device exchange request')
+    return this.json('POST', '/api/v1/auth/device-exchange', body, false)
   }
   me(): Promise<MeResponse> {
     return this.json('GET', '/api/v1/me')

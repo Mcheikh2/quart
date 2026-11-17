@@ -168,6 +168,7 @@ export const NOTICE_ORDER: readonly NoticeKind[] = [
   'company_suspended',
   'company_read_only',
   'mac_permissions',
+  'account_incomplete',
   'outbox_corrupt',
   'stop_rejected',
   'dropped',
@@ -208,6 +209,7 @@ export function noticeTone(kind: NoticeKind): NoticeTone {
     case 'dropped':
     case 'outbox_corrupt':
     case 'mac_permissions':
+    case 'account_incomplete':
       return 'attn'
     default:
       return 'neutral'

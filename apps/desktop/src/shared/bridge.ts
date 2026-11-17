@@ -12,7 +12,8 @@ import type { TimerState } from '../main/tracking/timer'
  * What a notice is about. The sync events and `other_device` come from the device-API
  * contract; the rest are local: a stop the server keeps refusing, an unreadable outbox moved
  * aside, a screenshot that could not be captured, a start refused during a sign-in or sign-out,
- * missing macOS permissions, and a company the seller suspended.
+ * missing macOS permissions, a company the seller suspended, and a Clerk account with no company
+ * yet (after a sign-in; its button opens the web app's /finish).
  */
 export type NoticeKind =
   | SyncEvent['type']
@@ -23,6 +24,7 @@ export type NoticeKind =
   | 'account_busy'
   | 'mac_permissions'
   | 'company_suspended'
+  | 'account_incomplete'
 
 export interface AppNotice {
   id: string
@@ -35,9 +37,19 @@ export interface AppNotice {
   action?: string
 }
 
-/** Why a command failed, for the renderer to pick the right message style. */
+/**
+ * Why a command failed, for the renderer to pick the right message style. The sign-in's own:
+ * `cancelled` (the sign-in was closed: nothing to say), and the device exchange's refusals
+ * (`unauthorized`, `account_incomplete`, `account_deactivated`, `seller_account`,
+ * `clerk_unavailable`; a suspended company is `suspended`).
+ */
 export type BridgeErrorCode =
-  | 'invalid_credentials'
+  | 'cancelled'
+  | 'unauthorized'
+  | 'account_incomplete'
+  | 'account_deactivated'
+  | 'seller_account'
+  | 'clerk_unavailable'
   | 'offline'
   | 'suspended'
   | 'signed_in'
@@ -84,7 +96,7 @@ export interface AppView {
   lastStopByStatus: boolean
   /** The project and task the timer ran on last (the tray's "Start: …"). */
   lastSelection: { projectId: string; taskId: string | null } | null
-  /** The e-mail of the last person signed in here, to fill the sign-in form. */
+  /** The e-mail of the last person signed in here (for the sign-in window to fill in, Plan 3C 6b). */
   lastEmail: string | null
   /** The seller's contact address, named in the suspended-company message. */
   sellerContact: string
@@ -96,7 +108,11 @@ export interface QuartBridge {
   getView(): Promise<AppView>
   /** Called with every new view; returns the unsubscribe function. */
   onView(cb: (v: AppView) => void): () => void
-  signIn(email: string, password: string): Promise<BridgeResult>
+  /**
+   * Starts the sign-in (Clerk's, in its own window: the timer window never sees credentials or a
+   * token) and resolves once it is over: signed in, or why not.
+   */
+  signIn(): Promise<BridgeResult>
   signOut(): Promise<void>
   start(projectId: string, taskId: string | null): Promise<void>
   stop(): Promise<void>
@@ -107,7 +123,7 @@ export interface QuartBridge {
   dismissNotice(id: string): Promise<void>
   /** Runs the notice's button (e.g. opens the macOS permission pane). */
   runNoticeAction(id: string): Promise<void>
-  /** Sets the server address while signed out; null goes back to the default. */
+  /** Sets the server address while signed out (development builds only); null goes back to the default. */
   setServerUrl(url: string | null): Promise<BridgeResult>
   /** The thumbnail of one of the person's screenshots as a data: URL (fetched by the main process), or null. */
   shotThumb(id: string): Promise<string | null>

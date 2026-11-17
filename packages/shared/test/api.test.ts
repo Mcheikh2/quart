@@ -9,12 +9,12 @@ import {
   DEVICE_EXCHANGE_ERRORS,
   deviceExchangeSchema,
   deviceInfoSchema,
-  deviceLoginSchema,
   entryUpsertSchema,
   heartbeatSchema,
   type BlockUpload,
   type EntryUpsert,
 } from '../src';
+import * as shared from '../src';
 
 const ID = '3f1c2a9e-8b7d-4c6e-9a5f-1e2d3c4b5a69';
 const ID2 = '11111111-1111-1111-1111-111111111111';
@@ -71,16 +71,11 @@ describe('api schemas', () => {
     );
   });
 
-  it('device login (the desktop until Plan 3C Task 6)', () => {
-    const good = { email: 'sam@example.com', password: 'pw', deviceName: 'PC', platform: 'windows' };
-    expect(ok(deviceLoginSchema, good)).toBe(true);
-    for (const platform of ['macos', 'chrome', 'edge']) {
-      expect(ok(deviceLoginSchema, { ...good, platform })).toBe(true);
-    }
-    expect(ok(deviceLoginSchema, { ...good, platform: 'linux' })).toBe(false);
-    expect(ok(deviceLoginSchema, { ...good, deviceName: '   ' })).toBe(false);
-    expect(ok(deviceLoginSchema, { ...good, password: '' })).toBe(false);
-    expect(ok(deviceLoginSchema, { email: 'sam@example.com' })).toBe(false);
+  it('the password sign-in is gone (Plan 3C Task 6): the desktop signs in through Clerk', () => {
+    expect((shared as Record<string, unknown>).deviceLoginSchema).toBeUndefined();
+    // the device exchange's body never carries a password on
+    const withPassword = { clerkToken: 't', password: 'pw', deviceName: 'PC', platform: 'windows' };
+    expect(deviceExchangeSchema.parse(withPassword)).toEqual({ clerkToken: 't', deviceName: 'PC', platform: 'windows' });
   });
 
   it('entry upsert', () => {

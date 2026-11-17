@@ -19,6 +19,7 @@ const ICON: Record<NoticeKind, IconName> = {
   other_device: 'devices',
   capture_failed: 'image',
   account_busy: 'hour',
+  account_incomplete: 'alert',
   entry_reconciled: 'alert',
   running_adopted: 'alert',
 }

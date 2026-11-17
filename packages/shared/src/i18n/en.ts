@@ -574,6 +574,11 @@ export const en = {
       companySuspended: {
         title: 'Account suspended',
       },
+      /** After a sign-in: a Clerk account with no company yet (its title is `auth.finish.title`); the button opens /finish. */
+      accountIncomplete: {
+        body: "This account isn't part of a company yet. Finish signing up on the web, or accept your invitation there, then log in here again.",
+        action: 'Finish on the web',
+      },
       signedOut: {
         title: 'Session ended',
         body: "The server ended this device's session. Log in again to keep tracking.",
@@ -625,6 +630,11 @@ export const en = {
       deleteNotFound: 'This screenshot no longer exists.',
       signInOffline: "Can't reach the Quart server. Check your connection and try again.",
       alreadySignedIn: 'A session is already open.',
+      /** The sign-in's token was refused twice (expired on the way, or its session ended). */
+      signInUnconfirmed: "The sign-in couldn't be confirmed. Try again.",
+      sellerAccount: "A seller account doesn't track time. Log in with a company account.",
+      /** Quart couldn't reach Clerk to check the sign-in. */
+      clerkUnavailable: "The sign-in service isn't answering. Try again in a moment.",
       serverUrl: 'Enter an https address, for example https://quart.example.com.',
       serverWhileSignedIn: 'Log out before changing the server address.',
       serverChangesWaiting: 'Some changes are still waiting to be sent to this server. Log in to send them before changing the address.',

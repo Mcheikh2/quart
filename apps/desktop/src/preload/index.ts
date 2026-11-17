@@ -22,7 +22,7 @@ const bridge: QuartBridge = {
       ipcRenderer.removeListener(VIEW_CHANNEL, listener)
     }
   },
-  signIn: (email, password) => invoke('signIn', email, password),
+  signIn: () => invoke('signIn'),
   signOut: () => invoke('signOut'),
   start: (projectId, taskId) => invoke('start', projectId, taskId),
   stop: () => invoke('stop'),

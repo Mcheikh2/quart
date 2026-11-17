@@ -14,7 +14,8 @@ import {
  */
 export const bridgeArgs = {
   getView: z.tuple([]),
-  signIn: z.tuple([z.string().trim().min(3).max(320), z.string().min(1).max(1024)]),
+  // Nothing: the sign-in happens in Clerk's window, never through the timer window.
+  signIn: z.tuple([]),
   signOut: z.tuple([]),
   start: z.tuple([idSchema, idSchema.nullable()]),
   stop: z.tuple([]),

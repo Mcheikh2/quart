@@ -145,10 +145,11 @@ function makeClient(time: FakeTime) {
     blockCalls,
     shotCalls,
     serverUpsert,
-    deviceLogin: vi.fn(async (req: { email: string }) => ({
-      token: `tok-${req.email}`,
-      me: meOf(req.email.startsWith('noa') ? U2 : U1),
-    })),
+    // The fake Clerk's token names the person it signed in (`signInAs`).
+    deviceExchange: vi.fn(async (req: { clerkToken: string }) => {
+      const email = req.clerkToken.replace(/^clerk:/, '')
+      return { token: `tok-${email}`, me: meOf(email.startsWith('noa') ? U2 : U1) }
+    }),
     me: vi.fn(async () => meOf()),
     ownSummary: vi.fn(
       async (): Promise<OwnSummary> => ({
@@ -252,6 +253,18 @@ const fs = {
     return fsp.rm(...a)
   }) as typeof fsp.rm,
 }
+/** Who the fake Clerk sign-in signs in next: its token names them, and the exchange gives their key. */
+let clerkAs = 'sara@demo.quart'
+const clerk = {
+  getToken: vi.fn(async () => `clerk:${clerkAs}`),
+  signOut: vi.fn(async () => undefined),
+}
+/** Signs in through the fake Clerk as `email` (the sign-in itself takes no credentials). */
+function signInAs(tr: Tracker, email: string) {
+  clerkAs = email
+  return tr.signIn()
+}
+
 const deps = (): TrackerDeps => ({
   dataDir: dir,
   fs,
@@ -262,6 +275,7 @@ const deps = (): TrackerDeps => ({
   powerMonitor: power,
   client: client as never,
   tokens,
+  tokenSource: clerk,
   inputHook: hook,
   sampler,
   capturer,
@@ -269,6 +283,7 @@ const deps = (): TrackerDeps => ({
   platform: 'windows',
   deviceName: 'PC-SARA',
   systemLocale: 'en',
+  customServer: true,
   log: (...a: unknown[]) => void logs.push(a),
 })
 
@@ -278,7 +293,7 @@ async function boot(opts: { signedOut?: boolean } = {}): Promise<Tracker> {
   trackers.push(tr)
   time.settle = () => tr.settled()
   await tr.start()
-  if (!opts.signedOut) expect(await tr.signIn('sara@demo.quart', 'pw')).toEqual({ ok: true })
+  if (!opts.signedOut) expect(await signInAs(tr, 'sara@demo.quart')).toEqual({ ok: true })
   await tr.settled()
   return tr
 }
@@ -355,6 +370,9 @@ beforeEach(async () => {
   sampler.sample.mockClear()
   capturer.captureAll.mockClear()
   encode.mockClear()
+  clerkAs = 'sara@demo.quart'
+  clerk.getToken.mockClear()
+  clerk.signOut.mockClear()
 })
 afterEach(async () => {
   for (const tr of trackers) {
@@ -412,7 +430,7 @@ describe('Tracker: tracking only while the timer runs', () => {
     expect(captureCalls).toEqual([])
     expect(time.active()).toBe(0)
 
-    expect(await tr.signIn('sara@demo.quart', 'pw')).toEqual({ ok: true })
+    expect(await signInAs(tr, 'sara@demo.quart')).toEqual({ ok: true })
     await tr.startTimer(P1, null)
     await work(MIN)
     await tr.signOut()
@@ -1198,7 +1216,7 @@ describe('Tracker: accounts', () => {
     expect(tr.view().notices.map((n) => n.kind)).toEqual(['signed_out'])
 
     client.me.mockResolvedValue(meOf())
-    expect(await tr.signIn('sara@demo.quart', 'pw')).toEqual({ ok: true })
+    expect(await signInAs(tr, 'sara@demo.quart')).toEqual({ ok: true })
     await tr.startTimer(P1, null)
     await work(MIN)
     await tr.stop()
@@ -1238,10 +1256,11 @@ describe('Tracker: accounts', () => {
 
   it('two sign-ins at the same time run once', async () => {
     const tr = await boot({ signedOut: true })
-    const [a, b] = await Promise.all([tr.signIn('sara@demo.quart', 'pw'), tr.signIn('sara@demo.quart', 'pw')])
+    const [a, b] = await Promise.all([signInAs(tr, 'sara@demo.quart'), signInAs(tr, 'sara@demo.quart')])
     expect(a).toEqual({ ok: true })
     expect(b).toEqual({ ok: true })
-    expect(client.deviceLogin).toHaveBeenCalledTimes(1)
+    expect(clerk.getToken).toHaveBeenCalledTimes(1)
+    expect(client.deviceExchange).toHaveBeenCalledTimes(1)
     expect(tr.view().signedIn).toBe(true)
   })
 
@@ -1260,7 +1279,7 @@ describe('Tracker: accounts', () => {
 
     client.upsertEntry.mockImplementation(client.serverUpsert)
     client.uploadBlocks.mockImplementation(async (blocks) => ({ accepted: blocks.length, rejected: [] }))
-    expect(await tr.signIn('sara@demo.quart', 'pw')).toEqual({ ok: true })
+    expect(await signInAs(tr, 'sara@demo.quart')).toEqual({ ok: true })
     await tr.settled()
     expect(tr.view().pending).toBe(0)
     expect(client.upsertEntry.mock.calls.some(([, b]) => b.endedAt === iso('09:02:00'))).toBe(true)
@@ -1278,7 +1297,7 @@ describe('Tracker: accounts', () => {
     client.upsertEntry.mockImplementation(client.serverUpsert)
     client.me.mockResolvedValue(meOf(U2))
     const sentBefore = client.upsertEntry.mock.calls.length
-    expect(await tr.signIn('noa@demo.quart', 'pw')).toEqual({ ok: true })
+    expect(await signInAs(tr, 'noa@demo.quart')).toEqual({ ok: true })
     await tr.settled()
     const files = await readdir(dir)
     const moved = files.filter((f) => f.startsWith(`outbox.prev-${U1}-`) && f.endsWith('.json'))
@@ -1300,7 +1319,7 @@ describe('Tracker: accounts', () => {
     await tr.signOut()
     expect(tr.view().locale).toBe('en')
     client.me.mockResolvedValue(meOf(U2))
-    expect(await tr.signIn('noa@demo.quart', 'pw')).toEqual({ ok: true })
+    expect(await signInAs(tr, 'noa@demo.quart')).toEqual({ ok: true })
     expect(tr.view().locale).toBe('fr')
 
     // A choice made on the sign-in screen is for the sign-in that follows, and then stays that person's.
@@ -1308,7 +1327,7 @@ describe('Tracker: accounts', () => {
     await tr.setLocale('en')
     expect(tr.view().locale).toBe('en')
     client.me.mockResolvedValue(meOf(U1))
-    expect(await tr.signIn('sara@demo.quart', 'pw')).toEqual({ ok: true })
+    expect(await signInAs(tr, 'sara@demo.quart')).toEqual({ ok: true })
     expect(tr.view().locale).toBe('en')
     await tr.settled()
     tr.dispose()
@@ -1319,7 +1338,7 @@ describe('Tracker: accounts', () => {
     expect(again.view().locale).toBe('en')
     await again.signOut()
     client.me.mockResolvedValue(meOf(U2))
-    expect(await again.signIn('noa@demo.quart', 'pw')).toEqual({ ok: true })
+    expect(await signInAs(again, 'noa@demo.quart')).toEqual({ ok: true })
     expect(again.view().locale).toBe('fr')
   })
 
@@ -1375,7 +1394,7 @@ describe('Tracker: accounts', () => {
 
       client.me.mockResolvedValue(meOf(U2))
       client.ownSummary.mockResolvedValue(summaryOf(1200))
-      expect(await tr.signIn('noa@demo.quart', 'pw')).toEqual({ ok: true })
+      expect(await signInAs(tr, 'noa@demo.quart')).toEqual({ ok: true })
       await vi.waitFor(() => expect(tr.view().today.workedSeconds).toBe(1200))
       // Sara's answers land now, under Noa.
       client.listScreenshots.mockResolvedValue([sarasShot])
@@ -1398,7 +1417,7 @@ describe('Tracker: accounts', () => {
       const minute = time.fire(MIN) // the heartbeat is in flight
       await vi.waitFor(() => expect(client.heartbeat).toHaveBeenCalled())
       await tr.signOut()
-      expect(await tr.signIn('sara@demo.quart', 'pw')).toEqual({ ok: true })
+      expect(await signInAs(tr, 'sara@demo.quart')).toEqual({ ok: true })
       late.open()
       await minute
       await tr.settled()
@@ -1417,7 +1436,7 @@ describe('Tracker: accounts', () => {
       await vi.waitFor(() => expect(client.running).toHaveBeenCalled())
       await tr.signOut()
       client.me.mockResolvedValue(meOf(U2))
-      expect(await tr.signIn('noa@demo.quart', 'pw')).toEqual({ ok: true })
+      expect(await signInAs(tr, 'noa@demo.quart')).toEqual({ ok: true })
       await tr.startTimer(P1, null)
       // Sara's answer: her timer runs on another computer.
       late.open({ entry: { id: E9, projectId: P1, taskId: null, startedAt: iso('08:00:00'), endedAt: null, source: 'extension', workDay: DAY } })
@@ -1451,7 +1470,7 @@ describe('Tracker: accounts', () => {
       return { accepted: blocks.length, rejected: [] }
     })
     client.me.mockResolvedValue(meOf(U2))
-    expect(await tr.signIn('noa@demo.quart', 'pw')).toEqual({ ok: true })
+    expect(await signInAs(tr, 'noa@demo.quart')).toEqual({ ok: true })
     await tr.settled()
     expect(tr.view()).toMatchObject({ user: { name: 'Noa' }, pending: 0 })
     expect(client.entries.has(e1)).toBe(false)
@@ -1461,7 +1480,7 @@ describe('Tracker: accounts', () => {
 
     // Sara signs in again on this computer: her queue goes out first, under her token.
     client.me.mockResolvedValue(meOf(U1))
-    expect(await tr.signIn('sara@demo.quart', 'pw')).toEqual({ ok: true })
+    expect(await signInAs(tr, 'sara@demo.quart')).toEqual({ ok: true })
     await tr.settled()
     expect(client.entries.get(e1)).toMatchObject({ startedAt: iso('09:00:00'), endedAt: iso('09:12:00') })
     expect([...lastBlocks().values()].filter((b) => b.entryId === e1).map((b) => b.blockStart)).toEqual([
@@ -1489,14 +1508,14 @@ describe('Tracker: accounts', () => {
     holdWrite = (path) => {
       if (path.includes('outbox.prev-')) throw new Error('disk full')
     }
-    expect(await tr.signIn('noa@demo.quart', 'pw')).toMatchObject({ ok: false, code: 'generic' })
+    expect(await signInAs(tr, 'noa@demo.quart')).toMatchObject({ ok: false, code: 'generic' })
     holdWrite = null
     expect(tr.view()).toMatchObject({ signedIn: false, pending: kept })
     expect(client.entries.has(e1)).toBe(false) // nothing of Sara's went out under Noa's token
 
     // Sara can still sign in, and her queue goes out.
     client.me.mockResolvedValue(meOf(U1))
-    expect(await tr.signIn('sara@demo.quart', 'pw')).toEqual({ ok: true })
+    expect(await signInAs(tr, 'sara@demo.quart')).toEqual({ ok: true })
     await tr.settled()
     expect(client.entries.get(e1)).toMatchObject({ endedAt: iso('09:02:00') })
     expect(tr.view().pending).toBe(0)
@@ -1509,18 +1528,18 @@ describe('Tracker: accounts', () => {
     client.upsertEntry.mockImplementation(client.serverUpsert)
     client.me.mockResolvedValue(meOf(U2))
     lockedFile = 'outbox.json'
-    expect(await tr.signIn('noa@demo.quart', 'pw')).toMatchObject({ ok: false })
+    expect(await signInAs(tr, 'noa@demo.quart')).toMatchObject({ ok: false })
     lockedFile = null
     expect(tr.view()).toMatchObject({ signedIn: false })
     expect(tr.view().pending).toBeGreaterThan(0)
     // Noa tries again: it works, and Sara's changes wait for her (once each, from two set-aside copies).
-    expect(await tr.signIn('noa@demo.quart', 'pw')).toEqual({ ok: true })
+    expect(await signInAs(tr, 'noa@demo.quart')).toEqual({ ok: true })
     await tr.settled()
     expect(tr.view()).toMatchObject({ user: { name: 'Noa' }, pending: 0 })
     await tr.signOut()
     client.me.mockResolvedValue(meOf(U1))
     const sent = client.upsertEntry.mock.calls.length
-    expect(await tr.signIn('sara@demo.quart', 'pw')).toEqual({ ok: true })
+    expect(await signInAs(tr, 'sara@demo.quart')).toEqual({ ok: true })
     await tr.settled()
     expect(tr.view().pending).toBe(0)
     expect(client.upsertEntry.mock.calls.length - sent).toBe(2) // the start and the stop, once
@@ -1536,13 +1555,13 @@ describe('Tracker: accounts', () => {
     await tr.signOut()
     client.upsertEntry.mockImplementation(client.serverUpsert)
     client.me.mockResolvedValue(meOf(U2))
-    expect(await tr.signIn('noa@demo.quart', 'pw')).toEqual({ ok: true })
+    expect(await signInAs(tr, 'noa@demo.quart')).toEqual({ ok: true })
     await tr.signOut()
     // Changed while nothing was waiting for this server any more.
     expect(await tr.setServerUrl('https://other.example.com')).toEqual({ ok: true })
     client.me.mockResolvedValue(meOf(U1))
     const sent = client.upsertEntry.mock.calls.length
-    expect(await tr.signIn('sara@demo.quart', 'pw')).toEqual({ ok: true })
+    expect(await signInAs(tr, 'sara@demo.quart')).toEqual({ ok: true })
     await tr.settled()
     expect(client.upsertEntry.mock.calls.length).toBe(sent)
     expect((await readdir(dir)).filter((f) => f.startsWith(`outbox.prev-${U1}-`))).toHaveLength(1)
@@ -1550,10 +1569,14 @@ describe('Tracker: accounts', () => {
 
   it('a failed sign-in returns a translated error', async () => {
     const tr = await boot({ signedOut: true })
-    client.deviceLogin.mockRejectedValue(new QuartApiError(401, 'unauthorized'))
-    expect(await tr.signIn('sara@demo.quart', 'bad')).toEqual({ ok: false, error: 'Wrong email or password.', code: 'invalid_credentials' })
-    client.deviceLogin.mockRejectedValue(new QuartNetworkError('offline'))
-    const r = await tr.signIn('sara@demo.quart', 'pw')
+    client.deviceExchange.mockRejectedValue(new QuartApiError(401, 'unauthorized'))
+    expect(await signInAs(tr, 'sara@demo.quart')).toEqual({
+      ok: false,
+      error: "The sign-in couldn't be confirmed. Try again.",
+      code: 'unauthorized',
+    })
+    client.deviceExchange.mockRejectedValue(new QuartNetworkError('offline'))
+    const r = await signInAs(tr, 'sara@demo.quart')
     expect(r.ok).toBe(false)
     expect(tr.view().signedIn).toBe(false)
     expect(tokens.value).toBeNull()
@@ -1706,7 +1729,7 @@ describe('Tracker: macOS permissions', () => {
     trackers.push(tr)
     time.settle = () => tr.settled()
     await tr.start()
-    expect(await tr.signIn('sara@demo.quart', 'pw')).toEqual({ ok: true })
+    expect(await signInAs(tr, 'sara@demo.quart')).toEqual({ ok: true })
     await tr.settled()
     return { tr, state, openExternal }
   }
@@ -1717,7 +1740,7 @@ describe('Tracker: macOS permissions', () => {
     trackers.push(tr)
     time.settle = () => tr.settled()
     await tr.start()
-    await tr.signIn('sara@demo.quart', 'pw')
+    await signInAs(tr, 'sara@demo.quart')
     await tr.settled()
     await tr.startTimer(P1, null)
     expect(tr.view().timer.status).toBe('running')
@@ -1820,7 +1843,7 @@ describe('Tracker: what the window and the tray show', () => {
     await again.start()
     expect(server.url).toBe('https://quart.example.com')
 
-    expect(await again.signIn('sara@demo.quart', 'pw')).toEqual({ ok: true })
+    expect(await signInAs(again, 'sara@demo.quart')).toEqual({ ok: true })
     expect(await again.setServerUrl('https://other.example.com')).toMatchObject({ ok: false, code: 'signed_in' })
     expect(await again.setServerUrl(null)).toMatchObject({ ok: false, code: 'signed_in' })
     expect(server.url).toBe('https://quart.example.com')
@@ -1949,18 +1972,20 @@ describe('Tracker: what the window and the tray show', () => {
     expect(tr.view().notices.map((n) => n.kind)).toEqual(['company_read_only'])
   })
 
-  it('sign-in errors carry a code: suspended, wrong credentials, offline', async () => {
+  it('sign-in errors carry a code: suspended, unconfirmed, offline', async () => {
     const tr = await boot({ signedOut: true })
-    client.deviceLogin.mockRejectedValueOnce(new QuartApiError(403, 'company_suspended'))
-    expect(await tr.signIn('sara@demo.quart', 'pw')).toEqual({
+    client.deviceExchange.mockRejectedValueOnce(new QuartApiError(403, 'company_suspended'))
+    expect(await signInAs(tr, 'sara@demo.quart')).toEqual({
       ok: false,
       code: 'suspended',
       error: "Your company's account is suspended. For any question, write to contact@quart.app.",
     })
-    client.deviceLogin.mockRejectedValueOnce(new QuartApiError(401, 'unauthorized'))
-    expect(await tr.signIn('sara@demo.quart', 'pw')).toMatchObject({ ok: false, code: 'invalid_credentials' })
-    client.deviceLogin.mockRejectedValueOnce(new QuartNetworkError('offline'))
-    expect(await tr.signIn('sara@demo.quart', 'pw')).toMatchObject({
+    // Refused twice: once, then again after the sign-in started over.
+    client.deviceExchange.mockRejectedValueOnce(new QuartApiError(401, 'unauthorized'))
+    client.deviceExchange.mockRejectedValueOnce(new QuartApiError(401, 'unauthorized'))
+    expect(await signInAs(tr, 'sara@demo.quart')).toMatchObject({ ok: false, code: 'unauthorized' })
+    client.deviceExchange.mockRejectedValueOnce(new QuartNetworkError('offline'))
+    expect(await signInAs(tr, 'sara@demo.quart')).toMatchObject({
       ok: false,
       code: 'offline',
       error: "Can't reach the Quart server. Check your connection and try again.",
@@ -1973,8 +1998,8 @@ describe('Tracker: what the window and the tray show', () => {
     trackers.push(tr)
     time.settle = () => tr.settled()
     await tr.start()
-    client.deviceLogin.mockRejectedValueOnce(new QuartApiError(403, 'company_suspended'))
-    expect(await tr.signIn('sara@demo.quart', 'pw')).toMatchObject({ error: expect.stringContaining('ventes@quart.tn') })
+    client.deviceExchange.mockRejectedValueOnce(new QuartApiError(403, 'company_suspended'))
+    expect(await signInAs(tr, 'sara@demo.quart')).toMatchObject({ error: expect.stringContaining('ventes@quart.tn') })
     expect(tr.view().sellerContact).toBe('ventes@quart.tn')
   })
 
@@ -1995,7 +2020,7 @@ describe('Tracker: what the window and the tray show', () => {
     time.settle = () => tr.settled()
     await tr.start()
     expect(await tr.shotThumb(S1)).toBeNull() // signed out: nothing
-    await tr.signIn('sara@demo.quart', 'pw')
+    await signInAs(tr, 'sara@demo.quart')
     await tr.settled()
     expect(await tr.shotThumb(S1)).toBe('data:image/webp;base64,AQID')
     expect(await tr.shotThumb(S1)).toBe('data:image/webp;base64,AQID')
@@ -2044,7 +2069,7 @@ describe('Tracker: later fixes', () => {
     trackers.push(tr)
     time.settle = () => tr.settled()
     await tr.start()
-    expect(await tr.signIn('sara@demo.quart', 'pw')).toEqual({ ok: true })
+    expect(await signInAs(tr, 'sara@demo.quart')).toEqual({ ok: true })
     await tr.settled()
     client.upsertEntry.mockRejectedValue(new QuartNetworkError('offline'))
     await tr.startTimer(P1, null)
@@ -2072,12 +2097,13 @@ describe('Tracker: later fixes', () => {
     const gate = new Promise<void>((r) => {
       release = r
     })
-    client.deviceLogin.mockImplementationOnce(async (req: { email: string }) => {
+    // The Clerk sign-in is still open (the person is typing in its window).
+    clerk.getToken.mockImplementationOnce(async () => {
       await gate
-      return { token: `tok-${req.email}`, me: meOf() }
+      return `clerk:${clerkAs}`
     })
-    const signingIn = tr.signIn('sara@demo.quart', 'pw')
-    await vi.waitFor(() => expect(client.deviceLogin).toHaveBeenCalled())
+    const signingIn = signInAs(tr, 'sara@demo.quart')
+    await vi.waitFor(() => expect(clerk.getToken).toHaveBeenCalled())
     expect(await tr.setServerUrl('https://x.example')).toMatchObject({ ok: false, code: 'signed_in' })
     release()
     expect(await signingIn).toEqual({ ok: true })

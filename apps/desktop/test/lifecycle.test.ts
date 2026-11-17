@@ -34,7 +34,7 @@ describe('window lifecycle', () => {
     await h.windowControl('close')
     expect(windowControl).toHaveBeenCalledWith('close')
     await expect(h.getView()).rejects.toThrow(/could not start/i)
-    await expect(h.signIn('a@b.c', 'pw')).rejects.toThrow(/could not start/i)
+    await expect(h.signIn()).rejects.toThrow(/could not start/i)
     await expect(h.start('x', null)).rejects.toThrow(/could not start/i)
   })
 

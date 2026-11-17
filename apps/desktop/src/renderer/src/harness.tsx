@@ -2,7 +2,9 @@
  * Dev only: every state of the window, from fixtures, to compare with the approved mockups
  * (docs/design/desktop-screens.html, rebrand/a-desktop.png). Served by the Vite dev server at
  * /harness.html?s=<state>&l=fr|en and never built into the app. The real window code renders;
- * only the bridge and the clock are fakes.
+ * only the bridge and the clock are fakes. On the sign-in states, `r=<reply>` picks what
+ * "Se connecter" answers (see `replies`), and `prod=1` draws the window as a packaged build does
+ * (no "Avancé").
  */
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -16,7 +18,7 @@ import { setRuntime } from './runtime'
 
 const params = new URLSearchParams(location.search)
 const state = params.get('s') ?? 'running'
-const reply = params.get('r') ?? 'invalid'
+const reply = params.get('r') ?? 'unauthorized'
 let locale: Locale = params.get('l') === 'en' ? 'en' : 'fr'
 
 /** An instant of the mockups' day, in this machine's time zone. */
@@ -77,6 +79,13 @@ function notice(kind: NoticeKind, l: Locale, count = 1): AppNotice {
       return { ...base, ...plain('companyReadOnly') }
     case 'signed_out':
       return { ...base, ...plain('signedOut') }
+    case 'account_incomplete':
+      return {
+        ...base,
+        title: tt('auth.finish.title'),
+        text: tt('desktop.notice.accountIncomplete.body'),
+        action: tt('desktop.notice.accountIncomplete.action'),
+      }
     case 'stop_rejected':
       return { ...base, ...plain('stopRejected') }
     case 'outbox_corrupt':
@@ -164,6 +173,8 @@ function fixture(l: Locale): { now: Date; view: AppView } {
         now: at(9, 0),
         view: { ...signedOut, lastEmail: 'camille@carthagestudio.tn', persistentSession: false, serverUrl: 'https://quart.carthagestudio.tn' },
       }
+    case 'signin-incomplete':
+      return { now: at(9, 0), view: { ...signedOut, notices: notices('account_incomplete') } }
     case 'signed-out':
       return { now: at(9, 0), view: { ...signedOut, lastEmail: 'camille@carthagestudio.tn', notices: notices('signed_out'), pending: 2 } }
     case 'stopped':
@@ -235,10 +246,17 @@ let current = fixture(locale)
 const listeners = new Set<(v: AppView) => void>()
 const emit = () => listeners.forEach((fn) => fn(current.view))
 
+/** What "Se connecter" answers (`r=`): each refusal of the device exchange, offline, or a closed sign-in. */
 const replies: Record<string, { code: BridgeErrorCode; key?: MessageKey }> = {
-  invalid: { code: 'invalid_credentials', key: 'auth.invalid' },
+  unauthorized: { code: 'unauthorized', key: 'desktop.error.signInUnconfirmed' },
   offline: { code: 'offline', key: 'desktop.error.signInOffline' },
   suspended: { code: 'suspended' },
+  deactivated: { code: 'account_deactivated', key: 'auth.deactivated' },
+  seller: { code: 'seller_account', key: 'desktop.error.sellerAccount' },
+  unavailable: { code: 'clerk_unavailable', key: 'desktop.error.clerkUnavailable' },
+  incomplete: { code: 'account_incomplete', key: 'desktop.notice.accountIncomplete.body' },
+  generic: { code: 'generic', key: 'auth.generic' },
+  cancelled: { code: 'cancelled' },
 }
 
 const fake: QuartBridge = {
@@ -249,9 +267,18 @@ const fake: QuartBridge = {
   },
   signIn: (): Promise<BridgeResult> => {
     if (reply === 'busy') return new Promise(() => undefined)
-    const r = replies[reply] ?? replies.invalid!
-    const error = r.key ? t(locale, r.key) : t(locale, 'company.suspended', { email: CONTACT })
-    return new Promise((resolve) => setTimeout(() => resolve({ ok: false, code: r.code, error }), 150))
+    const r = replies[reply] ?? replies.unauthorized!
+    const error = r.key ? t(locale, r.key) : r.code === 'suspended' ? t(locale, 'company.suspended', { email: CONTACT }) : ''
+    return new Promise((resolve) =>
+      setTimeout(() => {
+        // As the tracker does: an unfinished account is said by its notice.
+        if (r.code === 'account_incomplete') {
+          current = { ...current, view: { ...current.view, notices: [notice('account_incomplete', locale)] } }
+          emit()
+        }
+        resolve({ ok: false, code: r.code, error })
+      }, 150),
+    )
   },
   signOut: async () => undefined,
   start: async () => undefined,
@@ -275,7 +302,7 @@ const fake: QuartBridge = {
   windowControl: async () => undefined,
 }
 
-setRuntime({ bridge: fake, now: current.now })
+setRuntime({ bridge: fake, now: current.now, devControls: params.get('prod') !== '1' })
 
 const root = document.getElementById('root')
 if (!root) throw new Error('root element missing')

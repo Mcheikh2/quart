@@ -7,6 +7,7 @@ import { VIEW_CHANNEL, type WindowAction } from '../shared/bridge'
 import { QuartClient } from './api/client'
 import { appMenuTemplate } from './app-menu'
 import { fetchImage } from './api/fetch-image'
+import { clerkTokenSource } from './auth/clerk-token-source'
 import { safeStorageCipher, warmUpSafeStorage } from './auth/safe-storage-cipher'
 import { TokenStore } from './auth/token-store'
 import { ElectronScreenCapturer } from './capture/capture'
@@ -179,6 +180,8 @@ async function startTracker(): Promise<Tracker> {
     },
     client,
     tokens,
+    // 6b: the Clerk sign-in window. Until then only a development build signs in, with the fake.
+    tokenSource: await clerkTokenSource(process.env, { baseUrl: () => server.url }),
     inputHook: createInputHook(),
     sampler: createGetWindowsSampler(),
     capturer: new ElectronScreenCapturer(),
@@ -205,6 +208,8 @@ async function startTracker(): Promise<Tracker> {
     },
     openExternal: (url) => shell.openExternal(url),
     server,
+    // "Avancé" (another server address) exists in development builds only (spec §4.2).
+    customServer: import.meta.env.DEV,
     sellerContact: __QUART_SELLER_CONTACT__,
     // Main-process only; bounded in time and size while it streams.
     fetchImage: (url) => fetchImage(url, { maxBytes: MAX_THUMB_BYTES, timeoutMs: THUMB_TIMEOUT_MS })

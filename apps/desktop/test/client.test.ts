@@ -111,4 +111,57 @@ describe('QuartClient', () => {
     expect(url).toBe('https://q.test/api/v1/heartbeat')
     expect(init.body).toBe(JSON.stringify({ platform: 'windows' }))
   })
+
+  describe('deviceExchange (Plan 3C: a Clerk session token for a device key)', () => {
+    const me = { user: { id: ID, name: 'Sara', email: 'sara@demo.quart', locale: 'fr' } }
+
+    it('posts the Clerk token and the device, with no Authorization header, and returns the key and me', async () => {
+      const f = vi.fn(async () => json({ token: 'device-key', me }))
+      // A device key left from an earlier session is never sent along.
+      const res = await make(f as unknown as typeof fetch, 'old-key').deviceExchange({
+        clerkToken: 'eyJ.clerk.token',
+        deviceName: '  PC-SARA  ',
+        platform: 'windows',
+      })
+      expect(res).toEqual({ token: 'device-key', me })
+      const [url, init] = f.mock.calls[0] as unknown as [string, RequestInit]
+      expect(url).toBe('https://q.test/api/v1/auth/device-exchange')
+      expect(init.method).toBe('POST')
+      expect((init.headers as Record<string, string>).authorization).toBeUndefined()
+      expect(JSON.parse(String(init.body))).toEqual({ clerkToken: 'eyJ.clerk.token', deviceName: 'PC-SARA', platform: 'windows' })
+    })
+
+    it('checks the body first: no token, or one far too long, never leaves the app', async () => {
+      const f = vi.fn(async () => json({}))
+      const c = make(f as unknown as typeof fetch)
+      for (const clerkToken of ['', 'x'.repeat(8193)]) {
+        await expect(c.deviceExchange({ clerkToken, deviceName: 'PC', platform: 'windows' })).rejects.toBeInstanceOf(QuartValidationError)
+      }
+      expect(f).not.toHaveBeenCalled()
+    })
+
+    it('gives each refusal its status and code', async () => {
+      for (const [status, code] of [
+        [401, 'unauthorized'],
+        [401, 'account_incomplete'],
+        [401, 'account_deactivated'],
+        [401, 'seller_account'],
+        [403, 'company_suspended'],
+        [503, 'clerk_unavailable'],
+        [422, 'validation'],
+      ] as const) {
+        const f = vi.fn(async () => json({ error: code }, status))
+        const err = await make(f as unknown as typeof fetch)
+          .deviceExchange({ clerkToken: 't', deviceName: 'PC', platform: 'windows' })
+          .catch((e: unknown) => e)
+        expect(err).toBeInstanceOf(QuartApiError)
+        expect(err).toMatchObject({ status, code })
+      }
+    })
+
+    it('the password sign-in is gone', () => {
+      const c = make(vi.fn() as unknown as typeof fetch) as unknown as Record<string, unknown>
+      expect(c.deviceLogin).toBeUndefined()
+    })
+  })
 })

@@ -29,16 +29,6 @@ export interface DeviceInfo {
 }
 
 /**
- * @deprecated Quart has no passwords since Plan 3C (accounts are Clerk's), and
- * `POST /api/v1/auth/device-login` is gone: the desktop signs in with `DeviceExchangeRequest`.
- * Kept only until the desktop's sign-in moves to Clerk (Plan 3C Task 6), which deletes it.
- */
-export interface DeviceLoginRequest extends DeviceInfo {
-  email: string;
-  password: string;
-}
-
-/**
  * The origin of the desktop's sign-in window (`quart-auth://` through `protocol.handle`, spec
  * §4.2). Clerk writes the origin a session token was made for into its `azp` claim, and
  * `device-exchange` accepts only tokens made for this one (the server's `QUART_DESKTOP_ORIGIN`
@@ -413,13 +403,6 @@ const MAX_CLERK_TOKEN_LENGTH = 8192;
 /** `POST /api/v1/auth/device-exchange`: a Clerk session token (1 to 8192 characters) and the device. */
 export const deviceExchangeSchema: z.ZodType<DeviceExchangeRequest> = z.object({
   clerkToken: z.string().min(1).max(MAX_CLERK_TOKEN_LENGTH),
-  ...deviceInfoShape,
-});
-
-/** @deprecated See `DeviceLoginRequest`: removed with the desktop's password sign-in (Plan 3C Task 6). */
-export const deviceLoginSchema: z.ZodType<DeviceLoginRequest> = z.object({
-  email: z.string().trim().min(3).max(320),
-  password: z.string().min(1).max(1024),
   ...deviceInfoShape,
 });
 
