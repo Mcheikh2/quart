@@ -16,6 +16,9 @@
  *   created in that Clerk application, with the demo password and the address verified, and
  *   linked. Otherwise they get fake ids, the accounts fake mode knows (same password). It never
  *   deletes anything in Clerk.
+ * - A production instance's key (sk_live_…) is refused, before anything is written, unless
+ *   --allow-live-clerk is given: the demo password is published, so the demo people belong in a
+ *   development instance.
  */
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
@@ -28,8 +31,9 @@ import {
   DEMO_EMPLOYEE_EMAIL,
   DEMO_OWNER_EMAIL,
   DEMO_PASSWORD,
+  ALLOW_LIVE_CLERK_FLAG,
   assertSeedTarget,
-  demoClerkMode,
+  demoClerkSeam,
   seedDemo,
   type DemoClerkResult,
 } from './demo';
@@ -77,8 +81,9 @@ async function main(): Promise<void> {
     nodeEnv: process.env.NODE_ENV,
   });
   const timezone = zoneArg();
-  // the real Clerk only with its keys, and never in fake mode (getClerk() says what is missing)
-  const clerk = demoClerkMode() === 'live' ? getClerk() : null;
+  // the real Clerk only with its keys, never in fake mode, and a production instance only with
+  // --allow-live-clerk (getClerk() says what is missing). Before the database is opened.
+  const clerk = demoClerkSeam(process.env, { allowLiveClerk: process.argv.includes(ALLOW_LIVE_CLERK_FLAG), getClerk });
 
   const db = await createDb(url);
   try {

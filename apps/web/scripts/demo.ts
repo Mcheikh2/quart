@@ -196,6 +196,32 @@ export function demoClerkMode(env: Record<string, string | undefined> = process.
   return env.CLERK_SECRET_KEY?.trim() ? 'live' : 'fake';
 }
 
+/** The flag that lets `seed:demo` write the demo people into a production Clerk instance. */
+export const ALLOW_LIVE_CLERK_FLAG = '--allow-live-clerk';
+
+/**
+ * The Clerk seam `seed:demo` links the demo people through, or null for fake ids (`demoClerkMode`).
+ * A production instance's key (`sk_live_…`) is refused unless `allowLiveClerk` (the
+ * `--allow-live-clerk` flag): the demo people have a published password, so they belong in a
+ * development instance (the owner's prerequisite). The command calls this before it opens the
+ * database, and the refusal comes before `getClerk` is called, so a refused run writes nothing,
+ * here or in Clerk. Fake mode never refuses: nothing reaches Clerk there.
+ */
+export function demoClerkSeam(
+  env: Record<string, string | undefined>,
+  opts: { allowLiveClerk: boolean; getClerk: () => ClerkSeam },
+): ClerkSeam | null {
+  if (demoClerkMode(env) === 'fake') return null;
+  if (env.CLERK_SECRET_KEY?.trim().startsWith('sk_live_') && !opts.allowLiveClerk) {
+    throw new Error(
+      'CLERK_SECRET_KEY is a production instance key (sk_live_…): seed:demo would create the demo ' +
+        `people there, with their published password. Use a development instance's key (sk_test_…), ` +
+        `or pass ${ALLOW_LIVE_CLERK_FLAG} if you really mean that instance. Nothing was written.`,
+    );
+  }
+  return opts.getClerk();
+}
+
 /** How the demo people were linked to Clerk: made there, found there, or left unlinked (and why). */
 export interface DemoClerkResult {
   mode: 'fake' | 'live';

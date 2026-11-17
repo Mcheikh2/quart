@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { eq, inArray } from 'drizzle-orm';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MAX_SCREENSHOT_BYTES, MAX_THUMB_BYTES } from '@quart/shared';
 import { createFakeClerk, fakeClerkIdFor } from '@/server/auth/clerk-fake';
 import { closeDb, type Db } from '@/server/db/client';
@@ -17,6 +17,7 @@ import {
   DEMO_PASSWORD,
   assertSeedTarget,
   demoClerkMode,
+  demoClerkSeam,
   planDemoReset,
   seedDemo,
 } from '../scripts/demo';
@@ -208,6 +209,28 @@ describe('seedDemo and Clerk', () => {
     // fake mode wins: a fake-mode server knows the fake ids, never the real ones
     expect(demoClerkMode({ QUART_FAKE_CLERK: '1', CLERK_SECRET_KEY: 'sk_test_x' })).toBe('fake');
     expect(demoClerkMode({ CLERK_SECRET_KEY: 'sk_test_x' })).toBe('live');
+  });
+
+  it('a production key (sk_live_) refuses without --allow-live-clerk, before Clerk is built or asked', () => {
+    const clerk = createFakeClerk();
+    const build = vi.fn(() => clerk);
+    const live = { CLERK_SECRET_KEY: ' sk_live_not_a_real_key ' };
+    const refusal = () => demoClerkSeam(live, { allowLiveClerk: false, getClerk: build });
+    expect(refusal).toThrow(/sk_live_[\s\S]*--allow-live-clerk/);
+    // the message names the kind of key, never the key
+    expect(refusal).toThrow(expect.objectContaining({ message: expect.not.stringContaining('not_a_real_key') }));
+    expect(build).not.toHaveBeenCalled();
+    expect(clerk.calls).toEqual([]);
+
+    // with the flag, or a development instance's key, the live seam
+    expect(demoClerkSeam(live, { allowLiveClerk: true, getClerk: build })).toBe(clerk);
+    expect(demoClerkSeam({ CLERK_SECRET_KEY: 'sk_test_x' }, { allowLiveClerk: false, getClerk: build })).toBe(clerk);
+    // fake mode or no key: no Clerk at all, and never a refusal (nothing would reach Clerk)
+    build.mockClear();
+    expect(demoClerkSeam({ QUART_FAKE_CLERK: '1', CLERK_SECRET_KEY: 'sk_live_x' }, { allowLiveClerk: false, getClerk: build })).toBeNull();
+    expect(demoClerkSeam({}, { allowLiveClerk: false, getClerk: build })).toBeNull();
+    expect(build).not.toHaveBeenCalled();
+    expect(clerk.calls).toEqual([]);
   });
 
   it('with Clerk keys: each demo person is a Clerk user with the demo password and a verified address, linked; a re-run finds them', async () => {
