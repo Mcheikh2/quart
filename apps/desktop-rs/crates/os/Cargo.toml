@@ -41,6 +41,7 @@ windows = { workspace = true, features = [
 
 [dev-dependencies]
 quart-core = { workspace = true, features = ["testing"] }
+windows = { workspace = true, features = ["Win32_System_StationsAndDesktops"] }
 
 [lints]
 workspace = true

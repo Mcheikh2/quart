@@ -6,8 +6,11 @@ use windows::Win32::Globalization::{GetUserPreferredUILanguages, MUI_LANGUAGE_NA
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize};
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
 use windows::Win32::System::SystemInformation::{ComputerNameDnsHostname, GetComputerNameExW};
+use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Shell::ShellExecuteW;
-use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+use windows::Win32::UI::WindowsAndMessaging::{
+    GUI_INMENUMODE, GUI_POPUPMENUMODE, GUITHREADINFO, GetGUIThreadInfo, SW_SHOWNORMAL,
+};
 use windows::core::{HSTRING, PCWSTR, PWSTR, w};
 
 /// The computer's name, as other computers see it.
@@ -69,6 +72,15 @@ fn dark_from(value: u32) -> Option<bool> {
         1 => Some(false),
         _ => None,
     }
+}
+
+/// Whether a menu of this thread is open. The thread goes on with its other work meanwhile, and a
+/// menu that is replaced then disappears under the pointer, with the click on it.
+pub fn menu_is_open() -> bool {
+    let mut info = GUITHREADINFO { cbSize: size_of::<GUITHREADINFO>() as u32, ..GUITHREADINFO::default() };
+    // SAFETY: `info` is writable and says its size.
+    let read = unsafe { GetGUIThreadInfo(GetCurrentThreadId(), &mut info) };
+    read.is_ok() && (info.flags.contains(GUI_INMENUMODE) || info.flags.contains(GUI_POPUPMENUMODE))
 }
 
 /* ---------- the browser ---------- */
@@ -144,6 +156,41 @@ mod tests {
         assert!(name.to_uppercase().starts_with(&short.to_uppercase()));
         let language = display_language();
         assert!(language.len() >= 2 && !language.contains('\0'), "{language:?}");
+    }
+
+    /// On a desktop of its own: nothing shows on the screen.
+    #[test]
+    fn a_menu_is_open_only_while_it_is_shown() {
+        use std::cell::Cell;
+        use windows::Win32::System::StationsAndDesktops::{CreateDesktopW, DESKTOP_CONTROL_FLAGS, SetThreadDesktop};
+        use windows::Win32::UI::WindowsAndMessaging::{
+            AppendMenuW, CreatePopupMenu, CreateWindowExW, EndMenu, MF_STRING, SetTimer, TPM_LEFTALIGN, TrackPopupMenu,
+            WINDOW_EX_STYLE, WINDOW_STYLE,
+        };
+
+        thread_local!(static WHILE_SHOWN: Cell<Option<bool>> = const { Cell::new(None) });
+        extern "system" fn tick(_: windows::Win32::Foundation::HWND, _: u32, _: usize, _: u32) {
+            WHILE_SHOWN.set(Some(menu_is_open()));
+            // SAFETY: ends this thread's menu, if there is one.
+            let _ = unsafe { EndMenu() };
+        }
+        let seen = std::thread::spawn(|| {
+            const ALL: u32 = 0x1000_0000;
+            // SAFETY: this thread has no window yet; everything made here is its own and goes with it.
+            unsafe {
+                let desktop = CreateDesktopW(w!("quart-test-menu"), None, None, DESKTOP_CONTROL_FLAGS(0), ALL, None).unwrap();
+                SetThreadDesktop(desktop).unwrap();
+                let (style, extended) = (WINDOW_STYLE::default(), WINDOW_EX_STYLE::default());
+                let owner = CreateWindowExW(extended, w!("STATIC"), None, style, 0, 0, 0, 0, None, None, None, None).unwrap();
+                let menu = CreatePopupMenu().unwrap();
+                AppendMenuW(menu, MF_STRING, 1, w!("Stop")).unwrap();
+                let before = menu_is_open();
+                SetTimer(None, 0, 200, Some(tick));
+                let _ = TrackPopupMenu(menu, TPM_LEFTALIGN, 10, 10, None, owner, None);
+                (before, WHILE_SHOWN.get(), menu_is_open())
+            }
+        });
+        assert_eq!(seen.join().unwrap(), (false, Some(true), false));
     }
 
     #[test]

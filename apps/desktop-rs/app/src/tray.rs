@@ -4,6 +4,7 @@
 
 use quart_core::bridge::AppView;
 use quart_core::time::{Clock, SystemClock};
+use quart_os::system::menu_is_open;
 use tauri::menu::{IsMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Wry};
@@ -104,7 +105,8 @@ impl QuartTray {
         if new.tooltip != self.tooltip {
             done = done.and(self.icon.set_tooltip(Some(&new.tooltip)).map(|()| self.tooltip = new.tooltip));
         }
-        if new.menu != self.menu {
+        // Not under the person's pointer: the next refresh does it.
+        if new.menu != self.menu && !menu_is_open() {
             let changed = native_menu(&app, &new.menu).and_then(|menu| self.icon.set_menu(Some(menu)));
             done = done.and(changed.map(|()| self.menu = new.menu));
         }
