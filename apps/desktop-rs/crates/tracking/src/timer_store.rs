@@ -5,8 +5,9 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use async_trait::async_trait;
-use quart_core::fs::FileSystem;
+use quart_core::fs::{FileSystem, write_atomic};
 use quart_core::timer_state::TimerState;
+use serde_json::Value;
 
 #[async_trait(?Send)]
 pub trait TimerStore {
@@ -30,11 +31,23 @@ impl FileTimerStore {
 #[async_trait(?Send)]
 impl TimerStore for FileTimerStore {
     async fn load(&self) -> io::Result<TimerState> {
-        let _ = (&self.file, &self.fs);
-        todo!()
+        match self.fs.read(&self.file).await {
+            Ok(bytes) => Ok(parse(&bytes).unwrap_or_default()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(TimerState::default()),
+            Err(e) => Err(e),
+        }
     }
+
     async fn save(&self, state: &TimerState) -> io::Result<()> {
-        let _ = state;
-        todo!()
+        write_atomic(&*self.fs, &self.file, &serde_json::to_vec(state)?).await
     }
+}
+
+fn parse(bytes: &[u8]) -> Option<TimerState> {
+    let mut saved: Value = serde_json::from_slice(bytes).ok()?;
+    // Saved by an older app, where `true` always meant this timer was stopped by another device.
+    if let Some(other) = saved.get_mut("otherDevice").filter(|v| **v == true) {
+        *other = "stopped_here".into();
+    }
+    serde_json::from_value(saved).ok()
 }
