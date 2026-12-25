@@ -11,7 +11,7 @@ use quart_core::config::UpdateFeed;
 use quart_core::server_url::secure_url;
 use quart_sync::system_proxy;
 use serde_json::{Value, json};
-use tauri::AppHandle;
+use tauri::{AppHandle, Runtime};
 use tauri_plugin_updater::{Update, UpdaterExt};
 use tokio::time::MissedTickBehavior;
 
@@ -63,7 +63,7 @@ pub struct Updates {
 
 impl Updates {
     /// Looks for a newer version and downloads it. Its signature is checked before it is kept.
-    pub async fn check(&self, app: &AppHandle) -> tauri_plugin_updater::Result<()> {
+    pub async fn check<R: Runtime>(&self, app: &AppHandle<R>) -> tauri_plugin_updater::Result<()> {
         let updater = app.updater_builder().configure_client(|client| client.proxy(system_proxy())).build()?;
         let Some(update) = updater.check().await? else { return Ok(()) };
         let have = |ready: &Option<(Update, Vec<u8>)>| ready.as_ref().is_some_and(|(u, _)| u.version == update.version);
@@ -89,9 +89,13 @@ impl Updates {
 #[cfg(test)]
 mod tests {
     use std::cell::{Cell, RefCell};
+    use std::sync::Arc;
 
     use serde::Deserialize;
-    use tauri_plugin_updater::Config;
+    use tauri::test::{MockRuntime, mock_builder};
+    use tauri_plugin_updater::{Config, Error};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
 
     use super::*;
 
@@ -172,5 +176,92 @@ mod tests {
         assert_eq!(checks.get(), 3);
         let offline = "Update check failed: offline";
         assert_eq!(*logged.borrow(), [offline, "Update check failed: it took too long", offline]);
+    }
+
+    /* ---------- a feed on this computer ---------- */
+
+    const INSTALLER: &str = "a newer Quart";
+    /// What `tauri signer` made of `INSTALLER`, with a key made for this test and thrown away:
+    /// for version 9.9.9 (as `tauri build` signs), for 0.0.9, and for no version in particular.
+    const PUBLIC_KEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDQ5MkU4NTMwOEE1MzQxQjQKUldTMFFWT0tNSVV1U1ZEUEFNOGpUSDE5NGxTN09kWjlpTlJjaDJOSVN0SzZOMjcxQlhId1FEcjYK";
+    const FOR_9_9_9: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTMFFWT0tNSVV1U1Z6c29PNDhZWEdHYVBCY2FodUsvTk11RzNZbi9JcUs1NEJzdHZOKzJIaE15L2pHaVZLUmN5VTBKaHdHK3VWTXdxTW1Lckl6U3JmWE5rTmZlamRFdGdVPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MjE4OTUzCWZpbGU6UXVhcnRfOS45LjlfeDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjkuOS45CkNmQllFWmNXS3VVa2FvQUVxb3VFN0cwVlN6bEQxc0FaamdsOVN2Nmdmb3BjLzlPNXJTRHZ0MG5UNi9LK2ZSK3VoUjVaK2I0NXZ0ZHlENEszZTdkZUF3PT0K";
+    const FOR_0_0_9: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTMFFWT0tNSVV1U2Y1eUhrQlJmcnMrRHd2ZkJObE9xS0s4aEV1cGZmRDN4NEY4VHVGNm1yK2hRY0xuUUN5ZUwyV1NzWk5LVFdyTmJBSFd6OEFoMmYwS2FQT0srWmpLVlF3PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MjE4OTU0CWZpbGU6UXVhcnRfOS45LjlfeDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjAuMC45CjhxU0QyL2R4YzBEc3FQVlRoalY0dXlnT2pGQklJdlU3WlpLNXdkM3U5eGJDWTZnbWpjUGN1RzhDVnZVZEpYUHRoSEhCZTR2R1RXZmM4WkVIL2ZVWEJ3PT0K";
+    const FOR_NONE: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTMFFWT0tNSVV1U1dseHNNWUxYYXhDMzQvT1o1dWNiUmhtajcwVHlXNXBIMmhBUGVySzBYMUNUR2ZncG00M2s0SnVmUldkNGdFeVVEWGFpVk9LL0kxcUxCOEJjNElCV2c4PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MjE4OTU1CWZpbGU6UXVhcnRfOS45LjlfeDY0LXNldHVwLmV4ZQpWRkQyVml1Wmx1eCtzODRaeEdQaElXQUFOTzVSYnNTMGlxVU0yYi91RGxpRE5rMjhYYXZ0MTdrdkE3T1V0eGtzUHFzVWs1QnNTRklLYXJBK3dyWHpEdz09Cg==";
+
+    /// This app, 0.1.0, with a feed that offers `version`, and what the feed is asked for.
+    async fn offered(
+        version: &str,
+        signature: &str,
+        installer: &'static str,
+    ) -> (tauri::App<MockRuntime>, Arc<Mutex<Vec<String>>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = format!("http://{}", listener.local_addr().unwrap());
+        let this_one = tauri_plugin_updater::target().unwrap(); // windows-x86_64
+        let platforms = json!({ this_one: { "url": format!("{at}/setup.exe"), "signature": signature } });
+        let latest = json!({ "version": version, "platforms": platforms }).to_string();
+        let asked = Arc::<Mutex<Vec<String>>>::default();
+        let log = asked.clone();
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let mut head = Vec::new();
+                while !head.ends_with(b"\r\n\r\n") {
+                    head.push(stream.read_u8().await.unwrap());
+                }
+                let path = String::from_utf8(head).unwrap().split(' ').nth(1).unwrap().to_owned();
+                let body = if path == "/setup.exe" { installer } else { &latest };
+                log.lock().unwrap().push(path);
+                let head = format!("HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n", body.len());
+                stream.write_all((head + body).as_bytes()).await.unwrap();
+            }
+        });
+        let feed = UpdateFeed { url: format!("{at}/latest.json"), public_key: PUBLIC_KEY.into() };
+        let mut context = tauri::generate_context!(test = true);
+        context.config_mut().plugins.0.insert("updater".into(), plugin_config(Some(&feed)).unwrap());
+        let app = mock_builder().plugin(tauri_plugin_updater::Builder::new().build()).build(context).unwrap();
+        (app, asked)
+    }
+
+    /// The version that waits for Quart to quit, and its installer.
+    fn waiting(updates: &Updates) -> Option<(String, Vec<u8>)> {
+        updates.ready.lock().unwrap().as_ref().map(|(update, installer)| (update.version.clone(), installer.clone()))
+    }
+
+    #[tokio::test]
+    async fn a_newer_version_is_downloaded_once_and_waits_for_the_quit() {
+        let (app, asked) = offered("9.9.9", FOR_9_9_9, INSTALLER).await;
+        let updates = Updates::default();
+        for _ in 0..2 {
+            updates.check(app.handle()).await.unwrap();
+            assert_eq!(waiting(&updates), Some(("9.9.9".into(), INSTALLER.into())));
+        }
+        assert_eq!(*asked.lock().unwrap(), ["/latest.json", "/setup.exe", "/latest.json"]);
+    }
+
+    #[tokio::test]
+    async fn the_same_version_or_an_older_one_is_no_update() {
+        for version in ["0.1.0", "0.0.9"] {
+            let (app, asked) = offered(version, FOR_0_0_9, INSTALLER).await;
+            let updates = Updates::default();
+            updates.check(app.handle()).await.unwrap();
+            assert_eq!(waiting(&updates), None, "{version}");
+            assert_eq!(*asked.lock().unwrap(), ["/latest.json"], "{version}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_installer_that_was_changed_or_is_signed_for_another_version_is_refused() {
+        for (signature, installer) in [(FOR_9_9_9, "another program"), (FOR_0_0_9, INSTALLER), (FOR_NONE, INSTALLER)] {
+            let (app, asked) = offered("9.9.9", signature, installer).await;
+            let updates = Updates::default();
+            let refused = updates.check(app.handle()).await.unwrap_err();
+            let expected = match (signature, installer) {
+                (_, "another program") => matches!(refused, Error::Minisign(_)),
+                (FOR_0_0_9, _) => matches!(refused, Error::SignedVersionMismatch { .. }),
+                _ => matches!(refused, Error::MissingSignedVersion),
+            };
+            assert!(expected, "{refused}");
+            assert_eq!(waiting(&updates), None);
+            assert_eq!(asked.lock().unwrap().len(), 2);
+        }
     }
 }
