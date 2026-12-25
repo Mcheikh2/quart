@@ -10,18 +10,18 @@ publish.workspace = true
 [dependencies]
 async-trait.workspace = true
 futures-util.workspace = true
-log.workspace = true
+hyper-util.workspace = true
 quart-core.workspace = true
 reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
-tokio.workspace = true
 url.workspace = true
 
 [dev-dependencies]
 quart-core = { workspace = true, features = ["testing"] }
 tempfile.workspace = true
+tokio.workspace = true
 
 [lints]
 workspace = true
