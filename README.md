@@ -8,6 +8,7 @@ Time-tracking SaaS for companies, in French and English. A pnpm monorepo.
 - `packages/ui-tokens` - `@quart/ui-tokens`: the Graduation design tokens, font and mark
 - `apps/web` - the web app and the public tracking API (`/api/v1`)
 - `apps/desktop` - `@quart/desktop`: the Electron desktop tracker (Windows now, macOS later)
+- `apps/desktop-rs` - `@quart/desktop-rs`: the same tracker for Windows, in Rust and Tauri, with [its own README](apps/desktop-rs/README.md)
 - `docs/` - design direction
 
 ## Run it locally
@@ -175,3 +176,4 @@ Plan 2 (branch `plan-2-desktop`) adds the Windows desktop app, screenshots (uplo
 ## Docs
 
 - Desktop walkthrough on Windows: [docs/desktop-walkthrough.md](docs/desktop-walkthrough.md)
+- The desktop app in Rust: [design](docs/desktop-rs-design.md), [walkthrough on Windows](docs/desktop-rs-walkthrough.md)

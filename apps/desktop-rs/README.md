@@ -17,12 +17,22 @@ Then `pnpm install` at the root of the repository.
 The app signs in through the website, so start that first. The website's database needs the migration `0005_device_codes` (`seed:demo` applies it; so does `pnpm --filter @quart/web db:migrate`).
 
 ```sh
+cp apps/web/.env.example apps/web/.env.local                      # once: the website's settings
 QUART_FAKE_CLERK=1 pnpm --filter @quart/web seed:demo             # once, with the website stopped
 QUART_FAKE_CLERK=1 pnpm --filter @quart/web dev -H 127.0.0.1      # http://localhost:3000
 pnpm --filter @quart/desktop-rs dev                               # the app
 ```
 
 Click "Log in" in the app: a page opens in your browser. Log in there as `sara@demo.quart` / `demo-password-1`, then click Connect.
+
+If another program already uses port 3000, choose another port and tell both sides:
+
+```sh
+QUART_FAKE_CLERK=1 APP_URL=http://127.0.0.1:3230 pnpm --filter @quart/web dev -H 127.0.0.1 -p 3230
+QUART_API_URL=http://127.0.0.1:3230 pnpm --filter @quart/desktop-rs dev
+```
+
+Without `APP_URL` the website still gives out addresses on port 3000, and the screenshots go there.
 
 To talk to another server, start the app with `QUART_API_URL=https://…`, or use "Advanced" on its sign-in screen. Both exist in development builds only.
 

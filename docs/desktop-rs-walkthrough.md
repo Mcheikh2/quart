@@ -64,7 +64,7 @@ The small screenshot in these pictures is the demo data's drawn placeholder.
 On a real install:
 
 - [ ] Install, start from the Start menu, sign in, track for 10 minutes, quit.
-- [ ] Update: install a version built with `build:update`, publish a newer one, quit. The next start is the new version, still signed in. The README's "Publish an update" says how. Everything before the installation itself has been tried (see "Window, tray and program").
+- [ ] Update: install a version built with `build:update`, publish a newer one, quit. The next start is the new version, still signed in. The README's "Publish an update" says how. Everything before the installation itself has been tried (see "The finished program").
 - [ ] Open a newer installer by hand: the data stays.
 - [ ] Uninstall from Windows' settings, then run `apps/desktop-rs/scripts/check-uninstall.ps1`: nothing is left. The page's box "Delete the application data" is ticked beforehand; unticked, the data stays.
 - [ ] Do the same on a computer with another antivirus.
@@ -85,8 +85,8 @@ With the real website:
 
 - **Website:** the development server on port 3230 (127.0.0.1), with the demo data, the fake Clerk accounts, and a temporary database and picture folder.
 - **Network:** a small relay on port 3231, between the app and the website. It could cut the line, never answer, or answer everything with a hotel's sign-in page.
-- **App:** a development build with its data in a folder of its own, and the release build for what only it can show. The figures above come from the development build, which is slower than the one people get.
-- **Company settings:** 3 screenshots per 10 minutes, idle after 1 minute.
+- **App:** a development build with its data in a folder of its own. Then the release build, the program people get, from sign-in to sign-out. The figures above come from the development build, which is the slower one.
+- **Company settings:** 3 screenshots per 10 minutes, idle after 1 minute. For the release build, the demo company's own: 1 screenshot, 5 minutes.
 - **The run was scripted:** clicks, sleep and the end of the session were simulated with the messages Windows sends for them, and mouse events that move nothing stood in for activity.
 - **Pictures:** no real screenshot and no real computer name is in `docs/`.
 
@@ -136,14 +136,26 @@ With the real website:
 | Tray menu held open for 13 s while the minute changed | Still whole, and "Arrêter le suivi" stopped the timer |
 | Close the window | It hides, tracking goes on, and a click on the icon brings it back |
 | Minimise it, close it to the tray, bring it back | The page rests while nobody can see it, and has the keyboard again when it returns |
-| Release build, `Quart.exe --smoke` | "native ok: encode, capture, app in front, encryption, input" |
-| Release build, started twice | The second one ends by itself in 0.07 s, and the first one's window comes back |
-| Release build, never signed in | It writes no data of its own. WebView2 makes its folder (6 MB) |
-| Release build 0.1.0 with an update feed on this computer that offers 0.1.1 | It finds and downloads the update by itself at launch. With a wrong signature: "The signature verification failed", and the update is refused. The app was ended before it could install anything |
+
+### The finished program
+
+The release build, started like any program.
+
+| What was done | Result |
+|---|---|
+| `Quart.exe --smoke` | "native ok: encode, capture, app in front, encryption, input" |
+| Start it twice | The second one ends by itself in 0.07 s, and the first one's window comes back |
+| Quit without ever signing in | It writes no data of its own. WebView2 makes its folder (6 MB) |
+| Sign in through the browser, start, close to the tray | Ready 0.6 s after the start. The screenshot is sent, leaves the computer's disk, and shows in the window |
+| 7 minutes in the tray, then a click on the icon | The timer shows the right time at once |
+| "Arrêter le suivi et quitter", then open it again | Still signed in, with the right totals. The times on the website match |
+| Open it again inside the same 10 minutes, after their one screenshot | **This went wrong at first:** it took a second screenshot, the website refused it, and the app said "1 modification refusée". Fixed, and tried again: no second screenshot and no message |
+| Sign out, quit | The device key is deleted |
+| Version 0.1.0 with an update feed on this computer that offers 0.1.1 | It finds and downloads the update by itself at launch. With a wrong signature: "The signature verification failed", and the update is refused. The app was ended before it could install anything |
 
 ### Against the original
 
-- **The tests.** 527 for the Rust code and 37 for the screens, all passing. The Electron app's tests that still apply are among them. Four more are started by hand: three need a real screen, a real mouse and keyboard, or a running website, and one measures how fast a picture is encoded.
+- **The tests.** 531 for the Rust code and 37 for the screens, all passing. The Electron app's tests that still apply are among them. Four more are started by hand: three need a real screen, a real mouse and keyboard, or a running website, and one measures how fast a picture is encoded.
 - **400 random stories** of 180 steps each, played on the original's tracker and on the Rust one, and compared after every step. For a fair comparison the original was given six of the corrections first.
   - 380 are identical at every step.
   - 19 differ in small things, such as the moment a message is logged or a total is refreshed, and end the same.
@@ -153,7 +165,7 @@ With the real website:
 
 Reading all the code again, once against the original and once for security and privacy, turned up 11 different problems in the app, all fixed.
 
-- **Six were in the original already**, and are still in the Electron app. The worst: ending the app at the wrong moment of a sign-in could later send one person's hours under another person's name. They are among the nine flaws listed in the design's section 5.
+- **Six were in the original already**, and are still in the Electron app. The worst: ending the app at the wrong moment of a sign-in could later send one person's hours under another person's name. They are among the ten flaws listed in the design's section 5; the tenth is the second screenshot above.
 - **Five were new in the Rust app:**
   - the tray menu went dead when the minute changed while it was open;
   - the app stayed offline when Windows names a proxy for each protocol;
@@ -167,6 +179,6 @@ Apart from hours under the wrong name, none of them loses or invents tracked tim
 
 - **A hidden page kept drawing.** WebView2 isn't told that its window is hidden or minimised, so the page drew about 180 times a second for nobody. The app now tells it.
 - **After a long outage, sending can take up to 5 minutes to start again.** The app waits longer after each failed try, and remembers it across a restart. The Electron app does the same.
-- **A crash loses the activity counted since the last block that was sent, but no time.** The entry goes on; its percentage of activity for those minutes is missing. Same in the Electron app.
+- **Opening the app again inside the same 10 minutes loses activity, but no time.** After a quit or a crash the app counts from zero, and the website keeps one count for each 10 minutes: what came before the restart in those minutes is gone, the list of apps included. The hours stay exact. Same in the Electron app.
 - **A read-only company shows "Arrêté à 18:39" without the reason.** The website closes the entry itself, so the app only learns that it has ended. The notice above it gives the reason. Same in the Electron app.
 - **Input isn't seen while a program run as administrator is in front.** Windows hides it from ordinary programs.
