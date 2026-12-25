@@ -351,6 +351,37 @@ fn put_object_sends_the_signed_headers_and_never_the_device_key() {
     });
 }
 
+/// The link comes from the server, whose file store may be set up without https.
+#[test]
+fn a_screenshot_never_leaves_over_plain_http() {
+    run(async {
+        // This computer too, but not under a name the app knows as such.
+        let store = tokio::net::TcpListener::bind("127.0.0.2:0").await.unwrap();
+        let c = client("http://quart.invalid", Some("tok"));
+        for url in [format!("http://{}/x", store.local_addr().unwrap()), "ftp://store.example/x".into(), "nowhere".into()] {
+            let link = SignedUpload { url, headers: BTreeMap::new() };
+            let refused = c.put_object(&link, vec![1]).await.unwrap_err();
+            assert_eq!(refused, ClientError::Validation("Invalid upload link".into()));
+        }
+        let nobody = tokio::time::timeout(Duration::from_millis(50), store.accept()).await;
+        assert!(nobody.is_err(), "something was sent");
+    });
+}
+
+#[test]
+fn an_answer_far_larger_than_any_of_quarts_is_given_up() {
+    run(async {
+        // One that says its length, whose body never comes, and one that never ends.
+        let declared = head(200, &[("content-type", "application/json"), ("content-length", "20000000")]);
+        let server = TestServer::start(move |_| Reply::Stall(declared.clone())).await;
+        assert_eq!(client(&server.url, Some("tok")).me().await.unwrap_err(), unexpected());
+        server.connections_over(1).await;
+        let server = TestServer::start(|_| Reply::Endless(head(200, &[("content-type", "application/json")]))).await;
+        assert_eq!(client(&server.url, Some("tok")).me().await.unwrap_err(), unexpected());
+        server.connections_over(1).await;
+    });
+}
+
 #[test]
 fn no_error_names_a_link_or_a_key() {
     run(async {

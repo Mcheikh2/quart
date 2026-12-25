@@ -242,6 +242,12 @@ fn the_thumbnail_of_a_known_screenshot_is_fetched_once_as_a_data_url() {
         assert_eq!(tr.shot_thumb(E9).await, None);
         // It was asked for: the refusal is about what came back.
         assert_eq!(h.images.0.count(), 2);
+
+        // Never over plain http: anyone on the way would see the screen.
+        give(&h.api.list_screenshots, vec![shot(U1, "08:30:00", "08:35:00", "http://store.test/x")]);
+        h.time.advance(MIN).await;
+        assert_eq!(tr.shot_thumb(U1).await, None);
+        assert_eq!(h.images.0.count(), 2);
     });
 }
 

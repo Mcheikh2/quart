@@ -13,5 +13,6 @@ pub mod token_store;
 
 pub use client::{ClientOptions, QuartClient};
 pub use engine::{EngineDeps, SyncEngine, SyncError, backoff_ms};
+pub use http::system_proxy;
 pub use images::HttpImages;
 pub use token_store::TokenStore;

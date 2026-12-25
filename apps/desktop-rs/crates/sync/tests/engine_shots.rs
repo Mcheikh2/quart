@@ -194,6 +194,19 @@ fn a_storage_failure_backs_off_or_drops_and_is_never_read_as_our_own_401() {
     });
 }
 
+/// Hours wait behind it: a link that will never do must not hold them.
+#[test]
+fn a_link_the_app_refuses_drops_the_screenshot_and_not_what_waits_behind_it() {
+    run(async {
+        let api = server();
+        let rig = with_shot(&api).await;
+        api.put_object.answer(|_| Err(ClientError::Validation("Invalid upload link".into())));
+        assert_eq!(rig.tick().await, Progress);
+        assert_eq!(rig.events(), [dropped(DropReason::Validation)]);
+        assert_eq!((rig.outbox.size(), files(&rig)), (0, vec!["outbox.json".to_owned()]));
+    });
+}
+
 #[test]
 fn an_unexpected_answer_to_register_keeps_the_files_and_retries() {
     run(async {

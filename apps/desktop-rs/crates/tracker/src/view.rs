@@ -9,11 +9,11 @@ use quart_core::config::DEFAULT_SELLER_CONTACT;
 use quart_core::i18n::{Locale, t};
 use quart_core::ids::same_id;
 use quart_core::schedule::Guard;
+use quart_core::server_url::secure_url;
 use quart_core::time::iso;
 
 use crate::Tracker;
 use crate::cache::SessionCache;
-use crate::shots::web_url;
 
 type Listener = Rc<dyn Fn(&AppView)>;
 
@@ -139,7 +139,7 @@ impl Tracker {
 
     /// Opens the current server's web app in the person's browser.
     pub(crate) fn open_web(&self) {
-        let Some(url) = web_url(&self.deps.server.url()) else {
+        let Some(url) = secure_url(&self.deps.server.url()) else {
             return;
         };
         if let Err(e) = (self.deps.open_url)(url.as_str()) {

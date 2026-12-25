@@ -28,7 +28,7 @@ impl ImageFetcher for HttpImages {
     async fn fetch(&self, url: &str) -> Result<FetchedImage, PortError> {
         let client = http::client().ok_or("Thumbnail request failed")?;
         // Returning early drops the response, which closes the connection.
-        let mut response = client.get(url).timeout(self.timeout).send().await.map_err(|e| failed(&e))?;
+        let response = client.get(url).timeout(self.timeout).send().await.map_err(|e| failed(&e))?;
         if !response.status().is_success() {
             return Err(format!("Thumbnail request answered {}", response.status().as_u16()).into());
         }
@@ -36,17 +36,8 @@ impl ImageFetcher for HttpImages {
         if !is_image(&content_type) {
             return Err("The thumbnail is not an image".into());
         }
-        if response.content_length().is_some_and(|n| n > self.max_bytes as u64) {
-            return Err("Thumbnail too large".into());
-        }
-        let mut bytes = Vec::new();
-        while let Some(chunk) = response.chunk().await.map_err(|e| failed(&e))? {
-            if bytes.len() + chunk.len() > self.max_bytes {
-                return Err("Thumbnail too large".into());
-            }
-            bytes.extend_from_slice(&chunk);
-        }
-        Ok(FetchedImage { content_type, bytes })
+        let bytes = http::read_up_to(self.max_bytes, response).await.map_err(|e| failed(&e))?;
+        Ok(FetchedImage { content_type, bytes: bytes.ok_or("Thumbnail too large")? })
     }
 }
 

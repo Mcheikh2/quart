@@ -14,9 +14,9 @@ use quart_core::fs::remove_with_retry;
 use quart_core::ids::{id_key, same_id};
 use quart_core::outbox::{OpPayload, OutboxOp, ShotOp, read_outbox_file};
 use quart_core::ports::PortError;
+use quart_core::server_url::secure_url;
 use quart_core::time::{Ms, iso, parse_iso};
 use quart_tracking::layout_composite;
-use url::Url;
 
 use crate::Tracker;
 use crate::notices::Notice;
@@ -138,11 +138,6 @@ fn thumb_data_url(content_type: &str, bytes: &[u8]) -> Option<String> {
     let kind = content_type.split(';').next()?.trim().to_lowercase();
     let fits = THUMB_TYPES.contains(&kind.as_str()) && (1..=MAX_THUMB_BYTES).contains(&bytes.len());
     fits.then(|| format!("data:{kind};base64,{}", BASE64.encode(bytes)))
-}
-
-/// An http(s) address, parsed.
-pub(crate) fn web_url(text: &str) -> Option<Url> {
-    Url::parse(text).ok().filter(|url| matches!(url.scheme(), "https" | "http"))
 }
 
 impl Tracker {
@@ -311,7 +306,7 @@ impl Tracker {
             return Some(known);
         }
         let epoch = self.account.epoch.get();
-        let link = web_url(&shot.thumb_url)?;
+        let link = secure_url(&shot.thumb_url)?;
         let image = self.deps.images.fetch(link.as_str()).await.ok()?;
         // Asked for by the previous session: never shown to the next person.
         if epoch != self.account.epoch.get() || !self.account.signed_in.get() {

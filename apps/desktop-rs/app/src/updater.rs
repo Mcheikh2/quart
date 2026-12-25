@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use quart_core::config::UpdateFeed;
 use quart_core::server_url::secure_url;
+use quart_sync::system_proxy;
 use serde_json::{Value, json};
 use tauri::AppHandle;
 use tauri_plugin_updater::{Update, UpdaterExt};
@@ -63,7 +64,8 @@ pub struct Updates {
 impl Updates {
     /// Looks for a newer version and downloads it. Its signature is checked before it is kept.
     pub async fn check(&self, app: &AppHandle) -> tauri_plugin_updater::Result<()> {
-        let Some(update) = app.updater()?.check().await? else { return Ok(()) };
+        let updater = app.updater_builder().configure_client(|client| client.proxy(system_proxy())).build()?;
+        let Some(update) = updater.check().await? else { return Ok(()) };
         let have = |ready: &Option<(Update, Vec<u8>)>| ready.as_ref().is_some_and(|(u, _)| u.version == update.version);
         if have(&self.ready.lock().unwrap_or_else(PoisonError::into_inner)) {
             return Ok(());

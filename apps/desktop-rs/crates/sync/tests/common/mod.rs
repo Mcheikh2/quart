@@ -110,7 +110,7 @@ async fn serve(mut stream: TcpStream, seen: &RefCell<Vec<Request>>, reply: &dyn 
         }
         Reply::Endless(bytes) => {
             let _ = stream.write_all(&bytes).await;
-            while stream.write_all(&[7; 100]).await.is_ok() {}
+            while stream.write_all(&[7; 16_384]).await.is_ok() {}
         }
     }
 }

@@ -1,5 +1,6 @@
 //! The stored device key (`apps/desktop/test/token-store.test.ts`).
 
+use std::cell::Cell;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -92,6 +93,40 @@ fn clear_forgets_the_key_even_when_the_file_cannot_be_deleted() {
         });
         assert_eq!(s.clear().await.unwrap_err().to_string(), "locked");
         assert_eq!(s.current(), None);
+    });
+}
+
+/// An antivirus or a backup reads the file while the person signs out.
+#[test]
+fn a_key_held_for_a_moment_is_still_deleted() {
+    run(async {
+        let fs = MemFs::new();
+        let s = TokenStore::new("token.bin", Rc::new(CIPHER), fs.clone());
+        s.save("abc").await.unwrap();
+        let refusals = Cell::new(2);
+        fs.intercept(move |call| match call {
+            FsCall::Remove(_) if refusals.get() > 0 => {
+                refusals.set(refusals.get() - 1);
+                FsAnswer::Fail(io::ErrorKind::ResourceBusy.into())
+            }
+            _ => FsAnswer::Go,
+        });
+        s.clear().await.unwrap();
+        assert_eq!(fs.get("token.bin"), None);
+    });
+}
+
+/// Windows' encryption is missing for one launch, in which another person signs in.
+#[test]
+fn a_key_kept_in_memory_only_leaves_no_earlier_one_on_the_disk() {
+    run(async {
+        let (_dir, file) = place();
+        store(&file, CIPHER).save("saras-key").await.unwrap();
+        let without = store(&file, NO_CIPHER);
+        assert_eq!(without.load().await.unwrap(), None);
+        without.save("noas-key").await.unwrap();
+        assert_eq!(without.current().as_deref(), Some("noas-key"));
+        assert_eq!(store(&file, CIPHER).load().await.unwrap(), None);
     });
 }
 

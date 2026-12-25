@@ -7,6 +7,7 @@ use async_trait::async_trait;
 use quart_core::api::*;
 use quart_core::errors::{ClientError, ClientResult};
 use quart_core::ports::QuartApi;
+use quart_core::server_url::secure_url;
 use reqwest::header::{ACCEPT, CONTENT_TYPE};
 use reqwest::{Method, RequestBuilder, Response};
 use serde::Serialize;
@@ -14,6 +15,9 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use crate::http;
+
+/// Far more than any answer of Quart's: a longer one isn't its own.
+const MAX_ANSWER_BYTES: usize = 8 << 20;
 
 pub struct ClientOptions {
     /// The server's address, read on every request (the person may change it while signed out).
@@ -86,7 +90,8 @@ impl QuartClient {
         let limit = self.options.timeout;
         let response = send(request, limit).await?;
         let status = response.status();
-        let bytes = response.bytes().await.map_err(|e| unanswered(&e, limit))?;
+        let body = http::read_up_to(MAX_ANSWER_BYTES, response).await.map_err(|e| unanswered(&e, limit))?;
+        let bytes = body.ok_or_else(unexpected)?;
         Ok((status.is_success(), status.as_u16(), serde_json::from_slice(&bytes).unwrap_or(Value::Null)))
     }
 }
@@ -146,7 +151,9 @@ impl QuartApi for QuartClient {
     }
 
     async fn put_object(&self, to: &SignedUpload, bytes: Vec<u8>) -> ClientResult<()> {
-        let mut put = http_client()?.put(&to.url);
+        // The screen of a person, over plain http, is for anyone on the way to see.
+        let url = secure_url(&to.url).ok_or_else(|| ClientError::Validation("Invalid upload link".into()))?;
+        let mut put = http_client()?.put(url);
         for (name, value) in &to.headers {
             put = put.header(name, value);
         }

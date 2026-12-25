@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use async_trait::async_trait;
-use quart_core::fs::{FileSystem, write_atomic};
+use quart_core::fs::{FileSystem, remove_with_retry, write_atomic};
 use quart_core::ports::{SecretCipher, TokenHolder};
 
 /// Without the cipher the key lives in memory for the session only (`persistent` is false) and
@@ -54,11 +54,14 @@ impl TokenHolder for TokenStore {
         Ok(token)
     }
 
-    /// The key is held only once it is on the disk.
+    /// The key is held only once it is on the disk, or once no earlier one is there any more: it
+    /// would be the next launch's.
     async fn save(&self, token: &str) -> io::Result<()> {
         if self.cipher.available() {
             let sealed = self.cipher.encrypt(token.as_bytes()).map_err(io::Error::other)?;
             write_atomic(&*self.fs, &self.file, &sealed).await?;
+        } else {
+            remove_with_retry(&*self.fs, &self.file).await?;
         }
         self.memory.replace(Some(token.to_owned()));
         Ok(())
@@ -66,7 +69,7 @@ impl TokenHolder for TokenStore {
 
     async fn clear(&self) -> io::Result<()> {
         self.memory.replace(None);
-        self.fs.remove(&self.file).await
+        remove_with_retry(&*self.fs, &self.file).await
     }
 
     fn persistent(&self) -> bool {

@@ -8,14 +8,19 @@ const MAX_LENGTH: usize = 2048;
 /// Plain http is only allowed to this computer (a local test server).
 const LOCAL_HOSTS: [&str; 3] = ["localhost", "127.0.0.1", "[::1]"];
 
+/// Requests to this address never leave the computer.
+pub fn is_this_computer(url: &Url) -> bool {
+    url.host_str().is_some_and(|host| LOCAL_HOSTS.contains(&host))
+}
+
 /// The parsed address when it is https, or http to this computer, with no credentials; `None` for
 /// anything else. Used for every address the app sends to or downloads from.
 pub fn secure_url(input: &str) -> Option<Url> {
     let url = Url::parse(input.trim()).ok()?;
-    let host = url.host_str().filter(|h| !h.is_empty())?;
+    url.host_str().filter(|h| !h.is_empty())?;
     let scheme_ok = match url.scheme() {
         "https" => true,
-        "http" => LOCAL_HOSTS.contains(&host),
+        "http" => is_this_computer(&url),
         _ => false,
     };
     (scheme_ok && url.username().is_empty() && url.password().is_none()).then_some(url)
