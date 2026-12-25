@@ -351,6 +351,24 @@ export const sessions = pgTable(
   (t) => [index('sessions_user_id_idx').on(t.userId)],
 );
 
+/**
+ * A computer someone approved on `/connect`, until its app trades the single-use code for a device
+ * key (`server/device-codes.ts`): two minutes at most. Only the code's hash is kept, tied to the
+ * account, to the computer the person saw, and to the `challenge` whose secret never left the app.
+ */
+export const deviceCodes = pgTable('device_codes', {
+  id: id(),
+  userId: uuid('user_id')
+    .notNull()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  codeHash: text('code_hash').notNull().unique(),
+  challenge: text('challenge').notNull(),
+  deviceName: text('device_name').notNull(),
+  platform: text('platform').notNull(),
+  expiresAt: ts('expires_at').notNull(),
+  createdAt: createdAt(),
+});
+
 export const timeEntries = pgTable(
   'time_entries',
   {

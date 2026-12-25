@@ -136,6 +136,13 @@
   overflow-wrap: anywhere;
 }
 
+/* a second line under a fact: the account's address under its name */
+.facts dd span {
+  display: block;
+  color: var(--steel);
+  font-weight: 400;
+}
+
 /* small print at the foot of a sheet */
 .fine {
   margin: 18px 0 0;

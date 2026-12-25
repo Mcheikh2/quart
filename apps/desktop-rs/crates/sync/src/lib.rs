@@ -7,6 +7,7 @@
 
 pub mod client;
 pub mod engine;
+mod http;
 pub mod images;
 pub mod token_store;
 

@@ -37,8 +37,9 @@ impl FileSystem for RealFs {
         tokio::fs::create_dir_all(dir).await
     }
 
+    /// Waits out a program that holds the file for a moment (an antivirus, when Quart starts).
     async fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
-        tokio::fs::read(path).await
+        with_retry(async || tokio::fs::read(path).await).await
     }
 
     async fn write(&self, path: &Path, bytes: &[u8], flush: bool) -> io::Result<()> {
@@ -85,7 +86,7 @@ fn is_transient(e: &io::Error) -> bool {
 }
 
 /// Five tries over about 0.25 s, only for a refusal that passes.
-async fn with_retry(op: impl AsyncFn() -> io::Result<()>) -> io::Result<()> {
+async fn with_retry<T>(op: impl AsyncFn() -> io::Result<T>) -> io::Result<T> {
     for attempt in 0..4u32 {
         match op().await {
             Err(e) if is_transient(&e) => {
@@ -131,4 +132,32 @@ pub fn tmp_path(file: &Path) -> std::path::PathBuf {
     let mut name = file.as_os_str().to_owned();
     name.push(".tmp");
     name.into()
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn a_file_held_for_a_moment_is_still_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("timer.json");
+        std::fs::write(&file, "kept").unwrap();
+        let held = std::fs::OpenOptions::new().read(true).share_mode(0).open(&file).unwrap();
+        assert!(is_transient(&std::fs::read(&file).unwrap_err()));
+        let release = async {
+            tokio::time::sleep(Duration::from_millis(40)).await;
+            drop(held);
+        };
+        let (read, ()) = tokio::join!(RealFs.read(&file), release);
+        assert_eq!(read.unwrap(), b"kept");
+    }
+
+    #[test]
+    fn a_missing_file_is_not_waited_for() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(!is_transient(&std::fs::read(dir.path().join("none")).unwrap_err()));
+    }
 }

@@ -7,6 +7,7 @@
 //! - [`cipher`]: encryption for this Windows user (DPAPI);
 //! - [`system`]: the computer's name, the person's language, the taskbar's theme, opening a page.
 
+mod blur;
 pub mod encode;
 
 #[cfg(windows)]
@@ -15,6 +16,10 @@ pub mod active_window;
 pub mod capture;
 #[cfg(windows)]
 pub mod cipher;
+#[cfg(windows)]
+mod deliver;
+#[cfg(windows)]
+mod hidden_window;
 #[cfg(windows)]
 pub mod input;
 #[cfg(windows)]

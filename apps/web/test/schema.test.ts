@@ -83,12 +83,13 @@ const schedule = (companyId: string) => ({
 });
 
 describe('data model', () => {
-  it('company scoping: every table except companies, users and sessions has company_id', () => {
-    expect(tables).toHaveLength(17);
+  it('company scoping: every table except companies, users, sessions and device codes has company_id', () => {
+    expect(tables).toHaveLength(18);
     for (const t of tables) {
       const name = getTableName(t);
-      // companies is the tenant itself; users and sessions (device keys) are not company-owned
-      if (['companies', 'users', 'sessions'].includes(name)) continue;
+      // companies is the tenant itself; users, their sessions (device keys) and the codes that
+      // become one are not company-owned
+      if (['companies', 'users', 'sessions', 'device_codes'].includes(name)) continue;
       const cols = getTableColumns(t);
       expect(cols, name).toHaveProperty('companyId');
       const col = (cols as Record<string, { notNull: boolean }>).companyId!;

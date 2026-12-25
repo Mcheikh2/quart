@@ -122,15 +122,29 @@ export function Verified({ locale }: { locale: Locale }) {
 }
 
 /** Under the sheet, for a signed-in account: "Pas votre compte ? Se déconnecter". */
-export function SignOutLine({ question, label }: { question: string; label: string }) {
+export function SignOutLine({
+  question,
+  label,
+  to,
+  action,
+}: { question: string; label: string } & Pick<LogoutButtonProps, 'to' | 'action'>) {
   return (
     <div className={s.alt}>
       {question}{' '}
-      <LogoutButton className={cx(s.link, s.altButton)} formClassName={s.inlineForm}>
+      <LogoutButton className={cx(s.link, s.altButton)} formClassName={s.inlineForm} to={to} action={action}>
         {label}
       </LogoutButton>
     </div>
   );
+}
+
+interface LogoutButtonProps {
+  children: ReactNode;
+  className?: string;
+  formClassName?: string;
+  to?: string;
+  /** The server's way to end the session (no JS, or Clerk's sign-out failed): the customer's, or a seller's. */
+  action?: () => Promise<void>;
 }
 
 /**
@@ -147,14 +161,7 @@ export function LogoutButton({
   formClassName,
   to = '/login',
   action = logoutAction,
-}: {
-  children: ReactNode;
-  className?: string;
-  formClassName?: string;
-  to?: string;
-  /** The server's way to end the session (no JS, or Clerk's sign-out failed): the customer's, or a seller's. */
-  action?: () => Promise<void>;
-}) {
+}: LogoutButtonProps) {
   const flows = useFlows();
   const navigate = useNavigate();
   const [pending, setPending] = useState(false);
