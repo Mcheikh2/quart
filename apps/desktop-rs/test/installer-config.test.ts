@@ -11,13 +11,15 @@ import { describe, expect, it } from 'vitest'
  *   C:\Users\Jacquart\Documents must never be deleted on uninstall.
  * - The hooks remove Quart's own data folders, spelled out, as the uninstaller's box says: ticked
  *   beforehand, but not when Quart is replaced by another version: changes not sent yet would be lost.
+ * - Microsoft's set-up of WebView2, for a computer without it, travels in the installer. Tauri's
+ *   default fetches it over plain http and runs what comes.
  */
 const app = join(import.meta.dirname, '..', 'app')
 const config = JSON.parse(readFileSync(join(app, 'tauri.conf.json'), 'utf8')) as {
   identifier: string
   productName: string
   mainBinaryName: string
-  bundle: { targets: string[]; publisher: string; windows: { nsis: Record<string, unknown> } }
+  bundle: { targets: string[]; publisher: string; windows: { webviewInstallMode: unknown; nsis: Record<string, unknown> } }
 }
 const nsis = config.bundle.windows.nsis
 const bytes = readFileSync(join(app, String(nsis['installerHooks'])))
@@ -34,6 +36,10 @@ describe('Windows installer configuration', () => {
     expect(nsis['languages']).toEqual(['English', 'French'])
     // NSIS reads the French messages wrong without the mark.
     expect([...bytes.subarray(0, 3)]).toEqual([0xef, 0xbb, 0xbf])
+  })
+
+  it("brings Microsoft's set-up of WebView2 along", () => {
+    expect(config.bundle.windows.webviewInstallMode).toEqual({ type: 'embedBootstrapper' })
   })
 
   it('refuses to report success without the app and its uninstaller', () => {
