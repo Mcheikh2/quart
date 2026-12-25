@@ -14,6 +14,7 @@ use crate::Tracker;
 use crate::cache::LastStop;
 use crate::eager::begin_in;
 use crate::notices::Notice;
+use crate::session::Session;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Change {
@@ -98,18 +99,24 @@ impl Tracker {
     /// discarded and the entry stops at its start (quitting, a sign-out, a 401, read-only, Stop).
     pub(crate) async fn stop_timer(self: &Rc<Self>) -> Result<(), TimerError> {
         let Some(session) = self.session() else { return Ok(()) };
-        let pressed = self.now();
+        // Nothing more is recorded from the press on, even while the stop is being written, and
+        // whatever happens meanwhile: a start saved only now, a wake-up.
+        let stopping = self.stops.begin();
+        let stopped = self.write_stop(&session, self.now()).await;
+        drop(stopping);
+        self.apply_state(self.now());
+        stopped
+    }
+
+    async fn write_stop(self: &Rc<Self>, session: &Session, pressed: Ms) -> Result<(), TimerError> {
         if self.prompt().is_some() {
             self.discard_prompt().await?;
             // Whatever still runs (an entry adopted meanwhile) stops too; nothing if it already did.
             if self.timer_state().is_running() {
-                let stopped = session.timer.stop(Some(pressed)).await;
-                self.apply_state(self.now());
-                stopped?;
+                session.timer.stop(Some(pressed)).await?;
             }
             return Ok(());
         }
-        // Nothing more is recorded from the press on, even while the stop is being written.
         let counted = self.counting.is_on();
         if counted {
             self.counting.close(pressed);
@@ -120,9 +127,7 @@ impl Tracker {
         if counted {
             self.bg(self.settle_blocks(true));
         }
-        let stopped = stopping.await;
-        self.apply_state(self.now());
-        stopped.map(drop)
+        stopping.await.map(drop)
     }
 
     /* ---------- what the timer does ---------- */
@@ -166,9 +171,9 @@ impl Tracker {
         }
     }
 
-    /// Makes counting and sensing follow the timer: count the running entry while signed in, awake
-    /// and with no prompt open. Put off while sync events are being applied, so the passing
-    /// "stopped" between a refused entry and its adoption isn't acted on.
+    /// Makes counting and sensing follow the timer: count the running entry while signed in, awake,
+    /// with no prompt open and no stop being written. Put off while sync events are being applied,
+    /// so the passing "stopped" between a refused entry and its adoption isn't acted on.
     pub(crate) fn apply_state(self: &Rc<Self>, at: Ms) {
         if self.disposed.get() || self.sync.put_off() {
             return;
@@ -184,7 +189,7 @@ impl Tracker {
                 Some(run) => prompt.follow(&run.entry_id),
             }
         }
-        let count = self.power.suspended_at.get().is_none() && self.prompt().is_none();
+        let count = self.power.suspended_at.get().is_none() && self.prompt().is_none() && !self.stops.any();
         let want = run.filter(|_| count).map(|run| run.entry_id);
         let counted = self.counting.entry.borrow().clone();
         match (counted, want) {

@@ -86,7 +86,10 @@ impl Tracker {
         self.sync.last_tick_at.set(Some(self.now()));
         let loops = vec![
             self.every(TICK_MS, Self::tick),
-            self.every(SYNC_MS, |this| this.pump_sync()),
+            self.every(SYNC_MS, |this| {
+                this.act_on_return();
+                this.pump_sync()
+            }),
             self.every(HEARTBEAT_MS, Self::minute_tick),
             self.every(SETTINGS_MS, Self::refresh_me),
         ];

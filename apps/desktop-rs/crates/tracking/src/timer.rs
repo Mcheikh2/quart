@@ -17,7 +17,7 @@ use quart_core::outbox::{Outbox, OutboxError, OutboxOp};
 use quart_core::ports::{NewId, QuartApi};
 use quart_core::schedule::Guard;
 use quart_core::task::{LocalFuture, Serial, start};
-use quart_core::time::{Clock, Ms, SECOND_MS, iso, parse_iso};
+use quart_core::time::{Clock, MINUTE_MS, Ms, SECOND_MS, iso, parse_iso};
 use quart_core::timer_state::{OtherDevice, Running, StopRef, Stopped, TimerState};
 
 use crate::timer_store::TimerStore;
@@ -75,6 +75,8 @@ pub struct TimerService {
     listeners: Listeners,
     /// Entries the person stopped in this session, for a re-issued stop.
     stops: RefCell<Recent<StopRef>>,
+    /// The latest end this device gave an entry.
+    last_end: Cell<Option<Ms>>,
     /// Running entries the server answered closed: a `RunningAdopted` follows.
     closed_remotely: RefCell<Recent<Running>>,
     detached: Cell<bool>,
@@ -106,6 +108,7 @@ impl TimerService {
             turns: Serial::default(),
             listeners: Listeners::default(),
             stops: RefCell::default(),
+            last_end: Cell::default(),
             closed_remotely: RefCell::default(),
             detached: Cell::new(false),
         })
@@ -153,8 +156,8 @@ impl TimerService {
         self.turns.run(async move { this.begin(project_id, task_id, pressed).await })
     }
 
-    /// Stops at `at` (default: the moment of the call). Already stopped: nothing is queued. The
-    /// server ends an entry at 24 hours at most.
+    /// Stops at `at` (default: the moment of the call), at least a second after the start. Already
+    /// stopped: nothing is queued. The server ends an entry at 24 hours at most.
     pub fn stop(self: &Rc<Self>, at: Option<Ms>) -> LocalFuture<TimerResult> {
         let pressed = at.unwrap_or_else(|| self.deps.clock.now());
         let this = self.clone();
@@ -163,7 +166,7 @@ impl TimerService {
                 TimerState::Running(run) => run,
                 stopped => return Ok(stopped),
             };
-            let stop = this.queue_stop(&run, iso(pressed)).await?;
+            let stop = this.queue_stop(&run, iso(end_of(&run, pressed))).await?;
             this.set(stopped_at(stop)).await
         })
     }
@@ -233,9 +236,7 @@ impl TimerService {
 
     async fn begin(&self, project_id: String, task_id: Option<String>, pressed: Ms) -> TimerResult {
         let old = self.state().running().cloned();
-        // The old entry must keep a positive length: the switch can't be before its start + 1 s.
-        let floor = old.as_ref().and_then(|run| earliest_stop(&run.started_at));
-        let at = iso(floor.map_or(pressed, |floor| pressed.max(floor)));
+        let at = iso(old.as_ref().map_or_else(|| self.after_last_end(pressed), |run| end_of(run, pressed)));
         let next = Running { entry_id: (self.deps.new_id)(), project_id, task_id, started_at: at.clone() };
         let mut ops: Vec<OutboxOp> = old.iter().map(|run| entry_op(run, Some(&at))).collect();
         ops.push(entry_op(&next, None));
@@ -437,6 +438,14 @@ impl TimerService {
 
     fn remember(&self, stop: &StopRef) {
         self.stops.borrow_mut().note(stop.entry_id.clone(), stop.clone());
+        // `None` comes before any instant.
+        self.last_end.set(self.last_end.get().max(parse_iso(&stop.at)));
+    }
+
+    /// `pressed`, or the end of the last entry when that is a moment ahead (`end_of`): the server
+    /// refuses an entry that starts inside another. An end further ahead is a clock set back since.
+    fn after_last_end(&self, pressed: Ms) -> Ms {
+        self.last_end.get().filter(|end| (pressed..pressed + MINUTE_MS).contains(end)).unwrap_or(pressed)
     }
 
     fn last_seen(&self, run: &Running) -> Option<Ms> {
@@ -472,6 +481,12 @@ impl Reissue {
 /// An entry lasts at least a second. `None` when its start can't be read.
 fn earliest_stop(started_at: &str) -> Option<Ms> {
     parse_iso(started_at).map(|start| start + SECOND_MS)
+}
+
+/// When `run` ends if the person stops or switches at `pressed`. The server refuses an entry without
+/// a positive length, and quick switches push a start up to a second ahead each.
+fn end_of(run: &Running, pressed: Ms) -> Ms {
+    earliest_stop(&run.started_at).map_or(pressed, |earliest| pressed.max(earliest))
 }
 
 fn stopped_at(stop: StopRef) -> TimerState {

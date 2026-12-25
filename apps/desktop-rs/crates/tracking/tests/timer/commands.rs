@@ -102,6 +102,55 @@ fn a_switch_in_the_instant_of_the_start_gives_the_old_entry_one_second() {
     });
 }
 
+/// The server refuses an entry that ends before it starts, and one that starts inside another.
+#[test]
+fn changes_made_within_a_second_follow_one_another() {
+    run(async {
+        let w = World::new().await;
+        let t = w.timer(stopped()).await;
+        t.start(P1, None).await.unwrap();
+        w.time.set(ms("09:00") + 300);
+        t.switch_to(P2, None).await.unwrap();
+        w.time.set(ms("09:00") + 500);
+        t.stop(None).await.unwrap();
+        w.time.set(ms("09:00") + 800);
+        t.start(P1, None).await.unwrap();
+        let entries = w.queued().into_iter().map(|(id, body)| (id, body.started_at, body.ended_at));
+        let expected = [
+            (E1.into(), on("09:00"), None),
+            (E1.into(), on("09:00"), Some(on("09:00:01"))),
+            (E2.into(), on("09:00:01"), None),
+            (E2.into(), on("09:00:01"), Some(on("09:00:02"))),
+            (E3.into(), on("09:00:02"), None),
+        ];
+        assert_eq!(entries.collect::<Vec<_>>(), expected);
+    });
+}
+
+#[test]
+fn a_stop_before_the_start_ends_the_entry_a_second_after_it() {
+    run(async {
+        let w = World::new().await;
+        let t = w.timer(e1_running()).await;
+        t.stop(Some(ms("08:50"))).await.unwrap();
+        w.assert_last_stop(E1, "09:00:01");
+    });
+}
+
+/// Only an end that is a moment ahead holds a start back.
+#[test]
+fn a_clock_set_back_since_the_last_stop_does_not_hold_a_start_back() {
+    run(async {
+        let w = World::new().await;
+        let t = w.timer(e1_running()).await;
+        w.at("10:00");
+        t.stop(None).await.unwrap();
+        w.at("09:05");
+        let state = t.start(P2, None).await.unwrap();
+        assert_eq!(state.running().unwrap().started_at, on("09:05"));
+    });
+}
+
 #[test]
 fn commands_asked_for_together_are_carried_out_in_order_at_their_own_instants() {
     run(async {

@@ -28,7 +28,8 @@
 //! - `sensing`, `blocks`, `shots`: what is counted, and how it reaches the outbox;
 //! - `sync_loop`, `deletion`, `totals`: the server's side;
 //! - `view`, `notices`, `cache`: what the window shows and what the disk keeps;
-//! - `eager`: work that begins when it is asked for, as in JavaScript.
+//! - `eager`: work that begins when it is asked for, as in JavaScript; `under_way`: what must be
+//!   left alone until it ends.
 //!
 //! No `RefCell` borrow is held across an await or while calling a dependency or a method of
 //! `Tracker`: listeners call back.
@@ -52,6 +53,7 @@ mod sign_in;
 mod sync_loop;
 mod timer_ops;
 mod totals;
+mod under_way;
 mod view;
 
 #[cfg(test)]
@@ -137,6 +139,8 @@ pub struct Tracker {
     was_running: Cell<bool>,
     /// Starts and switches in flight: an account change waits for them.
     timer_ops: Rc<TaskGroup>,
+    /// Stops being written: nothing is counted from the press on.
+    stops: under_way::UnderWay,
     counting: counting::Counting,
     prompt: RefCell<Option<Rc<idle_prompt::Prompt>>>,
     power: power::Power,
@@ -170,6 +174,7 @@ impl Tracker {
             reach: reach::Reach::default(),
             was_running: Cell::default(),
             timer_ops: Rc::default(),
+            stops: under_way::UnderWay::default(),
             counting: counting::Counting::default(),
             prompt: RefCell::default(),
             power: power::Power::default(),

@@ -109,9 +109,7 @@ async fn story(seed: u64) -> i64 {
     w.time.advance(20 * MINUTE_MS).await;
     assert_eq!(calls(), before, "seed {seed}");
     let blocks = blocks_sent(&w);
-    // Hurried, a start and a stop can overlap by as long as the disk takes, as in the original app.
-    let fits = |(counted, ran): &(i64, i64)| hurried || counted <= ran;
-    assert!(blocks.iter().all(fits), "seed {seed}: more time than the entries ran: {blocks:?}");
+    assert!(blocks.iter().all(|(counted, ran)| counted <= ran), "seed {seed}: more time than the entries ran: {blocks:?}");
     blocks.iter().map(|(counted, _)| counted).sum()
 }
 
@@ -167,7 +165,7 @@ fn refuse_the_next_calls(w: &World, dice: &Dice) {
 }
 
 /// A server that keeps the entries it is sent, for a company that takes screenshots.
-fn answer_like_a_server(w: &World) {
+pub(super) fn answer_like_a_server(w: &World) {
     let mut login = login();
     login.me.company.tracking.screenshots_per_10_min = 3;
     let me = login.me.clone();

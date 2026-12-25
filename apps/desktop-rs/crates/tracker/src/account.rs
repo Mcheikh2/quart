@@ -5,10 +5,10 @@
 //! - a sign-out asked for during a sign-in runs after it, and the reverse;
 //! - a start or a switch already being written goes first; one asked for meanwhile is refused with
 //!   a notice;
-//! - `shutdown` waits for neither. During a sign-out the timer has already stopped, and it drains
-//!   the same queue for its own time at most: the app may then end with the device key still saved,
-//!   and the person is still signed in at the next launch. During a sign-in nothing is tracked yet,
-//!   so it ends at once;
+//! - `shutdown` waits for neither. During a sign-out the timer has already stopped; it drains the
+//!   same queue for its own time at most, then forgets the device key itself, so the person is
+//!   signed out at the next launch (the TypeScript app comes back signed in). During a sign-in
+//!   nothing is tracked yet, so it ends at once;
 //! - after `dispose` a sign-in or sign-out goes on to its end, but starts no loop, counts nothing
 //!   and shows nothing.
 //!
@@ -32,6 +32,7 @@ use quart_tracking::TimerError;
 
 use crate::Tracker;
 use crate::notices::Notice;
+use crate::under_way::UnderWay;
 
 const SIGN_OUT_DRAIN_MS: u64 = 5_000;
 
@@ -47,6 +48,8 @@ pub(crate) struct Account {
     /// The sign-in or sign-out running now, or the last one waiting for its turn.
     op: RefCell<Option<AccountOp>>,
     op_count: Cell<u64>,
+    /// Sign-outs running or waiting for their turn.
+    pub sign_outs: UnderWay,
     /// Moves on when the sign-ins asked for so far are given up; see `sign_in`.
     pub attempt: Cell<u64>,
     /// The sign-in page is open in the browser and the app waits for it.
@@ -101,6 +104,12 @@ impl Tracker {
         if let Some(AccountRun::SignOut(running)) = self.last_account_run() {
             return Box::pin(running);
         }
+        let leaving = self.account.sign_outs.begin();
+        let work = async move {
+            let result = work.await;
+            drop(leaving);
+            result
+        };
         self.queue_account_run(work, AccountRun::SignOut)
     }
 
@@ -243,9 +252,7 @@ impl Tracker {
         self.account.read_only.set(false);
         self.stop_loops();
         self.apply_state(self.now());
-        if let Err(e) = self.deps.tokens.clear().await {
-            self.log(&format!("Could not delete the device token: {e}"));
-        }
+        self.forget_device_key().await;
         self.totals.forget();
         self.shots.forget_server_list();
         self.reach.last_sync_at.set(None);
@@ -258,6 +265,12 @@ impl Tracker {
         ]);
         self.emit_view();
         Ok(())
+    }
+
+    pub(crate) async fn forget_device_key(&self) {
+        if let Err(e) = self.deps.tokens.clear().await {
+            self.log(&format!("Could not delete the device token: {e}"));
+        }
     }
 
     /// The server closed the session `epoch` (a 401). Never the next one: a late 401 is for the old key.

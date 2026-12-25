@@ -1,5 +1,10 @@
 //! Whether the server answers, learnt from every call the app makes to it, and what follows from
 //! an answer it didn't want.
+//!
+//! When only some requests get through (a proxy that drops the large ones, a firewall that knows
+//! the server but not its picture storage), every answer looks like the network coming back. The
+//! TypeScript app then tries again at once each time, as fast as the network goes. Here the storage
+//! has no say, and a return is acted on once a minute at most.
 
 use std::cell::Cell;
 use std::rc::{Rc, Weak};
@@ -12,12 +17,16 @@ use quart_core::api::{
 };
 use quart_core::errors::{ClientError, ClientResult};
 use quart_core::ports::QuartApi;
-use quart_core::time::Ms;
+use quart_core::time::{MINUTE_MS, Ms};
 
 use crate::Tracker;
 
 pub(crate) struct Reach {
     pub online: Cell<bool>,
+    /// The network came back and `act_on_return` hasn't acted on it yet.
+    is_back: Cell<bool>,
+    /// When it last did.
+    acted_at: Cell<Option<Ms>>,
     /// The last answer from the server, and the last one with nothing left to send.
     reached_at: Cell<Option<Ms>>,
     pub last_sync_at: Cell<Option<Ms>>,
@@ -25,7 +34,13 @@ pub(crate) struct Reach {
 
 impl Default for Reach {
     fn default() -> Self {
-        Self { online: Cell::new(true), reached_at: Cell::default(), last_sync_at: Cell::default() }
+        Self {
+            online: Cell::new(true),
+            is_back: Cell::default(),
+            acted_at: Cell::default(),
+            reached_at: Cell::default(),
+            last_sync_at: Cell::default(),
+        }
     }
 }
 
@@ -72,16 +87,25 @@ impl Tracker {
         if self.reach.online.replace(reached) == reached {
             return;
         }
-        if reached
-            && self.account.signed_in.get()
-            && let Some(session) = self.session()
-        {
-            // The network is back: retry at once and check the timer against the server.
-            session.engine.wake();
-            self.bg(self.pump_sync());
-            self.bg_try(session.timer.reconcile());
-        }
+        self.reach.is_back.set(reached && self.account.signed_in.get());
+        self.act_on_return();
         self.emit_view();
+    }
+
+    /// The network is back: sends what waits and checks the timer against the server, now or, less
+    /// than a minute after the last time, at a later turn of the sync loop.
+    pub(crate) fn act_on_return(self: &Rc<Self>) {
+        let now = self.now();
+        // A clock set back since doesn't hold it.
+        let acted_just_now = self.reach.acted_at.get().is_some_and(|at| (at..at + MINUTE_MS).contains(&now));
+        let Some(session) = self.session().filter(|_| self.reach.is_back.get() && !acted_just_now) else {
+            return;
+        };
+        self.reach.is_back.set(false);
+        self.reach.acted_at.set(Some(now));
+        session.engine.wake();
+        self.bg(self.pump_sync());
+        self.bg_try(session.timer.reconcile());
     }
 
     /// A 401 anywhere signs out; 403 `company_read_only` stops; offline is expected; the rest is
@@ -153,7 +177,8 @@ impl QuartApi for WatchedApi {
         self.told(self.inner.request_screenshot_upload(request).await)
     }
     async fn put_object(&self, to: &SignedUpload, bytes: Vec<u8>) -> ClientResult<()> {
-        self.told(self.inner.put_object(to, bytes).await)
+        // Not the server: a storage that can't be reached doesn't make the app offline.
+        self.inner.put_object(to, bytes).await
     }
     async fn register_screenshot(&self, request: &ScreenshotRegisterRequest) -> ClientResult<ScreenshotDto> {
         self.told(self.inner.register_screenshot(request).await)

@@ -12,6 +12,7 @@ use quart_tracking::TimerError;
 
 use crate::Tracker;
 use crate::timer_ops::Change;
+use crate::under_way::UnderWay;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Span {
@@ -26,6 +27,8 @@ pub(crate) struct Prompt {
     /// The spans since then while the machine was awake, which "keep" counts again (a sleep in
     /// between never is). Never empty.
     awake: RefCell<Vec<Span>>,
+    /// The span is being discarded: "keep" comes too late.
+    discards: UnderWay,
 }
 
 impl Prompt {
@@ -74,6 +77,7 @@ impl Tracker {
             idle_since,
             entry_id: RefCell::new(entry_id),
             awake: RefCell::new(vec![Span { from: awake_from, to: None }]),
+            discards: UnderWay::default(),
         })));
     }
 
@@ -91,15 +95,20 @@ impl Tracker {
     }
 
     pub(crate) async fn answer_prompt(self: Rc<Self>, choice: IdleResolution) -> Result<(), PortError> {
-        if self.prompt().is_none() || self.session().is_none() {
+        let Some(prompt) = self.prompt().filter(|_| self.session().is_some()) else {
             return Ok(());
-        }
+        };
         if choice == IdleResolution::Keep {
+            // The other answer was given first, or Stop pressed (in the tray, say).
+            if prompt.discards.any() || self.stops.any() {
+                return Ok(());
+            }
             self.keep_prompt(self.now());
             self.bg(self.settle_blocks(false));
             self.emit_view();
             return Ok(());
         }
+        let _discarding = prompt.discards.begin();
         // Never decided on the passing "stopped" of a batch of sync events (an adopted tail).
         let state = self.timer_after_batch().await;
         if choice == IdleResolution::DiscardContinue
@@ -148,6 +157,7 @@ impl Tracker {
         let (Some(prompt), Some(session)) = (self.prompt(), self.session()) else {
             return Ok(());
         };
+        let _discarding = prompt.discards.begin();
         let pressed = self.now();
         // Read once a batch of sync events is applied: its passing "stopped" would skip the stop
         // and leave the adopted tail running, the idle span billed.

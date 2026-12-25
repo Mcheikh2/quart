@@ -180,6 +180,10 @@ impl Tracker {
         {
             self.log(&format!("Shutdown flush failed: {e}"));
         }
+        // A sign-out isn't waited for, but it holds.
+        if self.account.sign_outs.any() {
+            self.forget_device_key().await;
+        }
         // The last stop and selection are in the session file before the process ends.
         self.cache_writes.run(async {}).await;
         self.dispose();
