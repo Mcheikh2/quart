@@ -58,7 +58,31 @@ This gives `target/release/Quart.exe` and `target/release/bundle/nsis/Quart_<ver
 
 `Quart.exe --smoke` checks that this build's parts work on this computer (input, screen capture, encoding, encryption, the app in front). It opens no window and keeps nothing.
 
+On a computer without WebView2, the installer runs Microsoft's set-up of it, which needs the internet. That set-up is fetched when the installer is built.
+
 The installer is not signed, so SmartScreen warns and an antivirus may block it. `scripts/check-uninstall.ps1` lists anything an uninstall left behind.
+
+## Publish an update
+
+An installed copy that was built with an update feed looks for a newer version at launch and every 6 hours, downloads it, and installs it when Quart quits. Tests cover this up to the installation, which has not been tried on a real computer yet.
+
+Once, make the key that signs the updates. Keep it safe: without it, installed copies can never be updated again.
+
+```sh
+pnpm --filter @quart/desktop-rs exec tauri signer generate -w ~/.tauri/quart.key
+```
+
+Build every version you give to people like this, the first one too, always with the same feed and key:
+
+```sh
+export QUART_API_URL=https://quart.example.com
+export QUART_UPDATE_URL=https://quart.example.com/updates/latest.json
+export QUART_UPDATE_PUBKEY="$(cat ~/.tauri/quart.key.pub)"
+export TAURI_SIGNING_PRIVATE_KEY=~/.tauri/quart.key TAURI_SIGNING_PRIVATE_KEY_PASSWORD=…
+pnpm --filter @quart/desktop-rs build:update
+```
+
+It makes the installer and `latest.json`, and says where to put them online: the installer first. Raise `version` in `app/tauri.conf.json` before each new one.
 
 ## Where things are
 
