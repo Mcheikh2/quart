@@ -244,6 +244,22 @@ export const en = {
       notYours: 'Not your account?',
       logout: 'Log out',
     },
+    // /connect: the desktop app signs in through the browser and asks to use this account
+    connect: {
+      loginLede: 'To use Quart on this computer.',
+      title: 'Connect this computer?',
+      lede: 'The Quart app wants to use this account on this computer.',
+      device: 'Computer',
+      account: 'Account',
+      warn: 'Continue only if you just clicked "Log in" in the Quart app on this computer.',
+      submit: 'Connect',
+      doneTitle: "You're connected",
+      doneLede: 'Go back to the Quart app. You can close this page.',
+      cancelledTitle: 'Nothing was connected',
+      cancelledLede: 'The Quart app stays logged out. You can close this page.',
+      invalidTitle: 'Link not valid',
+      invalidLede: 'Log in again from the Quart app: it opens a new page.',
+    },
     captcha: {
       failed: "The bot check didn't go through. Reload the page, then try again.",
       blocked: "The bot check couldn't load. Turn off your ad blocker for this page, or try another browser.",
@@ -666,6 +682,9 @@ export const en = {
     signIn: {
       lede: 'Use your Quart account. Nothing is recorded while the timer is stopped.',
       loggingIn: 'Logging in…',
+      browserTitle: 'Continue in your browser',
+      browserLede: "A Quart page just opened there. Confirm that it's you, then come back: this window logs in by itself.",
+      browserReopen: 'Open the page again',
       showPassword: 'Show password',
       hidePassword: 'Hide password',
       advanced: 'Advanced',

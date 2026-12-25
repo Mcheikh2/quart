@@ -1,0 +1,25 @@
+[package]
+name = "quart-signin"
+description = "Signing in to Quart through the person's own browser"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+base64.workspace = true
+futures-util.workspace = true
+getrandom.workspace = true
+log.workspace = true
+quart-core.workspace = true
+sha2.workspace = true
+tokio.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+quart-core = { workspace = true, features = ["testing"] }
+
+[lints]
+workspace = true

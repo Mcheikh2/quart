@@ -246,6 +246,22 @@ export const fr: Messages = {
       notYours: 'Pas votre compte\u00a0?',
       logout: 'Se déconnecter',
     },
+    // /connect: the desktop app signs in through the browser and asks to use this account
+    connect: {
+      loginLede: 'Pour utiliser Quart sur cet ordinateur.',
+      title: 'Connecter cet ordinateur\u00a0?',
+      lede: "L'application Quart demande à utiliser ce compte sur cet ordinateur.",
+      device: 'Ordinateur',
+      account: 'Compte',
+      warn: "Continuez seulement si vous venez de cliquer sur «\u00a0Se connecter\u00a0» dans l'application Quart de cet ordinateur.",
+      submit: 'Connecter',
+      doneTitle: "C'est connecté",
+      doneLede: "Revenez à l'application Quart. Vous pouvez fermer cette page.",
+      cancelledTitle: "Rien n'a été connecté",
+      cancelledLede: "L'application Quart reste déconnectée. Vous pouvez fermer cette page.",
+      invalidTitle: 'Lien non valide',
+      invalidLede: "Connectez-vous à nouveau depuis l'application Quart\u00a0: elle ouvrira une nouvelle page.",
+    },
     captcha: {
       failed: "La vérification anti-robot n'a pas abouti. Rechargez la page, puis réessayez.",
       blocked: "La vérification anti-robot n'a pas pu se charger. Désactivez le bloqueur de publicités pour cette page, ou essayez un autre navigateur.",
@@ -663,6 +679,9 @@ export const fr: Messages = {
     signIn: {
       lede: "Utilisez votre compte Quart. Rien n'est enregistré tant que le minuteur est arrêté.",
       loggingIn: 'Connexion…',
+      browserTitle: 'Continuez dans votre navigateur',
+      browserLede: "Une page Quart vient de s'y ouvrir. Confirmez que c'est bien vous, puis revenez ici\u00a0: cette fenêtre se connecte toute seule.",
+      browserReopen: 'Rouvrir la page',
       showPassword: 'Afficher le mot de passe',
       hidePassword: 'Masquer le mot de passe',
       advanced: 'Avancé',

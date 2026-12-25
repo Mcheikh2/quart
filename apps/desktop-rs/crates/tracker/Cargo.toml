@@ -1,0 +1,29 @@
+[package]
+name = "quart-tracker"
+description = "The Quart desktop tracker: drives the timer, activity, idle time, screenshots, sync and account, and builds the window's view"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+base64.workspace = true
+futures-util.workspace = true
+log.workspace = true
+quart-core.workspace = true
+quart-sync.workspace = true
+quart-tracking.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+quart-core = { workspace = true, features = ["testing"] }
+tempfile.workspace = true
+
+[lints]
+workspace = true

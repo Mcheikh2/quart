@@ -1,0 +1,10 @@
+<!-- The app's icon: the brand mark (packages/ui-tokens/brand/mark-16.svg) on a white tile, so it reads on a dark taskbar too. After a change: pnpm tauri icon app/icons/icon.svg -o app/icons, then keep only the files listed in tauri.conf.json. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="1024" height="1024">
+  <rect x="1" y="1" width="46" height="46" rx="10" fill="#FFFFFF"/>
+  <rect x="1.5" y="1.5" width="45" height="45" rx="9.5" fill="none" stroke="#131A26" stroke-opacity="0.12"/>
+  <g transform="translate(7 9)">
+    <path d="M24 18A10 10 0 1 1 14 8" fill="none" stroke="#131A26" stroke-width="4"/>
+    <path d="M13 8V14" fill="none" stroke="#131A26" stroke-width="2"/>
+    <path d="M16 16V4A12 12 0 0 1 28 16Z" fill="#2340F0"/>
+  </g>
+</svg>

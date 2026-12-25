@@ -1,0 +1,39 @@
+[package]
+name = "quart-desktop"
+description = "Quart desktop tracker"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[build-dependencies]
+quart-core.workspace = true
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+futures-util.workspace = true
+getrandom.workspace = true
+log.workspace = true
+quart-core.workspace = true
+quart-os.workspace = true
+quart-signin.workspace = true
+quart-sync.workspace = true
+quart-tracker.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tauri = { version = "2", features = ["image-png", "tray-icon"] }
+tauri-plugin-single-instance = "2"
+tauri-plugin-updater = { version = "2", default-features = false, features = ["native-tls", "zip"] }
+tokio.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true, features = ["Win32_Foundation", "Win32_System_Console", "Win32_UI_WindowsAndMessaging"] }
+
+[dev-dependencies]
+quart-core = { workspace = true, features = ["testing"] }
+tauri = { version = "2", features = ["test"] }
+tempfile.workspace = true
+
+[lints]
+workspace = true
