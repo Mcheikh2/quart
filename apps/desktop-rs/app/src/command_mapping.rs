@@ -94,8 +94,9 @@ impl TokenHolder for World {
         Ok(())
     }
     async fn clear(&self) -> io::Result<()> {
-        self.key.take();
-        self.note("device key deleted");
+        if self.key.take().is_some() {
+            self.note("device key deleted");
+        }
         Ok(())
     }
     fn persistent(&self) -> bool {

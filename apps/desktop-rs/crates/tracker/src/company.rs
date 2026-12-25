@@ -7,6 +7,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use quart_core::api::{CompanyStatus, MeResponse, TrackingSettings};
+use quart_core::ids::same_id;
 use quart_core::time::{MINUTE_MS, Ms};
 use quart_tracking::TimerError;
 
@@ -96,7 +97,16 @@ impl Tracker {
         if epoch != self.account.epoch.get() || !self.account.signed_in.get() {
             return;
         }
-        self.update_cache(|cache| cache.me = Some(me.clone()));
+        let owner = self.cache.borrow().user_id.clone();
+        if owner.is_some_and(|owner| !same_id(&owner, &me.user.id)) {
+            // Nothing the app does leaves this (a data folder copied, or put back by hand). At launch
+            // this comes before anything is sent, and the next sign-in settles whose changes are whose.
+            self.log("The saved key is another person's than the queue: signed out");
+            return self.bg_try(self.clone().on_signed_out_by_server(epoch));
+        }
+        // The key says who this is, had the session file been lost.
+        self.own_queue(&me.user.id);
+        self.update_cache(|cache| cache.set_person(&me));
         self.apply_me(&me);
         if me.company.status.is_frozen()
             && let Err(e) = self.clone().on_read_only().await

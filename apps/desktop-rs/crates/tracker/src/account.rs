@@ -8,7 +8,8 @@
 //! - `shutdown` waits for neither. During a sign-out the timer has already stopped; it drains the
 //!   same queue for its own time at most, then forgets the device key itself, so the person is
 //!   signed out at the next launch (the TypeScript app comes back signed in). During a sign-in
-//!   nothing is tracked yet, so it ends at once;
+//!   nothing is tracked yet, so it ends at once, and the next launch goes on with the person whose
+//!   key was saved, if it was;
 //! - after `dispose` a sign-in or sign-out goes on to its end, but starts no loop, counts nothing
 //!   and shows nothing.
 //!
@@ -161,8 +162,7 @@ impl Tracker {
         };
         self.log(&format!("Sign-in failed: {e}"));
         if !self.account.signed_in.get() {
-            // Best effort: a key that stays is refused or replaced later.
-            let _ = self.deps.tokens.clear().await;
+            self.forget_device_key().await;
         }
         Err(self.failure("auth.generic", BridgeErrorCode::Generic))
     }
@@ -178,9 +178,18 @@ impl Tracker {
         let user_id = login.me.user.id.clone();
         // The outbox belongs to the person who queued it: another person starts with a fresh one.
         let previous = self.cache.borrow().user_id.clone();
-        if let Some(previous) = previous.filter(|p| !same_id(p, &user_id)) {
-            self.switch_person(&previous).await?;
+        match previous {
+            Some(previous) if !same_id(&previous, &user_id) => self.switch_person(Some(&previous)).await?,
+            None if self.queued() > 0 => self.switch_person(None).await?,
+            _ => {}
         }
+        // An earlier key goes first (its file may have been held at their sign-out), then this person
+        // is written down, then their key, and nobody is signed in otherwise. Were the app cut short
+        // in between, no launch finds one person's key under another one's name: what the one does
+        // from then on would be sent as the other's.
+        self.deps.tokens.clear().await?;
+        self.own_queue(&user_id);
+        self.save_cache(|cache| cache.set_person(&login.me)).await?;
         self.deps.tokens.save(&login.token).await?;
         let me = match self.net.me().await {
             Ok(me) => me,
@@ -191,16 +200,8 @@ impl Tracker {
                 login.me
             }
         };
-        self.update_cache(|cache| {
-            // A language picked on the sign-in screen becomes this person's own choice.
-            if cache.locale.is_some() && cache.locale_for.is_none() {
-                cache.locale_for = Some(user_id.clone());
-            }
-            cache.user_id = Some(user_id.clone());
-            cache.me = Some(me.clone());
-        });
-        // The outbox is this person's from here on (on disk too), so their set-aside queue may join it.
-        self.cache_writes.run(async {}).await;
+        self.update_cache(|cache| cache.set_person(&me));
+        // The outbox is this person's (on the disk too), so their set-aside queue may join it.
         self.restore_set_aside(&user_id).await?;
         let session = self.session().ok_or("the session is closed")?;
         session.timer.load().await?;
@@ -222,6 +223,13 @@ impl Tracker {
         self.bg(self.clone().refresh_summary());
         self.emit_view();
         Ok(())
+    }
+
+    /// What is queued from now on is this person's.
+    pub(crate) fn own_queue(&self, user_id: &str) {
+        if let Some(session) = self.session() {
+            session.outbox.set_owner(user_id);
+        }
     }
 
     /// Waits for the writes in flight (block flushes, the pump, the session cache), not for every
@@ -267,7 +275,13 @@ impl Tracker {
         Ok(())
     }
 
-    pub(crate) async fn forget_device_key(&self) {
+    /// Holds even when the file of the key can't be deleted: the session file says so too.
+    pub(crate) async fn forget_device_key(self: &Rc<Self>) {
+        self.update_cache(|cache| cache.signed_out = true);
+        self.delete_device_key().await;
+    }
+
+    pub(crate) async fn delete_device_key(&self) {
         if let Err(e) = self.deps.tokens.clear().await {
             self.log(&format!("Could not delete the device token: {e}"));
         }

@@ -17,7 +17,11 @@ use quart_tracking::ActivityAccumulator;
 use serde_json::Map;
 
 use crate::Tracker;
+use crate::notices::Notice;
 use crate::session::{OUTBOX_FILE, Session, TIMER_FILE};
+
+/// In the name of a queue set aside when nobody is known to have made its changes.
+const UNKNOWN: &str = "unknown";
 
 /// The start of the name of a queue set aside for that person.
 fn set_aside_prefix(user_id: &str) -> String {
@@ -38,9 +42,9 @@ fn in_front(front: Vec<OutboxOp>, current: &[OutboxOp]) -> Vec<OutboxOp> {
 }
 
 impl Tracker {
-    /// Another person signs in: the previous person's queue is set aside, never deleted, and
-    /// everything starts fresh.
-    pub(crate) async fn switch_person(self: &Rc<Self>, previous: &str) -> Result<(), PortError> {
+    /// Another person signs in than the one the queue belongs to (`None` when no file says who):
+    /// it is set aside, never deleted, and everything starts fresh.
+    pub(crate) async fn switch_person(self: &Rc<Self>, previous: Option<&str>) -> Result<(), PortError> {
         let old = self.session().ok_or("the session is closed")?;
         old.stop_listening();
         // A reconcile of the previous person's timer still in flight must not write timer.json (the
@@ -62,6 +66,7 @@ impl Tracker {
         // (a language picked on the sign-in screen, by nobody yet, is kept for this sign-in).
         {
             let mut cache = self.cache.borrow_mut();
+            cache.user_id = None;
             cache.last_selection = None;
             cache.last_stop = None;
             if cache.locale_for.take().is_some() {
@@ -71,19 +76,22 @@ impl Tracker {
         self.session.take();
         self.open_session().await?;
         self.was_running.set(false);
+        if previous.is_none() {
+            // Nobody's sign-in brings these back: whoever they are from checks their hours.
+            self.add_notice(Notice::OutboxCorrupt);
+        }
         Ok(())
     }
 
-    async fn move_queue_away(&self, old: &Session, previous: &str) -> io::Result<()> {
+    async fn move_queue_away(&self, old: &Session, previous: Option<&str>) -> io::Result<()> {
         let fs = &*self.deps.fs;
         let file = self.data_path(OUTBOX_FILE);
         if old.outbox.size() > 0 {
             let stamp = iso(self.now()).replace([':', '.'], "-");
-            let aside = self.data_path(&format!("{}{stamp}.json", set_aside_prefix(previous)));
+            let aside = self.data_path(&format!("{}{stamp}.json", set_aside_prefix(previous.unwrap_or(UNKNOWN))));
             let mut extra = Map::new();
-            extra.insert("userId".into(), previous.into());
             extra.insert("serverUrl".into(), self.deps.server.url().into());
-            let text = outbox_file_text(&old.outbox.list(), &old.outbox.accepted_entry_ids(), extra);
+            let text = outbox_file_text(&old.outbox.list(), &old.outbox.accepted_entry_ids(), previous, extra);
             // Written whole before the outbox goes: a crash leaves both, never neither.
             write_atomic(fs, &aside, text.as_bytes()).await?;
             remove_with_retry(fs, &file).await?;

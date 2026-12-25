@@ -1,6 +1,6 @@
 //! What survives a restart besides the device key, the outbox and the timer: `session.json`, and
 //! the server address of a development build in `config.json`. The TypeScript app wrote the same
-//! files.
+//! files, without `signedOut`.
 
 use std::io;
 use std::path::PathBuf;
@@ -11,6 +11,7 @@ use quart_core::bridge::Selection;
 use quart_core::fs::write_atomic;
 use quart_core::i18n::Locale;
 use quart_core::server_url::parse_server_url;
+use quart_core::task::LocalFuture;
 use quart_core::time::parse_iso;
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -47,6 +48,9 @@ pub(crate) struct SessionCache {
     /// The project and task this person's timer ran on last (the tray's "Start: …").
     pub last_selection: Option<Selection>,
     pub last_stop: Option<LastStop>,
+    /// They signed out: a device key whose file couldn't be deleted then is not used again.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub signed_out: bool,
 }
 
 #[derive(Serialize)]
@@ -75,7 +79,19 @@ impl SessionCache {
             last_alive_at: text(&file, "lastAliveAt").filter(|at| parse_iso(at).is_some()),
             last_selection: file.get("lastSelection").and_then(Value::as_object).and_then(parse_selection),
             last_stop: file.get("lastStop").and_then(Value::as_object).and_then(parse_stop),
+            signed_out: file.get("signedOut") == Some(&Value::Bool(true)),
         }
+    }
+
+    /// The person signed in here is `me`.
+    pub fn set_person(&mut self, me: &MeResponse) {
+        // A language picked on the sign-in screen becomes this person's own choice.
+        if self.locale.is_some() && self.locale_for.is_none() {
+            self.locale_for = Some(me.user.id.clone());
+        }
+        self.user_id = Some(me.user.id.clone());
+        self.me = Some(me.clone());
+        self.signed_out = false;
     }
 }
 
@@ -116,19 +132,26 @@ impl Tracker {
         }
     }
 
-    /// Changes the cache and saves it as it stands now: one write at a time, the latest state last.
+    /// Changes the cache and saves it in the background.
     pub(crate) fn update_cache(self: &Rc<Self>, change: impl FnOnce(&mut SessionCache)) {
+        let saved = self.save_cache(change);
+        let this = self.clone();
+        self.bg(async move {
+            if let Err(e) = saved.await {
+                this.log(&format!("Could not save the session: {e}"));
+            }
+        });
+    }
+
+    /// Changes the cache and saves it as it stands now: one write at a time, the latest state last.
+    pub(crate) fn save_cache(self: &Rc<Self>, change: impl FnOnce(&mut SessionCache)) -> LocalFuture<io::Result<()>> {
         let text = {
             let mut cache = self.cache.borrow_mut();
             change(&mut cache);
             cache.file_text()
         };
         let this = self.clone();
-        self.bg(self.cache_writes.run(async move {
-            if let Err(e) = this.write_file(SESSION_FILE, text).await {
-                this.log(&format!("Could not save the session: {e}"));
-            }
-        }));
+        self.cache_writes.run(async move { this.write_file(SESSION_FILE, text).await })
     }
 
     async fn write_file(&self, name: &str, text: serde_json::Result<String>) -> io::Result<()> {

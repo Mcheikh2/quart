@@ -64,10 +64,7 @@ impl Tracker {
         let cache = self.load_cache().await;
         self.cache.replace(cache);
         self.load_config().await;
-        let token = self.deps.tokens.load().await.unwrap_or_else(|e| {
-            self.log(&format!("Could not read the device token: {e}"));
-            None
-        });
+        let token = self.saved_key().await;
         let session = self.open_session().await?;
         self.sweep_shots().await;
         self.attach_power();
@@ -94,6 +91,19 @@ impl Tracker {
         Ok(())
     }
 
+    /// The device key of the person signed in here when the app last ended.
+    async fn saved_key(&self) -> Option<String> {
+        if self.cache.borrow().signed_out {
+            // Its file may have been held when they signed out.
+            self.delete_device_key().await;
+            return None;
+        }
+        self.deps.tokens.load().await.unwrap_or_else(|e| {
+            self.log(&format!("Could not read the device token: {e}"));
+            None
+        })
+    }
+
     pub(crate) async fn open_session(self: &Rc<Self>) -> Result<Rc<Session>, PortError> {
         let deps = &self.deps;
         let outbox = Outbox::open(self.data_path(OUTBOX_FILE), deps.fs.clone(), self.now()).await?;
@@ -101,6 +111,12 @@ impl Tracker {
             self.log(&format!("The outbox could not be read; it was moved to {}", backup.display()));
             self.add_notice(Notice::OutboxCorrupt);
         }
+        // The queue's own word goes before the session file's, which may have been lost.
+        let owner = outbox.owner().or_else(|| self.cache.borrow().user_id.clone());
+        if let Some(owner) = &owner {
+            outbox.set_owner(owner);
+        }
+        self.cache.borrow_mut().user_id = owner;
         let me = Rc::downgrade(self);
         let timer = TimerService::new(TimerDeps {
             outbox: outbox.clone(),

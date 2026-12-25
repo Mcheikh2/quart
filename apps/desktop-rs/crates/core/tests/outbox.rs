@@ -409,3 +409,23 @@ fn on_a_real_disk_it_reopens_replaces_and_cleans_up() {
         assert_eq!(fs.read(&dir.path().join("nothing")).await.unwrap_err().kind(), io::ErrorKind::NotFound);
     });
 }
+
+#[test]
+fn a_queue_says_whose_it_is() {
+    run(async {
+        let fs = MemFs::new();
+        let outbox = open(&fs).await;
+        assert_eq!(outbox.owner(), None);
+        outbox.enqueue(entry_op("a")).await.unwrap();
+        // A file written before its owner was known.
+        let again = open(&fs).await;
+        assert_eq!((again.owner(), again.size()), (None, 1));
+        again.set_owner("sara");
+        again.enqueue(entry_op("b")).await.unwrap();
+        for id in ["a", "b"] {
+            open(&fs).await.ack(id, &[]).await.unwrap();
+        }
+        let empty = open(&fs).await;
+        assert_eq!((empty.owner().as_deref(), empty.size()), (Some("sara"), 0));
+    });
+}

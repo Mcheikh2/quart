@@ -17,6 +17,7 @@ use crate::task::{LocalFuture, Serial};
 use crate::time::{Ms, iso, parse_iso};
 
 const VERSION: i64 = 1;
+const OWNER: &str = "userId";
 /// How many accepted entry ids are remembered (the most recent ones). The device's running entry
 /// is always among its latest: each new entry closes the running one.
 pub const MAX_ACCEPTED_ENTRIES: usize = 500;
@@ -108,6 +109,8 @@ pub enum OutboxError {
 pub struct OutboxFile {
     pub ops: Vec<OutboxOp>,
     pub accepted_entry_ids: Vec<String>,
+    /// The id of the person whose changes these are, when the file says it.
+    pub owner: Option<String>,
     /// Every field of the file, such as the server it was set aside for.
     pub raw: Map<String, Value>,
 }
@@ -140,6 +143,7 @@ pub struct Outbox {
     file: PathBuf,
     fs: Rc<dyn FileSystem>,
     state: RefCell<State>,
+    owner: RefCell<Option<String>>,
     changes: Serial,
     closed: Cell<bool>,
     corrupt_backup: Option<PathBuf>,
@@ -156,15 +160,15 @@ impl Outbox {
     pub async fn open(file: impl Into<PathBuf>, fs: Rc<dyn FileSystem>, now: Ms) -> io::Result<Rc<Self>> {
         let file = file.into();
         let _ = fs.remove(&tmp_path(&file)).await;
-        let (state, corrupt_backup) = match fs.read(&file).await {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => (State::default(), None),
+        let (state, owner, corrupt_backup) = match fs.read(&file).await {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => (State::default(), None, None),
             Err(e) => return Err(e),
             Ok(bytes) => match parse(&bytes) {
-                Some(f) => (State::new(f.ops, f.accepted_entry_ids), None),
+                Some(f) => (State::new(f.ops, f.accepted_entry_ids), f.owner, None),
                 None => {
                     let backup = corrupt_path(&file, now);
                     rename_with_retry(&*fs, &file, &backup).await?;
-                    (State::default(), Some(backup))
+                    (State::default(), None, Some(backup))
                 }
             },
         };
@@ -172,6 +176,7 @@ impl Outbox {
             file,
             fs,
             state: RefCell::new(state),
+            owner: RefCell::new(owner),
             changes: Serial::default(),
             closed: Cell::new(false),
             corrupt_backup,
@@ -181,6 +186,17 @@ impl Outbox {
     /// Set when the file on disk couldn't be read as an outbox: where it was moved to.
     pub fn corrupt_backup(&self) -> Option<&Path> {
         self.corrupt_backup.as_deref()
+    }
+
+    /// The id of the person whose changes these are, as far as the file or [`Outbox::set_owner`] said.
+    pub fn owner(&self) -> Option<String> {
+        self.owner.borrow().clone()
+    }
+
+    /// Written in the file with the next change: a queue that says whose it is can't be taken for
+    /// another person's, whatever became of the other files.
+    pub fn set_owner(&self, user_id: &str) {
+        self.owner.replace(Some(user_id.to_owned()));
     }
 
     /// Appends an op. Refuses a malformed op or a duplicate id, so the file always loads again.
@@ -285,7 +301,8 @@ impl Outbox {
         let ops = changed.unwrap_or_else(|| current.ops.to_vec());
         check(&ops)?;
         let accepted = remember(&current.accepted, &accepted);
-        write_atomic(&*self.fs, &self.file, outbox_file_text(&ops, &accepted, Map::new()).as_bytes()).await?;
+        let text = outbox_file_text(&ops, &accepted, self.owner().as_deref(), Map::new());
+        write_atomic(&*self.fs, &self.file, text.as_bytes()).await?;
         self.state.replace(State::new(ops, accepted));
         Ok(())
     }
@@ -304,10 +321,18 @@ fn check(ops: &[OutboxOp]) -> Result<(), OutboxError> {
     Ok(())
 }
 
-/// The text of an outbox file holding `ops` (a queue set aside, with `extra` fields such as its
-/// owner), readable by [`read_outbox_file`] and [`Outbox::open`].
-pub fn outbox_file_text(ops: &[OutboxOp], accepted_entry_ids: &[String], extra: Map<String, Value>) -> String {
+/// The text of an outbox file holding the `ops` of `owner` (a queue set aside has `extra` fields
+/// too), readable by [`read_outbox_file`] and [`Outbox::open`].
+pub fn outbox_file_text(
+    ops: &[OutboxOp],
+    accepted_entry_ids: &[String],
+    owner: Option<&str>,
+    extra: Map<String, Value>,
+) -> String {
     let mut file = extra;
+    if let Some(owner) = owner {
+        file.insert(OWNER.into(), owner.into());
+    }
     file.insert("version".into(), VERSION.into());
     file.insert("ops".into(), serde_json::json!(ops));
     file.insert("acceptedEntryIds".into(), serde_json::json!(accepted_entry_ids));
@@ -336,7 +361,8 @@ fn parse(bytes: &[u8]) -> Option<OutboxFile> {
         None | Some(Value::Null) => Vec::new(),
         Some(ids) => serde_json::from_value(ids.clone()).ok()?,
     };
-    Some(OutboxFile { ops, accepted_entry_ids: remember(&[], &accepted), raw })
+    let owner = raw.get(OWNER).and_then(Value::as_str).map(str::to_owned);
+    Some(OutboxFile { ops, accepted_entry_ids: remember(&[], &accepted), owner, raw })
 }
 
 /// Adds the ids as the most recent (lower case, each once), keeping the latest ones.

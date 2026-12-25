@@ -32,11 +32,19 @@ pub struct FakeTokens {
     pub saved: RefCell<Vec<String>>,
     pub clears: Cell<usize>,
     pub persistent: Cell<bool>,
+    /// Another program holds the file of the key: it can't be deleted or replaced.
+    pub held: Cell<bool>,
 }
 
 impl Default for FakeTokens {
     fn default() -> Self {
-        Self { value: RefCell::default(), saved: RefCell::default(), clears: Cell::default(), persistent: Cell::new(true) }
+        Self {
+            value: RefCell::default(),
+            saved: RefCell::default(),
+            clears: Cell::default(),
+            persistent: Cell::new(true),
+            held: Cell::default(),
+        }
     }
 }
 
@@ -48,6 +56,10 @@ impl FakeTokens {
     pub fn set(&self, value: Option<&str>) {
         self.value.replace(value.map(str::to_owned));
     }
+
+    fn check_free(&self) -> io::Result<()> {
+        if self.held.get() { Err(io::ErrorKind::ResourceBusy.into()) } else { Ok(()) }
+    }
 }
 
 #[async_trait(?Send)]
@@ -57,6 +69,7 @@ impl TokenHolder for FakeTokens {
     }
 
     async fn save(&self, token: &str) -> io::Result<()> {
+        self.check_free()?;
         self.saved.borrow_mut().push(token.to_owned());
         self.set(Some(token));
         Ok(())
@@ -64,6 +77,7 @@ impl TokenHolder for FakeTokens {
 
     async fn clear(&self) -> io::Result<()> {
         self.clears.set(self.clears.get() + 1);
+        self.check_free()?;
         self.set(None);
         Ok(())
     }
