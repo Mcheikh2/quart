@@ -2798,7 +2798,6 @@ dependencies = [
 name = "quart-desktop"
 version = "0.1.0"
 dependencies = [
- "futures-util",
  "getrandom 0.3.4",
  "log",
  "quart-core",
@@ -2812,7 +2811,6 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-single-instance",
  "tauri-plugin-updater",
- "tempfile",
  "tokio",
  "windows",
 ]

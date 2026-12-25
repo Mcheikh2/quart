@@ -3,5 +3,26 @@
   "identifier": "main",
   "description": "The timer window: the app's own commands and its view events, nothing else.",
   "windows": ["main"],
-  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten", "core:window:allow-start-dragging"]
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "core:window:allow-start-dragging",
+    "allow-get-view",
+    "allow-sign-in",
+    "allow-cancel-sign-in",
+    "allow-reopen-sign-in",
+    "allow-sign-out",
+    "allow-start",
+    "allow-stop",
+    "allow-switch-to",
+    "allow-resolve-idle",
+    "allow-delete-screenshot",
+    "allow-set-locale",
+    "allow-dismiss-notice",
+    "allow-run-notice-action",
+    "allow-set-server-url",
+    "allow-shot-thumb",
+    "allow-open-web-dashboard",
+    "allow-window-control"
+  ]
 }

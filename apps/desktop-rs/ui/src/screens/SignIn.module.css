@@ -1,0 +1,126 @@
+/* Sign-in (desktop-screens.html §1). */
+.si {
+  padding: 40px 24px 0;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+.si > * {
+  flex-shrink: 0;
+}
+/* quiet first screen: centred */
+.mid {
+  justify-content: center;
+  padding-top: 0;
+  padding-bottom: 36px;
+}
+.top {
+  padding-top: 22px;
+}
+.withNotice {
+  padding-top: 16px;
+}
+.si h2 {
+  font-size: 20px;
+  line-height: 24px;
+  font-weight: 650;
+  letter-spacing: -0.015em;
+  margin: 0 0 6px;
+}
+.lede {
+  margin: 0 0 20px;
+  color: var(--steel);
+  font-size: 13px;
+  line-height: 19px;
+}
+.form {
+  display: flex;
+  flex-direction: column;
+}
+/* the server address ("Avancé", development builds only) */
+.si .field {
+  height: 36px;
+  font-size: 13.5px;
+}
+/* the fields are in the person's browser; the alert, or the button, opens the form */
+.form > :first-child {
+  margin-top: 0;
+}
+.submit {
+  margin-top: 16px;
+  flex: none;
+}
+.form .cancel {
+  margin-top: 8px;
+  flex: none;
+}
+.adv {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 0;
+  background: none;
+  padding: 4px 6px 4px 0;
+  margin: 14px 0 0;
+  color: var(--steel);
+  font-size: 12.5px;
+  font-weight: 600;
+  align-self: flex-start;
+}
+.adv:hover {
+  color: var(--ink);
+}
+.adv :global(.ic) {
+  width: 14px;
+  height: 14px;
+}
+.hidden {
+  visibility: hidden;
+}
+.advBody {
+  padding: 2px 0 0;
+}
+.lblRow {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-top: 6px;
+}
+.lblRow label {
+  margin: 6px 0 4px;
+}
+.lblRow .reset {
+  height: 20px;
+  margin: 0;
+  padding: 0;
+  font-size: 12.5px;
+}
+.hint {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--steel);
+  margin: 6px 0 0;
+}
+.hintErr {
+  color: #a5370a;
+}
+.note {
+  margin-top: auto;
+  display: grid;
+  grid-template-columns: 16px 1fr;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 17px;
+  color: #4a5466;
+}
+.si .note {
+  margin-top: 14px;
+}
+.note :global(.ic) {
+  color: var(--steel);
+}

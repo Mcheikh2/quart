@@ -1,0 +1,152 @@
+/* Notices: a bold title and one sentence; tone by meaning, never colour alone (desktop-screens.html §3). */
+.ntcs {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 16px 0;
+}
+/* on the sign-in screen they sit in its column */
+.inline {
+  padding: 0;
+  margin: -6px 0 18px;
+}
+.ntc {
+  position: relative;
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  column-gap: 10px;
+  align-items: start;
+  padding: 10px 6px 11px 12px;
+  background: var(--paper);
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  text-align: left;
+  user-select: text;
+}
+.ntc > :global(.ic) {
+  margin-top: 1px;
+  color: var(--ink);
+}
+.ntc b {
+  display: block;
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.ntc p {
+  margin: 2px 0 0;
+  font-size: 12.5px;
+  line-height: 18px;
+  color: #4a5466;
+}
+.x {
+  width: 24px;
+  height: 24px;
+  margin: -3px 0 0;
+  border: 0;
+  background: none;
+  border-radius: 4px;
+  color: var(--steel);
+  display: grid;
+  place-items: center;
+  padding: 0;
+}
+.x:hover {
+  background: rgba(19, 26, 38, 0.06);
+  color: var(--ink);
+}
+.x :global(.ic) {
+  width: 14px;
+  height: 14px;
+}
+.act {
+  display: flex;
+  gap: 6px;
+  margin-top: 10px;
+}
+.nox {
+  padding-right: 12px;
+}
+.attn::before {
+  content: '';
+  position: absolute;
+  left: -1px;
+  top: 9px;
+  bottom: 9px;
+  width: 3px;
+  border-radius: 0 2px 2px 0;
+  background: var(--verm);
+}
+.attn > :global(.ic) {
+  color: var(--verm);
+}
+.work {
+  background: var(--wash);
+  border-color: #d6ddfc;
+}
+.work > :global(.ic) {
+  color: var(--cobalt);
+}
+.work p {
+  color: #33409e;
+}
+.ro {
+  background: #fff4d6;
+  border-color: #f0dfae;
+}
+.ro > :global(.ic) {
+  color: #7a5300;
+}
+.ro p {
+  color: #614300;
+}
+.susp {
+  background: var(--verm-w);
+  border-color: #f3d3c0;
+}
+.susp > :global(.ic) {
+  color: #a5370a;
+}
+.susp p {
+  color: #7f2a07;
+}
+/* the others, folded into one counted line */
+.min {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  padding: 7px 10px;
+  align-items: center;
+  font: inherit;
+  width: 100%;
+  cursor: pointer;
+  user-select: none;
+}
+.min:hover {
+  background: var(--frost);
+}
+.min .tx {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+  color: #4a5466;
+}
+.ctl {
+  display: flex;
+  color: var(--steel);
+}
+.cnt {
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 10px;
+  background: var(--ink);
+  color: #fff;
+  font-size: 11.5px;
+  font-weight: 600;
+  display: grid;
+  place-items: center;
+  font-variant-numeric: tabular-nums;
+  font-stretch: var(--w-num);
+}
