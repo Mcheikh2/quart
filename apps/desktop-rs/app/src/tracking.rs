@@ -42,6 +42,14 @@ pub struct Tracking {
     _system: Option<SystemWindow>,
 }
 
+#[cfg(test)]
+impl Tracking {
+    /// A tracker made by a test, for the tests of the commands.
+    pub fn around(tracker: Rc<Tracker>) -> Rc<Self> {
+        Rc::new(Self { tracker, _views: Guard::new(|| ()), _system: None })
+    }
+}
+
 /// 0 <= r < 1, with the 53 bits a number holds.
 fn random() -> f64 {
     // Windows' random source doesn't fail once it is up. If it did, a screenshot in the middle of

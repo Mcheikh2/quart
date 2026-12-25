@@ -9,6 +9,8 @@ mod app;
 mod args;
 mod built;
 #[cfg(test)]
+mod command_mapping;
+#[cfg(test)]
 mod command_names;
 mod commands;
 mod dev;

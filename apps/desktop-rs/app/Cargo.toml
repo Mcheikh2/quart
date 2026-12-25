@@ -31,6 +31,8 @@ tokio = { workspace = true, features = ["rt-multi-thread"] }
 windows = { workspace = true, features = ["Win32_Foundation", "Win32_System_Console"] }
 
 [dev-dependencies]
+async-trait.workspace = true
+quart-core = { workspace = true, features = ["testing"] }
 tauri = { version = "2", features = ["test"] }
 # Moves the clock in the updater's tests.
 tokio = { workspace = true, features = ["test-util"] }

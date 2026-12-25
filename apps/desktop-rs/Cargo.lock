@@ -2798,6 +2798,7 @@ dependencies = [
 name = "quart-desktop"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "getrandom 0.3.4",
  "log",
  "quart-core",
