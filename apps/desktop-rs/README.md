@@ -64,7 +64,7 @@ The installer is not signed, so SmartScreen warns and an antivirus may block it.
 
 ## Publish an update
 
-An installed copy that was built with an update feed looks for a newer version at launch and every 6 hours, downloads it, and installs it when Quart quits. Tests cover this up to the installation, which has not been tried on a real computer yet.
+An installed copy that was built with an update feed looks for a newer version at launch and every 6 hours, downloads it, and installs it when Quart quits. The release program has done this up to the installation itself, which nobody has tried on a real computer yet.
 
 Once, make the key that signs the updates. Keep it safe: without it, installed copies can never be updated again.
 
