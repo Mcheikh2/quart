@@ -77,6 +77,25 @@ export const DEVICE_EXCHANGE_ERRORS = [
 ] as const;
 export type DeviceExchangeError = (typeof DEVICE_EXCHANGE_ERRORS)[number];
 
+/**
+ * Body of `POST /api/v1/auth/device-code`: the Rust desktop's sign-in, through the person's own
+ * browser (RFC 8252, with PKCE, RFC 7636). The app opens `/connect` with the SHA-256 of a secret it
+ * keeps (the `challenge`); the page hands a single-use `code` back to the app on 127.0.0.1; the app
+ * sends the code with the secret itself (the `verifier`) and gets a Quart device key and `me`
+ * (`DeviceLoginResponse`). The computer's name and platform are the ones the person saw on the page.
+ *
+ * Errors, each `{ error: code }`:
+ * - 422 `validation`: the body (see `deviceCodeSchema`).
+ * - 401 `unauthorized`: the code is unknown, already used, over 2 minutes old or was made for
+ *   another verifier, or the person can no longer track (deactivated since). One answer for all of
+ *   them: whoever holds a code but not its verifier learns nothing.
+ * - 403 `company_suspended`: the seller suspended the company: no key.
+ */
+export interface DeviceCodeRequest {
+  code: string;
+  verifier: string;
+}
+
 export interface TrackingSettings {
   screenshotsPer10Min: 0 | 1 | 2 | 3;
   blurScreenshots: boolean;
@@ -113,8 +132,9 @@ export interface MeResponse {
 
 /**
  * A new device key (200): the token and the person's `me`. Since Plan 3C it is issued once the
- * person's identity is proven through Clerk: `POST /api/v1/auth/device-exchange`, whose errors
- * are listed on `DeviceExchangeRequest`. The key is the bearer token of every other `/api/v1`
+ * person's identity is proven through Clerk: `POST /api/v1/auth/device-exchange`, or `device-code`
+ * for a sign-in through the browser; their errors are listed on `DeviceExchangeRequest` and
+ * `DeviceCodeRequest`. The key is the bearer token of every other `/api/v1`
  * route; it lasts 180 days, renewed as it is used, until it is revoked. A read-only company still
  * signs in; its writes follow the rule in EntryUpsert.
  */
@@ -404,6 +424,15 @@ const MAX_CLERK_TOKEN_LENGTH = 8192;
 export const deviceExchangeSchema: z.ZodType<DeviceExchangeRequest> = z.object({
   clerkToken: z.string().min(1).max(MAX_CLERK_TOKEN_LENGTH),
   ...deviceInfoShape,
+});
+
+/** 32 bytes in base64url: how the browser sign-in writes its code, its secrets and a SHA-256. */
+export const BASE64URL_32_BYTES = /^[A-Za-z0-9_-]{43}$/;
+
+/** `POST /api/v1/auth/device-code`: the code and the verifier, 43 characters of base64url each. */
+export const deviceCodeSchema: z.ZodType<DeviceCodeRequest> = z.object({
+  code: z.string().regex(BASE64URL_32_BYTES),
+  verifier: z.string().regex(BASE64URL_32_BYTES),
 });
 
 export const entryUpsertSchema: z.ZodType<EntryUpsert> = z.object({

@@ -22,7 +22,7 @@ import type { ClerkEvent } from '@/server/auth/clerk-types';
 import { clerkUser, forgetClerkUser } from '@/server/auth/clerk-users';
 import { normalizeEmail } from '@/server/auth/sessions';
 import type { Db } from '@/server/db/client';
-import { memberships, sessions, teamManagers, timeEntries, users } from '@/server/db/schema';
+import { deviceCodes, memberships, sessions, teamManagers, timeEntries, users } from '@/server/db/schema';
 import { isValidEmail } from '@/server/email';
 import { closingAt, lockMember } from '@/server/time-entries';
 
@@ -120,8 +120,10 @@ async function clerkUserDeleted(db: Db, clerkUserId: string, now: Date): Promise
     // like every tracking write of this member, so an upload in flight can't race the close
     if (active) await lockMember(tx, active.id);
 
-    // the device keys go in every case: the account that signed them in is gone
+    // the device keys go in every case, and the codes about to become one: the account that signed
+    // them in is gone
     await tx.delete(sessions).where(eq(sessions.userId, user.id));
+    await tx.delete(deviceCodes).where(eq(deviceCodes.userId, user.id));
 
     if (active?.role === 'owner') {
       const owners = await activeOwnerIds(tx, active.companyId);

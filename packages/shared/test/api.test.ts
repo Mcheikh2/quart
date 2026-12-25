@@ -7,6 +7,7 @@ import {
   blocksUploadSchema,
   DEFAULT_DESKTOP_ORIGIN,
   DEVICE_EXCHANGE_ERRORS,
+  deviceCodeSchema,
   deviceExchangeSchema,
   deviceInfoSchema,
   entryUpsertSchema,
@@ -69,6 +70,19 @@ describe('api schemas', () => {
     expect([...DEVICE_EXCHANGE_ERRORS].sort()).toEqual(
       ['account_deactivated', 'account_incomplete', 'clerk_unavailable', 'company_suspended', 'seller_account', 'unauthorized', 'validation'].sort(),
     );
+  });
+
+  it('device code: the code and its verifier, 43 characters of base64url each', () => {
+    const key = 'abcDEF012_-'.repeat(4).slice(0, 43);
+    expect(ok(deviceCodeSchema, { code: key, verifier: key })).toBe(true);
+    // nothing else is carried on
+    expect(deviceCodeSchema.parse({ code: key, verifier: key, userId: ID })).toEqual({ code: key, verifier: key });
+    for (const bad of ['', key.slice(1), `${key}x`, `${key}\n`, `${key.slice(1)}=`, `${key.slice(1)}+`, `${key.slice(1)}/`, `${key.slice(1)}é`, null, 43, [key]]) {
+      expect(ok(deviceCodeSchema, { code: bad, verifier: key }), String(bad)).toBe(false);
+      expect(ok(deviceCodeSchema, { code: key, verifier: bad }), String(bad)).toBe(false);
+    }
+    expect(ok(deviceCodeSchema, { code: key })).toBe(false);
+    expect(ok(deviceCodeSchema, { verifier: key })).toBe(false);
   });
 
   it('the password sign-in is gone (Plan 3C Task 6): the desktop signs in through Clerk', () => {

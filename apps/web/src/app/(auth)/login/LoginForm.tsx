@@ -6,7 +6,7 @@
  * authenticator, the code step (the seller's approved sheet without the tag or an expiry), where
  * "Utiliser un code de secours" swaps in a backup code. A new device Clerk wants to check gets an
  * email code on the same sheet. Signed in, the page reloads on `/`, which sends the account to its
- * place.
+ * place, or on `next`, for someone the desktop app sent here.
  */
 import Link from 'next/link';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
@@ -31,11 +31,14 @@ export function LoginForm({
   locale,
   contact = 'contact@quart.app',
   initialEmail = '',
+  next,
 }: {
   locale: Locale;
   /** The seller's address, for someone with neither phone nor backup codes. */
   contact?: string;
   initialEmail?: string;
+  /** Where to go once signed in: `/connect`, already checked by the page (`nextAfterLogin`). */
+  next?: string;
 }) {
   const flows = useFlows();
   const navigate = useNavigate();
@@ -62,6 +65,7 @@ export function LoginForm({
     };
   }, [flows]);
 
+  const goOn = () => navigate(next ?? '/', { reload: true });
   const refocus = useRefocus(form);
   /** After an error: the message, then the focus (and an emptied value, for a password) in a field. */
   const show = (err: ShownError, focus: string, clear = false) => {
@@ -79,12 +83,12 @@ export function LoginForm({
     const res = await flows.signIn.password({ emailAddress, password });
     setPending(false);
     if (!res.ok) {
-      if (res.error.code === 'session_exists') return navigate('/', { reload: true });
+      if (res.error.code === 'session_exists') return goOn();
       const shown = clerkErrorMessage(res.error, 'signIn', locale);
       return shown.field === 'email' ? show(shown, 'email') : show(shown, 'password', true);
     }
     setError(null);
-    if (res.status === 'signed_in') return navigate('/', { reload: true });
+    if (res.status === 'signed_in') return goOn();
     setStep(res.status === 'needs_second_factor' ? 'totp' : 'email');
   }
 
@@ -103,7 +107,7 @@ export function LoginForm({
         start={step}
         contact={contact}
         submit={flows.signIn.secondFactor}
-        onDone={() => navigate('/', { reload: true })}
+        onDone={goOn}
         onResend={flows.signIn.resendEmailCode}
         restart={
           <button type="button" className={s.inlineLink} onClick={restart}>
@@ -118,7 +122,7 @@ export function LoginForm({
   return (
     <>
       <h1 className={s.title}>{t(locale, 'auth.login.title')}</h1>
-      <p className={s.lede}>{t(locale, 'auth.login.lede')}</p>
+      <p className={s.lede}>{t(locale, next ? 'auth.connect.loginLede' : 'auth.login.lede')}</p>
       <form ref={form} className={s.form} onSubmit={onCredentials} noValidate>
         <Field
           id="email"

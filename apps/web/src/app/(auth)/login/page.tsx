@@ -7,6 +7,7 @@ import { clerkHome, currentClerkAccount } from '@/server/auth/clerk-home';
 import { sellerContactEmail } from '@/server/env';
 import { getRequestLocale } from '@/server/locale';
 import { Problem } from '../fields';
+import { nextAfterLogin } from '../connect/request';
 import { LogoutButton } from '../flow-ui';
 import { LoginForm } from './LoginForm';
 import s from '../auth.module.css';
@@ -18,10 +19,18 @@ export async function generateMetadata(): Promise<Metadata> {
 /**
  * The log-in (Clerk's custom flow, in `LoginForm`). Someone already signed in to Clerk goes to
  * their place (`clerkHome`), except a deactivated member, who is told so here and can sign out.
+ * `next` is the desktop app's page (`/connect`), where the log-in then goes on: no other address
+ * is accepted.
  */
-export default async function LoginPage({ searchParams }: { searchParams: Promise<{ email?: string | string[] }> }) {
+export default async function LoginPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ email?: string | string[]; next?: string | string[] }>;
+}) {
+  const { email, next: asked } = await searchParams;
+  const next = nextAfterLogin(asked);
   const account = await currentClerkAccount();
-  if (account && account.resolved.kind !== 'deactivated') redirect(clerkHome(account.resolved));
+  if (account && account.resolved.kind !== 'deactivated') redirect(next ?? clerkHome(account.resolved));
   const locale = await getRequestLocale();
 
   if (account) {
@@ -38,11 +47,10 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
     );
   }
 
-  const { email } = await searchParams;
   return (
     <>
       <Sheet as="div" className={s.sheet}>
-        <LoginForm locale={locale} contact={sellerContactEmail()} initialEmail={typeof email === 'string' ? email : ''} />
+        <LoginForm locale={locale} contact={sellerContactEmail()} initialEmail={typeof email === 'string' ? email : ''} next={next ?? undefined} />
       </Sheet>
       <p className={s.alt}>
         {t(locale, 'auth.login.newHere')}{' '}

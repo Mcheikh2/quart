@@ -36,6 +36,13 @@
       "when": 1794501047618,
       "tag": "0004_clerk_accounts",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1798205758737,
+      "tag": "0005_device_codes",
+      "breakpoints": true
     }
   ]
 }
