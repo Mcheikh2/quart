@@ -85,6 +85,9 @@ describe('Clerk-backed sign-up, invites and routing', () => {
   let outbox: string;
   const fileOutbox = process.env.MAIL_OUTBOX_DIR;
   beforeEach(async () => {
+    // the actions read the clock themselves: only Date is faked (PGlite keeps its timers)
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(NOW);
     db = await createTestDb();
     setDbForTests(db);
     clerk = createFakeClerk({ now: () => NOW });
@@ -93,6 +96,7 @@ describe('Clerk-backed sign-up, invites and routing', () => {
     process.env.MAIL_OUTBOX_DIR = outbox;
   });
   afterEach(async () => {
+    vi.useRealTimers();
     setClerkForTests(null);
     resetDbForTests();
     await closeDb(db);

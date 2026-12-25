@@ -33,7 +33,6 @@ The Rust app (`apps/desktop-rs`) ran on a Windows 11 PC (three screens) on 25 De
 - **It can write window titles to its own log.** When the database refuses a block of activity, the whole error is logged, with the titles in it (`apps/web/src/server/http.ts`, `errorResponse`).
 - **Signing out doesn't end the device key on the server.** The app deletes its copy, but the website offers no way to end the key itself. A stolen copy would work for 180 days after its last use. Deactivating the person does end it.
 - The login page still says that the desktop app has its own sign-in.
-- Four tests of `auth-actions.test.ts` fail because they use a fixed date that has passed.
 
 ## The new screens
 
