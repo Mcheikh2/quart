@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use tauri::webview::{NewWindowResponse, PageLoadEvent};
 use tauri::window::Color;
-use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::{AppHandle, Manager, Webview, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 use crate::dev;
 use crate::navigation::is_app_url;
@@ -80,9 +80,35 @@ fn turn_off_context_menu(_window: &WebviewWindow) -> tauri::Result<()> {
 
 /// Brings the window to the front, whatever state it was left in.
 pub fn show(window: &WebviewWindow) {
-    let shown = window.unminimize().and_then(|()| window.show()).and_then(|()| window.set_focus());
-    if let Err(e) = shown {
+    let shown = window.unminimize().and_then(|()| window.show());
+    page_follows(window);
+    if let Err(e) = shown.and_then(|()| window.set_focus()) {
         log::error!("The window could not be shown: {e}");
+    }
+}
+
+/// Takes the window off the screen; Quart goes on in the tray.
+pub fn hide(window: &WebviewWindow) {
+    if let Err(e) = window.hide() {
+        log::error!("The window could not be hidden: {e}");
+    }
+    page_follows(window);
+}
+
+/// Tells the page whether its window can be seen: closed to the tray or minimised, it has nothing
+/// to draw. WebView2 doesn't find out by itself.
+pub fn page_follows(window: &WebviewWindow) {
+    let page: &Webview = window.as_ref();
+    let told = window.is_visible().and_then(|visible| {
+        if !visible || window.is_minimized()? {
+            return page.hide();
+        }
+        page.show()?;
+        // A window that comes back gets the keyboard before its page can take it.
+        if window.is_focused()? { page.set_focus() } else { Ok(()) }
+    });
+    if let Err(e) = told {
+        log::error!("The page could not be told whether it is seen: {e}");
     }
 }
 

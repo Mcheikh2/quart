@@ -48,14 +48,15 @@ pub fn run() -> tauri::Result<()> {
         })
         .on_window_event(|window, event| {
             let shell = window.state::<Arc<Shell>>();
+            let Some(window) = window::find(window.app_handle()) else { return };
             match event {
                 WindowEvent::CloseRequested { api, .. } if shell.on_close() == CloseBehaviour::Hide => {
                     api.prevent_close();
-                    if let Err(e) = window.hide() {
-                        log::error!("The window could not be hidden: {e}");
-                    }
+                    window::hide(&window);
                 }
-                WindowEvent::Focused(true) if window.label() == window::LABEL => shell.on_focus(),
+                // Minimised, or back.
+                WindowEvent::Resized(_) => window::page_follows(&window),
+                WindowEvent::Focused(true) => shell.on_focus(),
                 _ => {}
             }
         })
