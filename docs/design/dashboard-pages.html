@@ -944,6 +944,7 @@ html.solo .frame + .rv-cap,html.solo .rv-notes + .rv-cap{margin-top:48px}
 .dA .menu .fld{width:auto!important}
 .dA .wk.mo .who{align-content:center}
 .dA .sum .ic{color:var(--steel)}
+.dA .sum .av{display:inline-grid;gap:0}
 .dA .sum em.nm2{font-style:normal}
 .dA .pop{text-align:left}
 .dA .ew .who .dp{grid-column:1}
@@ -959,8 +960,8 @@ html.solo .frame + .rv-cap,html.solo .rv-notes + .rv-cap{margin-top:48px}
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
-  <!-- the mark: a clock face with its first quarter lifted out -->
-  <symbol id="mA" viewBox="0 0 32 32"><path d="M14.5 6.5A10.5 10.5 0 1 0 25 17H14.5z" fill="#131A26"/><path d="M17.5 14V3a11 11 0 0 1 11 11z" fill="#2340F0"/></symbol>
+  <!-- the mark, inlined from packages/ui-tokens/brand/mark.svg -->
+  <symbol id="mA" viewBox="0 0 32 32"><path d="M26.5 16.5A11 11 0 1 1 15.5 5.5" fill="none" stroke="#131A26" stroke-width="3"/><path d="M15.5 27.5V24M4.5 16.5H8M14.5 5.5V9M26.5 17.5H23" fill="none" stroke="#131A26" stroke-width="2"/><path d="M17 15V3A12 12 0 0 1 29 15Z" fill="#2340F0"/></symbol>
   <!-- icons from directions.html -->
   <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></symbol>
   <symbol id="i-chev" viewBox="0 0 24 24"><path d="M7 10l5 5 5-5"/></symbol>
@@ -1056,7 +1057,7 @@ html.solo .frame + .rv-cap,html.solo .rv-notes + .rv-cap{margin-top:48px}
     <div class="rv-notes">
       <p><b>Five cobalt steps, the hours printed inside.</b> 0 h is an outlined block, then under 2 h, 2 to 4, 4 to 6, 6 to 8 and 8 h or more. The number is always there, so the shade is never the only signal.</p>
       <p><b>Today keeps its graphite.</b> Thursday's header carries the "now" flag and a running day ends in a graphite edge. Days still ahead are shaded like the future part of the Day view; non-working days (Sophie's Wednesdays, Paul's Fridays) stay blank.</p>
-      <p><b>Grouped by team.</b> Team totals sit on each team line, as the product spec asks. Hovering a day shows the figures; clicking opens that day in Feuilles de temps.</p>
+      <p><b>Grouped by team.</b> Team totals sit on each team line. Hovering a day shows the figures; clicking opens that day in Feuilles de temps.</p>
     </div>
     <div class="rv-cap"><h3>Aujourd'hui, Mois</h3><span>October, one row per person, days as a ruler with Monday ticks</span></div>
     <div class="frame"><div class="app" data-page="todayMonth"></div></div>
