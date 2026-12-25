@@ -1,7 +1,7 @@
 # Quart: the desktop app in Rust
 
 Date: 2026-12-25
-Status: design
+Status: built
 
 ## 1. What and why
 
@@ -61,10 +61,25 @@ Consequences: the app never sees a password or a Clerk token; `device-exchange` 
 |---|---|---|
 | Sign-in | Clerk's own window (not built yet) | the person's browser |
 | An answer that isn't Quart's (a hotel's sign-in page) | could reach the tracker as data | treated as "offline": retried, nothing dropped |
-| Company proxy | ignored | Windows' setting is used |
+| Company proxy | ignored | Windows' setting is used, also when it names a proxy per protocol; `HTTPS_PROXY` and the like go first; never for this computer's own addresses. Automatic proxy scripts, SOCKS and proxies with a password are not supported |
 | Data folder | `%APPDATA%\@quart\desktop` | `%APPDATA%\com.quart.desktop` (nothing to move: the Electron app was never released) |
 | Displays with different zoom levels | laid out by scaled size | laid out in real pixels |
 | Updates | feed address | feed address **and** signature key; off unless the build has both |
+| Links to pictures (sending one, showing one) | any web address | https only |
+| `outbox.json` | | also says whose changes it holds (`userId`) |
+| `session.json` | | also says that the person signed out (`signedOut`) |
+
+**Flaws of the original, not carried over.** They came up while porting and while reading everything again. Each has a test that failed before its fix; the Electron app still has them.
+
+1. Time went on counting between Stop and the moment the stop was saved.
+2. "Keep" could undo a stop that was being saved.
+3. An entry started and stopped within a second got an end the server refuses.
+4. A sign-out was lost when the app ended before it was over, or when the key's file could not be deleted.
+5. When only some requests got through, the app tried again as fast as the network goes.
+6. A quit during a sign-in, or a lost session file, could send one person's hours under another person's name.
+7. A screenshot was sent to a plain http link, had the server given one.
+8. Without Windows' encryption, an earlier key stayed on the disk.
+9. An answer from the network was read whole, whatever its size.
 
 ## 6. Windows details
 
@@ -81,18 +96,21 @@ These are the product's promises, and each has a test:
 
 1. No input counting, app sampling or screenshot while the timer is stopped, the person is signed out, the computer sleeps, or an idle question is open.
 2. What is typed, clicked or copied is never read.
-3. Window titles are read only when the company turned them on; turning them off applies at once.
-4. Every change is on the disk before it is sent; a queue is never sent under another person's key.
+3. Window titles are read only when the company turned them on. Turning them off applies as soon as the app learns it (it asks every 10 minutes), to the block in progress too.
+4. Every change is on the disk before it is sent; a queue is never sent under another person's key. The queue says whose it is, and a person is written down before their key; changes nobody is known to have made are set aside, with a notice.
 5. The window (a web page) can call the app's listed commands and nothing else: no network, no files, no other Tauri API. Every argument is checked in Rust.
 6. No key, code, signed link, window title or picture is ever logged.
 
 ## 8. Installer and updates
 
-NSIS, per user, French and English, not signed. As before, the installer reports files an antivirus blocked instead of claiming success, and uninstalling removes the app's data (an update doesn't). Updates use Tauri's signed updates: checked at launch and every 6 hours, installed when the app quits; off unless the build sets both `QUART_UPDATE_URL` and `QUART_UPDATE_PUBKEY`.
+NSIS, per user, French and English, not signed. As before, the installer reports files an antivirus blocked instead of claiming success, and uninstalling removes the app's data (an update doesn't); the person can untick that. Microsoft's set-up of WebView2 travels in the installer, for a computer without it: Tauri's default fetches it over plain http. Updates use Tauri's signed updates: checked at launch and every 6 hours, installed when the app quits; off unless the build sets both `QUART_UPDATE_URL` and `QUART_UPDATE_PUBKEY`.
 
-## 9. How it will be checked
+## 9. How it is proven
 
 - Every Electron test that still applies, ported to Rust or kept for the screens; what does not apply is listed with its reason.
+- 400 random stories of 180 steps, played on the original and on the Rust tracker, and compared after every step.
 - A live run against the real web server (local, fake Clerk accounts): sign-in through the browser page, tracking, offline, screenshot, idle, sign-out, quitting, and Windows ending the session.
-- The installer: built, installed, `--smoke`, uninstalled, nothing left behind.
+- The installer: built, and the app in it checked with `--smoke`. Installing, updating and uninstalling on a real computer is still open; `scripts/check-uninstall.ps1` then lists what is left behind.
 - All the code read again twice: against the TypeScript source, and for security and privacy.
+
+What came out of it: `docs/desktop-rs-walkthrough.md`.
