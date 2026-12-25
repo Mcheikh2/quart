@@ -68,6 +68,26 @@ fn a_start_or_switch_during_the_sign_out_drain_is_refused_with_a_translated_noti
     });
 }
 
+/// Not in tracker.test.ts: the order comes from the original's code. The start's change is sent under
+/// the session it was asked in, so a refused key is no news for someone already signing out.
+#[test]
+fn a_start_being_written_is_sent_before_the_sign_out_waiting_for_it_begins() {
+    scenario(async |h| {
+        let tr = h.boot().await;
+        refuse(&h.api.upsert_entry, api_error(401, "unauthorized"));
+        let summaries = h.api.own_summary.count();
+        let started = tr.start_timer(P1, None);
+        let out = tr.sign_out();
+        started.await.unwrap();
+        soon("the sign-out", out).await.unwrap();
+        h.settle().await;
+        assert!(!tr.view().signed_in && !is_running(&tr));
+        assert_eq!(notice_kinds(&tr), []);
+        assert_eq!(h.api.own_summary.count(), summaries + 1);
+        assert_eq!(h.queued_entries().await.len(), 2);
+    });
+}
+
 #[test]
 fn two_sign_ins_at_the_same_time_run_once() {
     scenario(async |h| {

@@ -2823,11 +2823,10 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "fast_image_resize",
- "futures-util",
- "image",
  "log",
  "quart-core",
  "tokio",
+ "url",
  "webp",
  "windows",
 ]
@@ -2853,7 +2852,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "futures-util",
- "log",
+ "hyper-util",
  "quart-core",
  "reqwest",
  "serde",
@@ -2871,14 +2870,12 @@ dependencies = [
  "async-trait",
  "base64 0.22.1",
  "futures-util",
- "log",
  "quart-core",
  "quart-sync",
  "quart-tracking",
  "serde",
  "serde_json",
  "tempfile",
- "thiserror 2.0.24",
  "tokio",
  "url",
 ]
@@ -2888,14 +2885,11 @@ name = "quart-tracking"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "futures-util",
  "log",
  "quart-core",
- "serde",
  "serde_json",
  "tempfile",
  "thiserror 2.0.24",
- "tokio",
 ]
 
 [[package]]
