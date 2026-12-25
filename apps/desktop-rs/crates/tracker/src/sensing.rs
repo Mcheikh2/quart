@@ -123,7 +123,8 @@ impl Tracker {
         let mut times = plan_shots(block, settings.screenshots_per_10_min, &*self.deps.rand);
         times.retain(|time| *time >= at);
         self.company.active.replace(settings);
-        self.shots.plan.replace(Some(ShotPlan { block, times, taken: 0 }));
+        let taken = self.cache.borrow().shots_taken_in(block);
+        self.shots.plan.replace(Some(ShotPlan { block, times, taken }));
     }
 
     async fn sample_tick(self: Rc<Self>) {

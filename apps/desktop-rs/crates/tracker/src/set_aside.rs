@@ -62,13 +62,14 @@ impl Tracker {
             return Err(e.into());
         }
         self.reset_tracking();
-        // The previous person's last project, stop and language are theirs, not the next person's
+        // The previous person's last project, stop, screenshots and language are theirs, not the next's
         // (a language picked on the sign-in screen, by nobody yet, is kept for this sign-in).
         {
             let mut cache = self.cache.borrow_mut();
             cache.user_id = None;
             cache.last_selection = None;
             cache.last_stop = None;
+            cache.last_shots = None;
             if cache.locale_for.take().is_some() {
                 cache.locale = None;
             }

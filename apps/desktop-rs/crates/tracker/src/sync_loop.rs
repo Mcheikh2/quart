@@ -8,7 +8,7 @@ use std::rc::Rc;
 use futures_util::FutureExt;
 use futures_util::future::{Shared, join_all, select};
 use quart_core::api::BLOCK_MS;
-use quart_core::events::{SyncEvent, TickResult};
+use quart_core::events::{DropReason, SyncEvent, TickResult};
 use quart_core::schedule::Guard;
 use quart_core::task::{LocalFuture, start};
 use quart_core::time::{MINUTE_MS, Ms};
@@ -262,6 +262,8 @@ impl Tracker {
         let current = epoch == self.account.epoch.get();
         for event in events {
             match event {
+                // A picture the company has no use for: nothing for the person to check.
+                SyncEvent::Dropped { reason: DropReason::ScreenshotLimit | DropReason::ScreenshotsDisabled, .. } => {}
                 SyncEvent::Dropped { count, .. } => self.add_dropped(count),
                 SyncEvent::CompanyReadOnly if current => self.bg_try(self.clone().on_read_only()),
                 SyncEvent::SignedOut if current => self.bg_try(self.clone().on_signed_out_by_server(epoch)),

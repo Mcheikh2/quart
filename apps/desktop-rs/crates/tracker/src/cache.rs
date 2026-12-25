@@ -12,7 +12,7 @@ use quart_core::fs::write_atomic;
 use quart_core::i18n::Locale;
 use quart_core::server_url::parse_server_url;
 use quart_core::task::LocalFuture;
-use quart_core::time::parse_iso;
+use quart_core::time::{Ms, parse_iso};
 use serde::Serialize;
 use serde_json::{Map, Value};
 
@@ -28,6 +28,14 @@ const CONFIG_FILE: &str = "config.json";
 pub(crate) struct LastStop {
     pub at: String,
     pub by_status: bool,
+}
+
+/// How many screenshots this device took of one block.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct LastShots {
+    pub block_start: String,
+    pub taken: u8,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -48,6 +56,10 @@ pub(crate) struct SessionCache {
     /// The project and task this person's timer ran on last (the tray's "Start: …").
     pub last_selection: Option<Selection>,
     pub last_stop: Option<LastStop>,
+    /// The latest block with a screenshot: opened again inside it, the app takes no more than what
+    /// is left of the company's number.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_shots: Option<LastShots>,
     /// They signed out: a device key whose file couldn't be deleted then is not used again.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub signed_out: bool,
@@ -79,6 +91,7 @@ impl SessionCache {
             last_alive_at: text(&file, "lastAliveAt").filter(|at| parse_iso(at).is_some()),
             last_selection: file.get("lastSelection").and_then(Value::as_object).and_then(parse_selection),
             last_stop: file.get("lastStop").and_then(Value::as_object).and_then(parse_stop),
+            last_shots: file.get("lastShots").and_then(Value::as_object).and_then(parse_shots),
             signed_out: file.get("signedOut") == Some(&Value::Bool(true)),
         }
     }
@@ -92,6 +105,11 @@ impl SessionCache {
         self.user_id = Some(me.user.id.clone());
         self.me = Some(me.clone());
         self.signed_out = false;
+    }
+
+    /// The screenshots this device already took of `block`.
+    pub fn shots_taken_in(&self, block: Ms) -> u8 {
+        self.last_shots.as_ref().filter(|shots| parse_iso(&shots.block_start) == Some(block)).map_or(0, |shots| shots.taken)
     }
 }
 
@@ -118,6 +136,11 @@ fn parse_selection(saved: &Map<String, Value>) -> Option<Selection> {
 fn parse_stop(saved: &Map<String, Value>) -> Option<LastStop> {
     let at = text(saved, "at").filter(|at| parse_iso(at).is_some())?;
     Some(LastStop { at, by_status: saved.get("byStatus") == Some(&Value::Bool(true)) })
+}
+
+fn parse_shots(saved: &Map<String, Value>) -> Option<LastShots> {
+    let block_start = text(saved, "blockStart").filter(|at| parse_iso(at).is_some())?;
+    Some(LastShots { block_start, taken: saved.get("taken")?.as_u64()?.try_into().ok()? })
 }
 
 impl Tracker {
@@ -224,6 +247,23 @@ mod tests {
             json!({ "version": 1, "userId": null, "me": null, "locale": null, "localeFor": null, "lastAliveAt": null,
                 "lastSelection": null, "lastStop": null })
         );
+    }
+
+    #[test]
+    fn the_screenshots_of_the_latest_block_are_counted_for_that_block_only() {
+        let block = parse_iso("2026-11-09T09:00:00.000Z").unwrap();
+        let file = json!({ "lastShots": { "blockStart": "2026-11-09T09:00:00.000Z", "taken": 2 } });
+        let cache = parse(&file);
+        assert_eq!((cache.shots_taken_in(block), cache.shots_taken_in(block + 600_000)), (2, 0));
+        let written: Value = serde_json::from_str(&cache.file_text().unwrap()).unwrap();
+        assert_eq!(written["lastShots"], file["lastShots"]);
+        for bad in [
+            json!({ "blockStart": "now", "taken": 1 }),
+            json!({ "blockStart": "2026-11-09T09:00:00.000Z", "taken": -1 }),
+            json!(2),
+        ] {
+            assert_eq!(parse(&json!({ "lastShots": bad })), SessionCache::default(), "{bad}");
+        }
     }
 
     #[test]

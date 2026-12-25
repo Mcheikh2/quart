@@ -2,9 +2,12 @@
 
 mod common;
 
+use std::rc::Rc;
+
 use common::*;
 use quart_core::api::{UsageKind, check_block};
 use quart_core::time::iso as instant;
+use quart_tracker::TrackerDeps;
 use serde_json::json;
 
 #[test]
@@ -101,4 +104,54 @@ fn at_launch_screenshot_files_no_queued_op_refers_to_are_deleted() {
         // The queued ones and the set-aside ones stay.
         assert_eq!(h.shot_files(), ["aside-thumb.webp", "aside.webp", "queued-thumb.webp", "queued.webp"]);
     });
+}
+
+#[test]
+fn opened_again_within_the_same_ten_minutes_it_takes_no_more_screenshots_than_allowed() {
+    scenario(async |h| {
+        let first = h.boot().await;
+        first.start_timer(P1, None).await.unwrap();
+        h.work_until("09:06:00").await;
+        first.dispose();
+
+        // The company allows 1 per ten minutes; this launch draws its moments at 8 min 36 s.
+        let tr = h.start_with(TrackerDeps { rand: Rc::new(|| 0.9), ..h.deps() }).await;
+        assert!(is_running(&tr));
+        h.work_until("09:20:00").await;
+        assert_eq!(*h.capture_calls.borrow(), [at("09:05:00"), at("09:18:36")]);
+    });
+}
+
+#[test]
+fn the_next_person_is_not_held_to_the_previous_ones_screenshots() {
+    scenario(async |h| {
+        let first = h.boot().await;
+        first.start_timer(P1, None).await.unwrap();
+        h.work_until("09:06:00").await;
+        first.stop().await.unwrap();
+        first.sign_out().await.unwrap();
+        h.settle().await;
+        first.dispose();
+
+        let tr = h.start_with(TrackerDeps { rand: Rc::new(|| 0.9), ..h.deps() }).await;
+        assert_eq!(h.sign_in_as(&tr, NOA).await, Ok(()));
+        tr.start_timer(P1, None).await.unwrap();
+        h.work_until("09:10:00").await;
+        assert_eq!(*h.capture_calls.borrow(), [at("09:05:00"), at("09:08:36")]);
+    });
+}
+
+#[test]
+fn a_screenshot_the_company_has_no_use_for_is_nothing_to_tell_the_person() {
+    for (status, refusal) in [(409, "screenshot_limit"), (403, "screenshots_disabled")] {
+        scenario(async |h| {
+            let tr = h.boot().await;
+            refuse(&h.api.request_screenshot_upload, api_error(status, refusal));
+            tr.start_timer(P1, None).await.unwrap();
+            h.work_until("09:06:00").await;
+            assert_eq!(h.api.request_screenshot_upload.count(), 1, "{refusal}");
+            assert!(h.shot_files().is_empty(), "{refusal}");
+            assert_eq!((tr.view().pending, notice_kinds(&tr)), (0, vec![]), "{refusal}");
+        });
+    }
 }

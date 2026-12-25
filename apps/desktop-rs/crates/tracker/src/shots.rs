@@ -19,6 +19,7 @@ use quart_core::time::{Ms, iso, parse_iso};
 use quart_tracking::layout_composite;
 
 use crate::Tracker;
+use crate::cache::LastShots;
 use crate::notices::Notice;
 
 const SHOTS_DIR: &str = "pending-shots";
@@ -72,19 +73,18 @@ impl Shots {
         }
     }
 
-    /// Whether to capture now; a moment that has come is used up either way.
-    fn is_due(&self, now: Ms, cap: u8) -> bool {
+    /// When a screenshot is due now: how many of the block that makes. A moment that has come is
+    /// used up either way.
+    fn take_due(&self, now: Ms, cap: u8) -> Option<u8> {
         let mut plan = self.plan.borrow_mut();
-        let Some(plan) = plan.as_mut().filter(|plan| plan.block == block_of(now)) else {
-            return false;
-        };
+        let plan = plan.as_mut().filter(|plan| plan.block == block_of(now))?;
         let planned = plan.times.len();
         plan.times.retain(|time| *time > now);
         if plan.times.len() == planned || plan.taken >= cap {
-            return false;
+            return None;
         }
         plan.taken += 1;
-        true
+        Some(plan.taken)
     }
 
     pub fn find(&self, id: &str) -> Option<ScreenshotDto> {
@@ -147,10 +147,10 @@ impl Tracker {
         if !self.sensing.is_on() || self.power.locked.get() || self.shots.capturing.get() {
             return;
         }
-        if !self.shots.is_due(now, self.company.shot_cap()) {
-            return;
-        }
+        let Some(taken) = self.shots.take_due(now, self.company.shot_cap()) else { return };
         self.shots.capturing.set(true);
+        let block_start = iso(block_of(now));
+        self.update_cache(|cache| cache.last_shots = Some(LastShots { block_start, taken }));
         let this = self.clone();
         self.bg(async move {
             this.capture(now).await;
@@ -348,17 +348,21 @@ mod tests {
     fn a_planned_moment_is_used_once_and_never_past_the_cap() {
         let shots = Shots::default();
         shots.plan.replace(Some(ShotPlan { block: 0, times: vec![1_000, 2_000, 3_000], taken: 0 }));
-        assert!(!shots.is_due(999, 3));
-        assert!(shots.is_due(1_000, 3));
-        assert!(!shots.is_due(1_500, 3));
+        assert_eq!(shots.take_due(999, 3), None);
+        assert_eq!(shots.take_due(1_000, 3), Some(1));
+        assert_eq!(shots.take_due(1_500, 3), None);
         // The company allows no more: the moment passes.
-        assert!(!shots.is_due(2_000, 1));
-        assert!(!shots.is_due(2_500, 3));
+        assert_eq!(shots.take_due(2_000, 1), None);
+        assert_eq!(shots.take_due(2_500, 3), None);
         shots.skip_before(3_001);
-        assert!(!shots.is_due(4_000, 3));
+        assert_eq!(shots.take_due(4_000, 3), None);
+        // Two of three were taken before a restart: one is left.
+        shots.plan.replace(Some(ShotPlan { block: 0, times: vec![1_000, 2_000], taken: 2 }));
+        assert_eq!(shots.take_due(1_000, 3), Some(3));
+        assert_eq!(shots.take_due(2_000, 3), None);
         // A plan of another block says nothing about this one.
         shots.plan.replace(Some(ShotPlan { block: 0, times: vec![1_000], taken: 0 }));
-        assert!(!shots.is_due(700_000, 3));
+        assert_eq!(shots.take_due(700_000, 3), None);
     }
 
     #[test]

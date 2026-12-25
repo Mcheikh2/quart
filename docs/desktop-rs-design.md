@@ -67,9 +67,9 @@ Consequences: the app never sees a password or a Clerk token; `device-exchange` 
 | Updates | feed address | feed address **and** signature key; off unless the build has both |
 | Links to pictures (sending one, showing one) | any web address | https only |
 | `outbox.json` | | also says whose changes it holds (`userId`) |
-| `session.json` | | also says that the person signed out (`signedOut`) |
+| `session.json` | | also says that the person signed out (`signedOut`), and how many screenshots the latest block has (`lastShots`) |
 
-**Flaws of the original, not carried over.** They came up while porting and while reading everything again. Each has a test that failed before its fix; the Electron app still has them.
+**Flaws of the original, not carried over.** They came up while porting, while reading everything again, and when the finished program was run (the last one). Each has a test that failed before its fix; the Electron app still has them.
 
 1. Time went on counting between Stop and the moment the stop was saved.
 2. "Keep" could undo a stop that was being saved.
@@ -80,6 +80,7 @@ Consequences: the app never sees a password or a Clerk token; `device-exchange` 
 7. A screenshot was sent to a plain http link, had the server given one.
 8. Without Windows' encryption, an earlier key stayed on the disk.
 9. An answer from the network was read whole, whatever its size.
+10. Opened again inside the same 10 minutes, the app took more screenshots than the company allows, then told the person that a change had been refused.
 
 ## 6. Windows details
 
