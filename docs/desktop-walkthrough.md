@@ -1,5 +1,7 @@
 # Desktop app walkthrough on Windows
 
+This is about the first version of the app, in Electron (`apps/desktop`). The website's sign-in has changed since, and an installed copy can't sign in any more. The current Windows app is [apps/desktop-rs](../apps/desktop-rs/README.md), with [its own walkthrough](desktop-rs-walkthrough.md).
+
 It ran on a Windows 11 PC with three screens on 9 and 10 November 2026, against a production build of `apps/web`.
 
 ## In short

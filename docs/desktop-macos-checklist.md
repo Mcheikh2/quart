@@ -2,6 +2,8 @@
 
 Status: the macOS code paths are written and the pure parts are unit-tested, but nothing here has run on a Mac yet: that takes a Mac and an Apple Developer account. Items marked **(unsure)** must be confirmed on a real machine.
 
+One thing comes first: an installed copy of this app has no way to sign in to the current website yet. Its Clerk sign-in window isn't built (`apps/desktop/src/main/auth/clerk-token-source.ts`).
+
 ## 1. What the code already does
 
 - `apps/desktop/src/main/os/mac-permissions.ts` reads Screen Recording (`systemPreferences.getMediaAccessStatus('screen')`) and Accessibility (`isTrustedAccessibilityClient(false)`, which never prompts). On Windows and Linux it returns `'n/a'` and the system is never asked.
@@ -140,7 +142,7 @@ Do this on a clean user account, or reset permissions first: `tccutil reset Scre
 
 ### 5.3 Menu-bar icon
 
-The tracking state must always be visible. No tray code exists yet in `apps/desktop/src`, so first check whether the build has a menu-bar icon. If it does:
+The tracking state must always be visible. The icon's code is in `apps/desktop/src/main/tray.ts` and `tray-menu.ts`. It works on Windows and has never run on a Mac.
 
 - [ ] The icon is a **template image** (black with transparency, file name ending in `Template.png`, plus `Template@2x.png`) so macOS tints it.
 - [ ] It is visible and readable in **light** mode, **dark** mode, and over a dark or colourful wallpaper.

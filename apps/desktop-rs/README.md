@@ -7,10 +7,12 @@ Why and how it is built this way: `docs/desktop-rs-design.md`.
 ## What you need
 
 - Windows 10 or 11 (64-bit) with WebView2 (Windows 11 has it)
-- Node 22+ and pnpm 9
+- Node 22.12 or newer and pnpm 9
 - Rust 1.92+ with the MSVC toolchain, and Visual Studio's "Desktop development with C++" build tools
 
 Then `pnpm install` at the root of the repository.
+
+The commands below are for Git Bash. In PowerShell, set a variable first (`$env:QUART_FAKE_CLERK = '1'`), then run the command without it.
 
 ## Run it
 
